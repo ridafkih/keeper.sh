@@ -193,3 +193,62 @@ describe("createCalDAVSourceFetcher against an unreadable resource", () => {
     }
   });
 });
+
+const FULL_DAY_TIMED_ICS = [
+  "BEGIN:VCALENDAR",
+  "VERSION:2.0",
+  "PRODID:-//keeper.sh//test//EN",
+  "BEGIN:VEVENT",
+  "UID:birthday@example.com",
+  "DTSTAMP:20260601T000000Z",
+  "DTSTART;TZID=America/Edmonton:20260620T000000",
+  "DTEND;TZID=America/Edmonton:20260621T000000",
+  "RRULE:FREQ=YEARLY",
+  "SUMMARY:Birthday",
+  "END:VEVENT",
+  "END:VCALENDAR",
+].join("\r\n");
+
+const createFullDayFetcher = (treatFullDayTimedEventsAsAllDay: boolean) =>
+  createCalDAVSourceFetcher({
+    calendarUrl: `${SERVER_URL}${CALENDAR_PATH}`,
+    password: "pass",
+    plan: createSourceIngestionPlan("1_month", "2_years", NOW),
+    serverUrl: SERVER_URL,
+    treatFullDayTimedEventsAsAllDay,
+    username: "user",
+  });
+
+describe("createCalDAVSourceFetcher with a midnight-to-midnight timed event", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    davMocks.listCalendars.mockResolvedValue([]);
+    answerQueryWith([`${CALENDAR_PATH}birthday.ics`]);
+    answerMultigetWith((objectUrls) =>
+      objectUrls.map((path) => ({ data: FULL_DAY_TIMED_ICS, url: `${SERVER_URL}${path}` })));
+  });
+
+  it("returns it as an all-day event when interpretation is on", async () => {
+    const result = await createFullDayFetcher(true).fetchEvents();
+
+    expect(result.events).toHaveLength(1);
+    expect(result.events[0]).toMatchObject({
+      endTime: new Date("2026-06-21T00:00:00.000Z"),
+      isAllDay: true,
+      startTime: new Date("2026-06-20T00:00:00.000Z"),
+    });
+    expect(result.events[0]?.startTimeZone).toBeUndefined();
+  });
+
+  it("returns it as a timed event when interpretation is off", async () => {
+    const result = await createFullDayFetcher(false).fetchEvents();
+
+    expect(result.events).toHaveLength(1);
+    expect(result.events[0]).toMatchObject({
+      endTime: new Date("2026-06-21T06:00:00.000Z"),
+      startTime: new Date("2026-06-20T06:00:00.000Z"),
+      startTimeZone: "America/Edmonton",
+    });
+    expect(result.events[0]?.isAllDay).not.toBe(true);
+  });
+});
