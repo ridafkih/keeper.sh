@@ -647,10 +647,6 @@ function SyncSettingsSection({ calendarId }: { calendarId: string }) {
 }
 
 const FULL_DAY_INTERPRETING_CALENDAR_TYPES = new Set(["ical", "caldav"]);
-const FULL_DAY_INTERPRETING_PROVIDERS = new Set(["google"]);
-
-const interpretsFullDayTimedEvents = (calendarType: string, provider: string): boolean =>
-  FULL_DAY_INTERPRETING_CALENDAR_TYPES.has(calendarType) || FULL_DAY_INTERPRETING_PROVIDERS.has(provider);
 
 function ProviderSyncSettings({
   calendarId,
@@ -661,8 +657,7 @@ function ProviderSyncSettings({
   calendarType: string;
   locked: boolean;
 }) {
-  const provider = useAtomValue(calendarProviderAtom);
-  if (!interpretsFullDayTimedEvents(calendarType, provider)) {
+  if (!FULL_DAY_INTERPRETING_CALENDAR_TYPES.has(calendarType)) {
     return null;
   }
   return <TreatFullDayTimedEventsToggle calendarId={calendarId} locked={locked} />;
