@@ -289,17 +289,17 @@ describe.skipIf(!administrativeUrl)("calendar chaining", () => {
         ...showEventNames,
         excludeEventDescription: false,
       });
-      expect((await readInheritedEvent())?.conference).toEqual(conference);
+      const visible = await readInheritedEvent();
+      expect(visible?.conference).toEqual(conference);
 
       await overrideRules(family.userId, family.aubreyId, family.kidsId, {
         ...showEventNames,
         excludeEventDescription: true,
       });
-      expect(await readInheritedEvent()).toMatchObject({
-        summary: "Swim meet",
-        conference: undefined,
-        description: undefined,
-      });
+      const hidden = await readInheritedEvent();
+      expect(hidden?.summary).toBe("Swim meet");
+      expect(hidden?.conference).toBeUndefined();
+      expect(hidden?.description).toBeUndefined();
     });
 
     it("delivers a three-hop chain to the final calendar", async () => {
