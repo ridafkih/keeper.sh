@@ -378,3 +378,64 @@ describe("parseGoogleEventsWithDiagnostics with off-contract times", () => {
     expect(diagnostics.events.map((event) => event.uid)).toEqual(["valid-uid"]);
   });
 });
+
+describe("parseGoogleEvents with out-of-office events", () => {
+  it("reads a whole-day out-of-office event as all-day in its own time zone", () => {
+    const [parsed] = parseGoogleEvents([createGoogleEvent({
+      end: { dateTime: "2026-03-09T04:00:00.000Z", timeZone: "America/Toronto" },
+      eventType: "outOfOffice",
+      start: { dateTime: "2026-03-08T05:00:00.000Z", timeZone: "America/Toronto" },
+    })]);
+
+    expect(parsed).toMatchObject({
+      endTime: new Date("2026-03-09T00:00:00.000Z"),
+      isAllDay: true,
+      sourceEventType: "outOfOffice",
+      startTime: new Date("2026-03-08T00:00:00.000Z"),
+    });
+    expect(parsed?.startTimeZone).toBeUndefined();
+  });
+
+  it("reads a multi-day out-of-office event as all-day across every day", () => {
+    const [parsed] = parseGoogleEvents([createGoogleEvent({
+      end: { dateTime: "2026-12-04T00:00:00-05:00", timeZone: "America/Toronto" },
+      eventType: "outOfOffice",
+      start: { dateTime: "2026-12-01T00:00:00-05:00", timeZone: "America/Toronto" },
+    })]);
+
+    expect(parsed).toMatchObject({
+      endTime: new Date("2026-12-04T00:00:00.000Z"),
+      isAllDay: true,
+      startTime: new Date("2026-12-01T00:00:00.000Z"),
+    });
+  });
+
+  it("keeps a partial-day out-of-office event timed", () => {
+    const [parsed] = parseGoogleEvents([createGoogleEvent({
+      end: { dateTime: "2026-12-01T19:00:00-05:00", timeZone: "America/Toronto" },
+      eventType: "outOfOffice",
+      start: { dateTime: "2026-12-01T00:00:00-05:00", timeZone: "America/Toronto" },
+    })]);
+
+    expect(parsed).toMatchObject({
+      endTime: new Date("2026-12-02T00:00:00.000Z"),
+      isAllDay: false,
+      startTime: new Date("2026-12-01T05:00:00.000Z"),
+      startTimeZone: "America/Toronto",
+    });
+  });
+
+  it("keeps a regular midnight-to-midnight event timed", () => {
+    const [parsed] = parseGoogleEvents([createGoogleEvent({
+      end: { dateTime: "2026-12-02T00:00:00-05:00", timeZone: "America/Toronto" },
+      start: { dateTime: "2026-12-01T00:00:00-05:00", timeZone: "America/Toronto" },
+    })]);
+
+    expect(parsed).toMatchObject({
+      endTime: new Date("2026-12-02T05:00:00.000Z"),
+      isAllDay: false,
+      startTime: new Date("2026-12-01T05:00:00.000Z"),
+      startTimeZone: "America/Toronto",
+    });
+  });
+});

@@ -19,6 +19,7 @@ import { withBackoff } from "../../../../core/utils/backoff";
 import { isRateLimitApiError } from "../../shared/errors";
 import { buildTimeoutSignal } from "../../../../core/utils/fetch-with-timeout";
 import { measureProviderRequest, measureSegment, measureSyncSegment } from "../../../../core/telemetry/segments";
+import { interpretFullDayTimedEventsAsAllDay } from "../../../../ics/utils/interpret-full-day-timed-events";
 
 const EMPTY_API_ERROR: GoogleApiError = {};
 
@@ -344,6 +345,23 @@ const resolveSourceEventType = (
   return "default";
 };
 
+const interpretWholeDayOutOfOffice = (
+  slot: EventTimeSlot,
+  timeZone: string | undefined,
+): EventTimeSlot => {
+  if (slot.sourceEventType !== "outOfOffice" || !timeZone) {
+    return slot;
+  }
+  const [interpreted] = interpretFullDayTimedEventsAsAllDay(
+    [{ ...slot, startTimeZone: timeZone }],
+    { enabled: true },
+  );
+  if (!interpreted?.isAllDay) {
+    return slot;
+  }
+  return interpreted;
+};
+
 interface ParsedSourceEventDiagnostics {
   events: EventTimeSlot[];
   selfAuthoredCount: number;
@@ -372,7 +390,7 @@ const parseGoogleEventsWithDiagnostics = (
       selfAuthoredCount += 1;
       continue;
     }
-    result.push({
+    result.push(interpretWholeDayOutOfOffice({
       availability: resolveGoogleAvailability(event),
       description: event.description,
       endTime,
@@ -384,7 +402,7 @@ const parseGoogleEventsWithDiagnostics = (
       sourceEventId: event.id,
       title: event.summary,
       uid: event.iCalUID,
-    });
+    }, event.start?.timeZone));
   }
 
   return { events: result, selfAuthoredCount, unrepresentableCount };
