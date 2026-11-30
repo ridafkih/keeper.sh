@@ -87,7 +87,7 @@ const resolveSourceRows = (projection: Record<string, unknown>): unknown[] => {
   if (keys.size === 1 && keys.has("ingestSeq")) {
     return [{ ingestSeq: STORED_INGEST_SEQ }];
   }
-  if (keys.has("encryptedPassword") || keys.has("treatFullDayTimedEventsAsAllDay")) {
+  if (keys.has("encryptedPassword") || keys.has("url")) {
     return [];
   }
   if (keys.has("syncFutureRange") && keys.has("syncHistoricRange")) {

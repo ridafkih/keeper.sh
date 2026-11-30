@@ -724,6 +724,7 @@ interface OAuthFetcherParams {
   rateLimiter?: RedisRateLimiter;
   signal?: AbortSignal;
   plan: ReturnType<typeof createSourceIngestionPlan>;
+  treatFullDayTimedEventsAsAllDay: boolean;
 }
 
 const resolveOAuthFetcher = (
@@ -1245,6 +1246,8 @@ const ingestOAuthSources = async (
                     refreshToken: oauthCredentialsTable.refreshToken,
                     storedEventCount: calendarsTable.storedEventCount,
                     syncToken: calendarsTable.syncToken,
+                    treatFullDayTimedEventsAsAllDay:
+                      calendarsTable.treatFullDayTimedEventsAsAllDay,
                     userId: calendarsTable.userId,
                   })
                   .from(calendarsTable)
@@ -1317,6 +1320,7 @@ const ingestOAuthSources = async (
                     ranges.historicRange,
                     ranges.futureRange,
                   ),
+                  treatFullDayTimedEventsAsAllDay: currentSource.treatFullDayTimedEventsAsAllDay,
                 });
                 if (!fetcher) {
                   return createSkippedIngestionResult(currentSource.userId, { kind: "unresolvable" });
@@ -1501,6 +1505,8 @@ const ingestCalDAVSources = async (
                     provider: calendarAccountsTable.provider,
                     serverUrl: caldavCredentialsTable.serverUrl,
                     storedEventCount: calendarsTable.storedEventCount,
+                    treatFullDayTimedEventsAsAllDay:
+                      calendarsTable.treatFullDayTimedEventsAsAllDay,
                     userId: calendarsTable.userId,
                     username: caldavCredentialsTable.username,
                   })
@@ -1545,6 +1551,7 @@ const ingestCalDAVSources = async (
                     ranges.historicRange,
                     ranges.futureRange,
                   ),
+                  treatFullDayTimedEventsAsAllDay: currentSource.treatFullDayTimedEventsAsAllDay,
                 });
                 const reservation = await reserveIngestFlushWeight(
                   lane,

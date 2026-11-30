@@ -50,7 +50,7 @@ const baseSource = {
 
 const resolveSourceRows = (projection: Record<string, unknown>): unknown[] => {
   const keys = new Set(Object.keys(projection));
-  if (keys.has("encryptedPassword") || keys.has("treatFullDayTimedEventsAsAllDay")) {
+  if (keys.has("encryptedPassword") || keys.has("url")) {
     return [];
   }
   if (keys.has("syncFutureRange") && keys.has("syncHistoricRange")) {

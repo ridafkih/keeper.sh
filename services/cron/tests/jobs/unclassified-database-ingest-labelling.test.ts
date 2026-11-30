@@ -82,7 +82,7 @@ const resolveSourceRows = (projection: Record<string, unknown>): unknown[] => {
   if (keys.has("syncFutureRange") && keys.has("syncHistoricRange")) {
     return [];
   }
-  if (keys.has("treatFullDayTimedEventsAsAllDay")) {
+  if (keys.has("url")) {
     return [];
   }
   throw new Error(`unexpected select projection: ${[...keys].join(",")}`);

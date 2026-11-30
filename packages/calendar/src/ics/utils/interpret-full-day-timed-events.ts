@@ -126,15 +126,15 @@ interface InterpretedSpan {
 }
 
 // EXDATE, RECURRENCE-ID and UNTIL are matched by exact instant, so they must be re-anchored with the range.
-const interpretFullDayTimedEventsAsAllDay = (
-  events: SourceEvent[],
+const interpretFullDayTimedEventsAsAllDay = <TEvent extends SourceEvent>(
+  events: TEvent[],
   options: InterpretFullDayTimedEventsOptions,
-): SourceEvent[] => {
+): TEvent[] => {
   if (!options.enabled) {
     return events;
   }
 
-  const interpretedSpans = new Map<SourceEvent, InterpretedSpan>();
+  const interpretedSpans = new Map<TEvent, InterpretedSpan>();
   const seriesTimeZones = new Map<string, string>();
   for (const event of events) {
     const timeZone = event.startTimeZone ?? normalizeTimezone(options.calendarTimeZone);
