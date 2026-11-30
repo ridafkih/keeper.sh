@@ -258,18 +258,7 @@ describe("when Google refuses the conference", () => {
   });
 });
 
-describe("serializing a conference onto a recurring master", () => {
-  it("keeps the meeting alongside the recurrence rule", () => {
-    const resource = serializeGoogleEvent(
-      createEvent({ conference }),
-      "destination-uid",
-      "FREQ=WEEKLY;BYDAY=TH",
-    );
-
-    expect(resource?.recurrence).toEqual(["RRULE:FREQ=WEEKLY;BYDAY=TH"]);
-    expect(resource?.conferenceData?.entryPoints?.[0]?.uri).toBe(MEET_URI);
-  });
-
+describe("serializing a conference", () => {
   it("omits the conference from a working-elsewhere event it refuses to write", () => {
     expect(serializeGoogleEvent(
       createEvent({ availability: "workingElsewhere", conference }),

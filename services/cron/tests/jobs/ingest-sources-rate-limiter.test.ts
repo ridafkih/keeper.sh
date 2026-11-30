@@ -21,6 +21,8 @@ type ResolveRateLimiter = (
   source: RateLimiterSourceContext,
 ) => FakeLimiter | undefined;
 
+const redisEval = vi.hoisted(() => vi.fn((..._evalArgs: unknown[]) => Promise.resolve([0, 0])));
+
 const factorySpies = vi.hoisted(() => ({
   caldavAccount: vi.fn((..._factoryArgs: unknown[]) => ({ acquire: () => Promise.resolve() })),
   google: vi.fn((..._factoryArgs: unknown[]) => ({ acquire: () => Promise.resolve() })),
@@ -36,6 +38,7 @@ vi.mock("@keeper.sh/calendar", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
+    createAdaptiveCalDAVAccountLimiter: factorySpies.caldavAccount,
     createCalDAVAccountRateLimiter: factorySpies.caldavAccount,
     createGoogleUserRateLimiter: factorySpies.google,
     createHostRateLimiter: factorySpies.host,
@@ -48,7 +51,7 @@ vi.mock("../../src/context", () => ({
   flushDrainRegistry: { register: (): null => null },
   database: { select: () => ({}), update: () => ({}) },
   premiumService: { getUserPlan: () => Promise.resolve("pro") },
-  refreshLockRedis: { eval: () => Promise.resolve(null), get: () => Promise.resolve(null) },
+  refreshLockRedis: { eval: redisEval, get: () => Promise.resolve(null) },
   refreshLockStore: { release: () => Promise.resolve(), tryAcquire: () => Promise.resolve(true) },
 }));
 vi.mock("../../src/utils/logging", () => ({
@@ -79,12 +82,13 @@ const sourceContext: RateLimiterSourceContext = {
 };
 
 beforeAll(async () => {
-  const module = await import("../../src/jobs/ingest-sources") as unknown as Record<string, unknown>;
+  const module = await import("../../src/ingest/ingest-sources") as unknown as Record<string, unknown>;
   expect(typeof module.resolveRateLimiter).toBe("function");
   resolveRateLimiter = module.resolveRateLimiter as ResolveRateLimiter;
 });
 
 beforeEach(() => {
+  redisEval.mockClear();
   factorySpies.caldavAccount.mockClear();
   factorySpies.google.mockClear();
   factorySpies.host.mockClear();
@@ -101,6 +105,18 @@ describe("resolveRateLimiter", () => {
     expect(factorySpies.google).toHaveBeenCalledTimes(1);
     expect(factorySpies.google.mock.calls[0]?.[1]).toBe("user-1");
     expect(factorySpies.google.mock.calls[0]?.[2]).toBe("ingest");
+  });
+
+  it("spends google ingest from the project budget every google caller shares", async () => {
+    const limiter = resolveRateLimiter("google", sourceContext);
+
+    await limiter?.acquire(3);
+
+    const projectCall = redisEval.mock.calls.find(
+      (call) => call.at(2) === "ratelimit:google:project",
+    );
+    expect(projectCall?.at(5)).toBe("3");
+    expect(projectCall?.at(6)).toBe("9000");
   });
 
   it("returns a limiter-shaped adapter over the outlook semaphore keyed by accountId", () => {

@@ -29,7 +29,7 @@ vi.mock("@keeper.sh/calendar", async (importOriginal) => {
       },
       events: [],
     }),
-    getMappedSourceCalendarIds: () => Promise.resolve([]),
+    getEffectiveSourcesForDestination: () => Promise.resolve([]),
     syncCalendar: (options: unknown) => syncCalendarMock(options),
     withSourceIngestLocks: (
       database: unknown,
@@ -113,6 +113,7 @@ const config = (database: unknown) => ({
   database: database as never,
   redis: {} as never,
   oauthConfig: {} as never,
+  recordFirstSyncs: () => Promise.resolve([]),
   plan: "pro" as never,
 });
 

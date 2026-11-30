@@ -16,6 +16,7 @@ interface CalDAVSourceFetcherConfig {
   safeFetchOptions?: SafeFetchOptions;
   plan: SourceIngestionPlan;
   onBeforeRequest?: () => Promise<void> | void;
+  onThrottle?: (retryAfterMs: number | null) => Promise<void> | void;
   calendarDiscoveryCache?: CalendarDiscoveryCache;
 }
 
@@ -29,12 +30,13 @@ const createCalDAVSourceFetcher = (config: CalDAVSourceFetcherConfig): CalDAVSou
     calendarDiscoveryCache: config.calendarDiscoveryCache,
     credentials: { password: config.password, username: config.username },
     onBeforeRequest: config.onBeforeRequest,
+    onThrottle: config.onThrottle,
     serverUrl: config.serverUrl,
   }, config.safeFetchOptions);
 
   const fetchEvents = async (): Promise<FetchEventsResult> => {
     const { futureRange, historicRange, window: syncWindow } = config.plan;
-    const calendarUrl = await client.resolveCalendarUrl(config.calendarUrl);
+    const { timeZone: calendarTimeZone, url: calendarUrl } = await client.resolveCalendar(config.calendarUrl);
 
     const objects = await client.fetchCalendarObjects({
       calendarUrl,
@@ -51,7 +53,10 @@ const createCalDAVSourceFetcher = (config: CalDAVSourceFetcherConfig): CalDAVSou
     const { events, outsideSyncWindowCount, resources, selfAuthoredEventCount } = measureSyncSegment(
       "work.transform_ms",
       () => {
-        const parsed = parseICalCalendarsToRemoteEvents(objects.map(({ data }) => data ?? ""));
+        const parsed = parseICalCalendarsToRemoteEvents(
+          objects.map(({ data }) => data ?? ""),
+          { calendarTimeZone },
+        );
         /*
          * Ingestion diffs stored event_states against this fetch, so a missing
          * event means "absent" here: a partial read would delete every event in

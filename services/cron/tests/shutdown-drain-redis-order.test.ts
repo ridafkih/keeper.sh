@@ -26,6 +26,7 @@ vi.mock("../src/env", () => ({
     COMMERCIAL_MODE: false,
     DATABASE_POOL_MAX: 10,
     DATABASE_URL: "postgres://cron-test/keeper",
+    INGEST_LOOP_ENABLED: false,
     REDIS_URL: "redis://cron-test:6379",
     WORKER_JOB_QUEUE_ENABLED: false,
   },
@@ -37,10 +38,20 @@ vi.mock("../src/migration-check", () => ({
   },
 }));
 
+vi.mock("../src/liveness", () => ({
+  laneProgressed: () => (): null => null,
+  startLiveness: (): null => null,
+  withJobProgress: (job: unknown): unknown => job,
+}));
+
 vi.mock("../src/utils/logging", () => ({
   destroy: (): void => {
     // Intentionally empty.
   },
+}));
+
+vi.mock("../src/utils/safe-fetch-options", () => ({
+  reportPrivateResolutionPolicy: (): null => null,
 }));
 
 vi.mock("../src/utils/get-jobs", () => ({
@@ -58,13 +69,6 @@ vi.mock("@keeper.sh/database", () => ({
 
 vi.mock("@keeper.sh/premium", () => ({
   createPremiumService: (): object => ({}),
-}));
-
-vi.mock("@polar-sh/sdk", () => ({
-  // The member keeps oxlint's no-extraneous-class satisfied on this stub.
-  Polar: class FakePolar {
-    public readonly mocked = true;
-  },
 }));
 
 /* Mirrors ioredis: after disconnect() every command rejects "Connection is closed." */

@@ -6,7 +6,7 @@ import type { RefreshLockStore } from "./oauth/refresh-coordinator";
 
 type AuthType = "oauth" | "caldav" | "none";
 type EventAvailability = "busy" | "free" | "oof" | "workingElsewhere";
-type SourceEventType = "default" | "focusTime" | "outOfOffice" | "workingLocation";
+type SourceEventType = "default" | "focusTime" | "outOfOffice" | "tentative" | "workingLocation";
 
 interface SourcePreferenceOption {
   id: string;
@@ -65,6 +65,7 @@ interface SyncableEvent {
   location?: string;
   conference?: EventConference;
   isPrivate?: boolean;
+  remindersDisabled?: boolean;
   calendarId: string;
   calendarName: string | null;
   calendarUrl: string | null;
@@ -87,9 +88,12 @@ interface PushResult {
   echo?: PushEchoComparison;
   error?: string;
   errorType?: string;
+  reason?: string;
   statusCode?: number;
   shouldContinue?: boolean;
   conflictResolved?: boolean;
+  remoteAvailability?: EventAvailability;
+  writeAccessDenied?: boolean;
 }
 
 interface PushEchoValueLengths {
@@ -125,8 +129,10 @@ interface DeleteResult {
   success: boolean;
   error?: string;
   errorType?: string;
+  reason?: string;
   statusCode?: number;
   shouldContinue?: boolean;
+  writeAccessDenied?: boolean;
 }
 
 interface ProviderThrottleMetrics {

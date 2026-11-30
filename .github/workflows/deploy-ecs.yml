@@ -1,0 +1,265 @@
+name: Deploy to ECS
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        required: true
+        type: string
+      digests:
+        required: true
+        type: string
+      version:
+        required: true
+        type: string
+    secrets:
+      AWS_DEPLOY_ROLE_ARN:
+        required: true
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to deploy
+        required: true
+        type: choice
+        options: [staging, production]
+      version:
+        description: Published image version, without the leading v (e.g. 2.14.3)
+        required: true
+        type: string
+
+concurrency:
+  group: deploy-ecs-${{ inputs.environment }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      api: ${{ steps.images.outputs.api }}
+      cron: ${{ steps.images.outputs.cron }}
+      mcp: ${{ steps.images.outputs.mcp }}
+      web: ${{ steps.images.outputs.web }}
+      worker: ${{ steps.images.outputs.worker }}
+    steps:
+      - name: Resolve the images to deploy
+        id: images
+        env:
+          DIGESTS: ${{ inputs.digests }}
+          EVENT: ${{ github.event_name }}
+          REGISTRY: ghcr.io/${{ github.repository_owner }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+          if ! [[ "$VERSION" =~ $semver ]]; then
+            echo "::error::The version must be a published version without the leading v, such as 2.14.3."
+            exit 1
+          fi
+          packages=(api cron mcp web worker)
+          if [ -z "$DIGESTS" ]; then
+            if [ "$EVENT" != "workflow_dispatch" ]; then
+              echo "::error::The calling workflow passed no image digests."
+              exit 1
+            fi
+            DIGESTS='{}'
+            for package in "${packages[@]}"; do
+              if ! manifest=$(docker buildx imagetools inspect "$REGISTRY/keeper-$package:$VERSION" --format '{{json .Manifest}}'); then
+                echo "::error::keeper-$package:$VERSION was not found in the registry."
+                exit 1
+              fi
+              DIGESTS=$(jq -c --arg package "$package" --argjson manifest "$manifest" '.[$package] = $manifest.digest' <<< "$DIGESTS")
+            done
+          fi
+          for package in "${packages[@]}"; do
+            digest=$(jq -r --arg package "$package" '.[$package] // empty' <<< "$DIGESTS")
+            if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::There is no valid digest for keeper-$package."
+              exit 1
+            fi
+            echo "$package=$REGISTRY/keeper-$package@$digest" >> "$GITHUB_OUTPUT"
+            echo "- \`$REGISTRY/keeper-$package@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Confirm the release is on the default branch
+        env:
+          BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/heads/$BRANCH" --jq .sha)
+          if ! released=$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/v$VERSION" --jq .sha); then
+            echo "::error::There is no v$VERSION tag to deploy."
+            exit 1
+          fi
+          for commit in "$GITHUB_SHA" "$released"; do
+            status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$commit...$head" --jq .status)
+            if [ "$status" != "ahead" ] && [ "$status" != "identical" ]; then
+              echo "::error::Commit $commit is not on $BRANCH, so v$VERSION was not deployed."
+              exit 1
+            fi
+          done
+
+  deploy:
+    needs: resolve
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      attestations: read
+      contents: read
+      id-token: write
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      CLUSTER: keeper-${{ inputs.environment }}
+      VERSION: ${{ inputs.version }}
+      IMAGE_API: ${{ needs.resolve.outputs.api }}
+      IMAGE_CRON: ${{ needs.resolve.outputs.cron }}
+      IMAGE_MCP: ${{ needs.resolve.outputs.mcp }}
+      IMAGE_WEB: ${{ needs.resolve.outputs.web }}
+      IMAGE_WORKER: ${{ needs.resolve.outputs.worker }}
+    steps:
+      - name: Confirm the deploy role reached this job
+        env:
+          ROLE: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+        run: |
+          if [ -z "$ROLE" ]; then
+            echo "::error::AWS_DEPLOY_ROLE_ARN is empty for the $ENVIRONMENT environment; nothing was deployed."
+            exit 1
+          fi
+
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-2
+
+      - name: Verify the provenance of every image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISHER: ${{ github.repository }}/.github/workflows/docker-publish.yml
+        run: |
+          set -euo pipefail
+          for image in "$IMAGE_API" "$IMAGE_CRON" "$IMAGE_MCP" "$IMAGE_WEB" "$IMAGE_WORKER"; do
+            if ! [[ "$image" =~ @sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::An image to deploy is not pinned by digest; nothing was deployed."
+              exit 1
+            fi
+            if ! gh attestation verify "oci://$image" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$PUBLISHER" --source-ref "refs/tags/v$VERSION" \
+              --deny-self-hosted-runners > /dev/null; then
+              echo "::error::${image%%@*} has no build provenance from the v$VERSION release; nothing was deployed."
+              exit 1
+            fi
+            echo "${image%%@*} was built by the v$VERSION release"
+          done
+
+      - name: Run migrations
+        run: |
+          set -euo pipefail
+          aws ecs describe-task-definition --task-definition "$CLUSTER-migrate" --query taskDefinition \
+            | jq --arg image "$IMAGE_API" '.containerDefinitions[0].image = $image
+                | {family, taskRoleArn, executionRoleArn, networkMode, containerDefinitions, volumes, requiresCompatibilities, cpu, memory, runtimePlatform}' \
+            > migrate.json
+          task_definition=$(aws ecs register-task-definition --cli-input-json file://migrate.json \
+            --query taskDefinition.taskDefinitionArn --output text)
+
+          network=$(aws ecs describe-services --cluster "$CLUSTER" --services "$CLUSTER-api" \
+            --query 'services[0].networkConfiguration' --output json)
+
+          task=$(aws ecs run-task --cluster "$CLUSTER" --launch-type FARGATE \
+            --task-definition "$task_definition" --network-configuration "$network" \
+            --query 'tasks[0].taskArn' --output text)
+
+          aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$task"
+
+          exit_code=$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$task" \
+            --query 'tasks[0].containers[0].exitCode' --output text)
+          if [ "$exit_code" != "0" ]; then
+            echo "::error::Migration task exited with $exit_code; services were not updated."
+            exit 1
+          fi
+
+      - name: Roll services
+        run: |
+          set -euo pipefail
+          for package in api mcp worker cron web; do
+            image_variable="IMAGE_${package^^}"
+            service="$CLUSTER-$package"
+            aws ecs describe-task-definition --task-definition "$service" --query taskDefinition \
+              | jq --arg image "${!image_variable}" '.containerDefinitions[0].image = $image
+                  | {family, taskRoleArn, executionRoleArn, networkMode, containerDefinitions, volumes, requiresCompatibilities, cpu, memory, runtimePlatform}' \
+              > "$package.json"
+            task_definition=$(aws ecs register-task-definition --cli-input-json "file://$package.json" \
+              --query taskDefinition.taskDefinitionArn --output text)
+            echo "$service=$task_definition" >> rolled.env
+            aws ecs update-service --cluster "$CLUSTER" --service "$service" \
+              --task-definition "$task_definition" --query 'service.serviceName' --output text
+          done
+
+      - name: Wait for every rollout to complete
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          while IFS='=' read -r service task_definition; do
+            while true; do
+              read -r state current < <(aws ecs describe-services --cluster "$CLUSTER" --services "$service" \
+                --query "services[0].deployments[?status=='PRIMARY'] | [0].[rolloutState, taskDefinition]" --output text)
+              if [ "$current" != "$task_definition" ]; then
+                echo "::error::$service rolled back to $current; $task_definition did not deploy."
+                exit 1
+              fi
+              case "$state" in
+                COMPLETED) echo "$service deployed"; break ;;
+                FAILED) echo "::error::$service deployment failed."; exit 1 ;;
+                *) sleep 15 ;;
+              esac
+            done
+          done < rolled.env
+
+      - name: Record the deployed images
+        run: |
+          set -euo pipefail
+          images=$(jq -n \
+            --arg web "$IMAGE_WEB" --arg api "$IMAGE_API" --arg mcp "$IMAGE_MCP" \
+            --arg worker "$IMAGE_WORKER" --arg cron "$IMAGE_CRON" \
+            '{web: $web, api: $api, mcp: $mcp, worker: $worker, cron: $cron}')
+          aws ssm put-parameter --name "/keeper/$ENVIRONMENT/images" \
+            --type String --overwrite --value "$images" --query Version --output text
+
+      - name: Deregister superseded task definitions
+        env:
+          AWS_MAX_ATTEMPTS: "10"
+          AWS_RETRY_MODE: standard
+        run: |
+          set -uo pipefail
+          skip() {
+            echo "::warning::Older task definition revisions were left in place: $1"
+            exit 0
+          }
+          in_use=$(aws ecs describe-services --cluster "$CLUSTER" \
+            --services "$CLUSTER"-{api,cron,mcp,web,worker} \
+            --query 'services[].deployments[].taskDefinition' --output json) \
+            || skip "the running revisions could not be read."
+          for family in "$CLUSTER"-{api,cron,mcp,migrate,web,worker}; do
+            active=$(aws ecs list-task-definitions --family-prefix "$family" --status ACTIVE --sort DESC \
+              --query taskDefinitionArns --output json) \
+              || skip "the revisions of $family could not be listed."
+            superseded=$(jq -r --arg family "$family" --argjson in_use "$in_use" \
+              '[.[] | select(test("/" + $family + ":[0-9]+$"))] | .[2:] | .[] | select(. as $revision | $in_use | index($revision) | not)' \
+              <<< "$active") \
+              || skip "the revisions of $family could not be compared."
+            for task_definition in $superseded; do
+              if failure=$(aws ecs deregister-task-definition --task-definition "$task_definition" \
+                --query taskDefinition.revision --output text 2>&1 > /dev/null); then
+                echo "Deregistered ${task_definition##*/}"
+              elif [[ "$failure" == *AccessDenied* ]]; then
+                echo "::notice::The deploy role may not deregister task definitions yet, so older revisions were left in place."
+                exit 0
+              else
+                echo "::warning::${task_definition##*/} could not be deregistered."
+              fi
+            done
+          done

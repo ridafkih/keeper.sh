@@ -15,6 +15,9 @@ import { createSyncEventContentHash } from "../events/content-hash";
 import { computeSyncOperations } from "../sync/operations";
 import type { ReconciliationScope, StaleReasonCounts } from "../sync/operations";
 import type { CalendarSyncProvider, EventUpdate, PendingChanges, PendingUpdate } from "./types";
+import { flushOrDeleteUnrecordedCopies } from "./unrecorded-copies";
+import { appendOperationErrorTallies } from "./operation-error-tallies";
+import type { UnrecordedCopyTally } from "./unrecorded-copies";
 
 /*
  * A run whose provider rejects everything produces one error per operation. The wide
@@ -103,7 +106,9 @@ interface OperationError {
   type: "add" | "remove" | "update";
   error: string;
   errorType?: string;
+  reason?: string;
   statusCode?: number;
+  writeAccessDenied?: boolean;
 }
 
 interface PushEchoCounts {
@@ -253,7 +258,9 @@ const processAddResults = (
           type: "add",
           error: pushResult.error,
           ...(pushResult.errorType && { errorType: pushResult.errorType }),
+          ...(pushResult.reason && { reason: pushResult.reason }),
           ...(typeof pushResult.statusCode === "number" && { statusCode: pushResult.statusCode }),
+          ...(pushResult.writeAccessDenied && { writeAccessDenied: true }),
         });
       }
       continue;
@@ -277,6 +284,7 @@ const processAddResults = (
       calendarId,
       destinationEventUid: pushResult.remoteId,
       deleteIdentifier: pushResult.deleteId ?? pushResult.remoteId,
+      remoteAvailability: pushResult.remoteAvailability ?? null,
       syncEventHash: createSyncEventContentHash(operation.event),
       startTime: operation.event.startTime,
       endTime: operation.event.endTime,
@@ -320,7 +328,9 @@ const processUpdateResults = (
           type: "update",
           error: pushResult.error,
           ...(pushResult.errorType && { errorType: pushResult.errorType }),
+          ...(pushResult.reason && { reason: pushResult.reason }),
           ...(typeof pushResult.statusCode === "number" && { statusCode: pushResult.statusCode }),
+          ...(pushResult.writeAccessDenied && { writeAccessDenied: true }),
         });
       }
       continue;
@@ -334,6 +344,7 @@ const processUpdateResults = (
       deleteIdentifier: pushResult.deleteId ?? pushResult.remoteId ?? operation.deleteId,
       endTime: operation.event.endTime,
       id: operation.staleMappingId,
+      remoteAvailability: pushResult.remoteAvailability ?? null,
       startTime: operation.event.startTime,
       syncEventHash: createSyncEventContentHash(operation.event),
       syncEventId: operation.event.id,
@@ -364,7 +375,9 @@ const processDeleteResults = (
           type: "remove",
           error: deleteResult.error,
           ...(deleteResult.errorType && { errorType: deleteResult.errorType }),
+          ...(deleteResult.reason && { reason: deleteResult.reason }),
           ...(typeof deleteResult.statusCode === "number" && { statusCode: deleteResult.statusCode }),
+          ...(deleteResult.writeAccessDenied && { writeAccessDenied: true }),
         });
       }
       continue;
@@ -390,6 +403,7 @@ interface ExecuteRemoteResult {
   superseded: boolean;
   checkpointRejected: boolean;
   updateFallbacks: number;
+  updated: number;
 }
 
 interface RunResult {
@@ -520,6 +534,7 @@ interface ChunkedExecutionState {
   checkpointRejected: boolean;
   protectedRemoteUids: Set<string>;
   updateFallbacks: number;
+  updated: number;
 }
 
 const checkpointRun = async (
@@ -678,6 +693,7 @@ const executeReplacements = async (
   if (updateEvents) {
     const { runResult, unresolved } = await executeUpdateRun(replacements, updateEvents);
     mergeRunResult(state, runResult);
+    state.updated += runResult.result.added;
     const unresolvedMappingIds = new Set(unresolved.map((operation) => operation.staleMappingId));
     for (const replacement of replacements) {
       if (!unresolvedMappingIds.has(replacement.staleMappingId)) {
@@ -763,6 +779,7 @@ const executeRemoteOperations = async (
     checkpointRejected: false,
     protectedRemoteUids: new Set<string>(),
     updateFallbacks: 0,
+    updated: 0,
   };
 
   for (const chunk of operationChunks) {
@@ -831,6 +848,7 @@ const executeRemoteOperations = async (
     superseded: state.superseded,
     checkpointRejected: state.checkpointRejected,
     updateFallbacks: state.updateFallbacks,
+    updated: state.updated,
   };
 };
 
@@ -853,9 +871,18 @@ interface SyncCalendarOptions {
 interface SyncCalendarResult extends SyncResult {
   conflictsResolved: number;
   errors: string[];
+  writeAccessDenied: boolean;
 }
 
-const EMPTY_RESULT: SyncCalendarResult = { added: 0, addFailed: 0, removed: 0, removeFailed: 0, conflictsResolved: 0, errors: [] };
+const EMPTY_RESULT: SyncCalendarResult = {
+  added: 0,
+  addFailed: 0,
+  removed: 0,
+  removeFailed: 0,
+  conflictsResolved: 0,
+  errors: [],
+  writeAccessDenied: false,
+};
 
 const appendDatabaseErrorFields = (
   event: Record<string, unknown>,
@@ -979,6 +1006,7 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
   const timer = createPhaseTimer();
   const timedProvider = createTimedProvider(provider, timer);
   const timedIsCurrent = () => timer.measure("currency_check", isCurrent);
+  const unrecordedCopies: UnrecordedCopyTally = { deleteFailed: 0, deleted: 0 };
   let flushed = false;
 
   const emitProgress = (stage: SyncProgressUpdate["stage"], localEventCount: number, remoteEventCount: number, progress?: { current: number; total: number }): void => {
@@ -1028,12 +1056,14 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
       reconciliationScope,
     ));
 
-    const addCount = operations.filter((op) => op.type === "add" || op.type === "replace").length;
-    const removeCount = operations.filter((op) => op.type === "remove" || op.type === "replace").length;
+    const addCount = operations.filter((op) => op.type === "add").length;
+    const removeCount = operations.filter((op) => op.type === "remove").length;
+    const replaceCount = operations.filter((op) => op.type === "replace").length;
 
     wideEvent["operations.add_count"] = addCount;
     wideEvent["operations.remove_count"] = removeCount;
-    wideEvent["operations.total"] = addCount + removeCount;
+    wideEvent["operations.replace_count"] = replaceCount;
+    wideEvent["operations.total"] = addCount + removeCount + replaceCount;
     wideEvent["stale_mappings.count"] = staleMappingIds.length;
     appendStaleReasonFields(wideEvent, staleReasonCounts);
     wideEvent["mapping_updates.count"] = mappingUpdates.length;
@@ -1046,6 +1076,7 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
       wideEvent["outcome"] = "in-sync";
       wideEvent["flushed"] = false;
       wideEvent["events.added"] = 0;
+      wideEvent["events.updated"] = 0;
       wideEvent["events.add_failed"] = 0;
       wideEvent["events.removed"] = 0;
       wideEvent["events.remove_failed"] = 0;
@@ -1067,13 +1098,17 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
         emitProgress("processing", localEvents.length, state.remoteEvents.length, { current: processed, total });
       },
       async (changes) => {
-        await timer.measure("checkpoint_flush", () => flush(changes));
+        await timer.measure(
+          "checkpoint_flush",
+          () => flushOrDeleteUnrecordedCopies(changes, flush, provider, unrecordedCopies),
+        );
         flushed = true;
         return true;
       },
     );
 
-    wideEvent["events.added"] = outcome.result.added;
+    wideEvent["events.added"] = outcome.result.added - outcome.updated;
+    wideEvent["events.updated"] = outcome.updated;
     wideEvent["events.add_failed"] = outcome.result.addFailed;
     wideEvent["events.removed"] = outcome.result.removed;
     wideEvent["events.remove_failed"] = outcome.result.removeFailed;
@@ -1083,6 +1118,7 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
     appendPushEchoFields(wideEvent, outcome.pushEcho);
 
     if (outcome.errors.length > 0) {
+      appendOperationErrorTallies(wideEvent, outcome.errors);
       wideEvent["operation_errors"] = outcome.errors.slice(0, OPERATION_ERROR_SAMPLE_SIZE);
       wideEvent["operation_errors.count"] = outcome.errors.length;
       wideEvent["operation_errors.truncated"] = outcome.errors.length > OPERATION_ERROR_SAMPLE_SIZE;
@@ -1102,7 +1138,12 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
     wideEvent["flush.deletes"] = outcome.changes.deletes.length;
 
     const errorMessages = outcome.errors.map((operationError) => operationError.error);
-    return { ...outcome.result, conflictsResolved: outcome.conflictsResolved, errors: errorMessages };
+    return {
+      ...outcome.result,
+      conflictsResolved: outcome.conflictsResolved,
+      errors: errorMessages,
+      writeAccessDenied: outcome.errors.some((operationError) => operationError.writeAccessDenied === true),
+    };
   } catch (error) {
     wideEvent["outcome"] = "error";
     wideEvent["flushed"] = flushed;
@@ -1120,6 +1161,12 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
      * These two cover the same span on different clocks -- duration_ms is wall-clock and
      * sync.reconcile.duration_ms is monotonic -- and must never be differenced.
      */
+    if (unrecordedCopies.deleted > 0) {
+      wideEvent["events.unrecorded_deleted"] = unrecordedCopies.deleted;
+    }
+    if (unrecordedCopies.deleteFailed > 0) {
+      wideEvent["events.unrecorded_delete_failed"] = unrecordedCopies.deleteFailed;
+    }
     wideEvent["duration_ms"] = Date.now() - startTime;
     timer.appendFields(wideEvent, performance.now() - reconcileStartedAt);
     appendThrottleFields(wideEvent, provider.getThrottleMetrics?.());

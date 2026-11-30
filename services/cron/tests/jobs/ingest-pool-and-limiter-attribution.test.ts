@@ -7,7 +7,8 @@ interface EmittedEvent {
   };
   operation?: { name?: string };
   outcome?: string;
-  provider?: { calendar_id?: string };
+  provider?: { account_id?: string; calendar_id?: string; name?: string };
+  user?: { id?: string };
   wait?: { rate_limiter_key?: string; rate_limiter_ms?: number };
 }
 
@@ -41,9 +42,14 @@ const TIMER_SLACK_MS = 5;
 
 const RATE_LIMITER_SCRIPT_MARKER = "ZREMRANGEBYSCORE";
 
+const DEFAULT_EXTERNAL_CALENDAR_ID = "primary";
+const ACCOUNT_ADDRESS = ["ada.lovelace", "example.com"].join("@");
+
 let sourceCount = 1;
+let externalCalendarId = DEFAULT_EXTERNAL_CALENDAR_ID;
 let gatedReadMs = 0;
 let limiterWaitCount = 0;
+let limiterWaitKey = "ratelimit:user-1:google";
 const limiterWaitsServed = new Map<string, number>();
 
 const STORED_INGEST_SEQ = 0;
@@ -51,6 +57,7 @@ const STORED_INGEST_SEQ = 0;
 const baseSource = {
   accessToken: "access-token",
   accountId: "account-1",
+  excludeAvailabilities: [],
   expiresAt: new Date(Date.now() + 3_600_000),
   ingestFutureRange: "P90D",
   ingestHistoricRange: "P30D",
@@ -70,7 +77,7 @@ const buildSourceRows = (): unknown[] => {
     return [{
       ...baseSource,
       calendarId: CALENDAR_ID,
-      externalCalendarId: "primary",
+      externalCalendarId,
       reauthenticationSource: null,
     }];
   }
@@ -78,7 +85,7 @@ const buildSourceRows = (): unknown[] => {
   return Array.from({ length: sourceCount }, (_unused, index) => ({
     ...baseSource,
     calendarId: `${CALENDAR_ID}-${index}`,
-    externalCalendarId: "primary",
+    externalCalendarId,
     reauthenticationSource: null,
     userId: `user-${index}`,
   }));
@@ -143,7 +150,7 @@ const runTransaction = async (
 
 const decideRateLimiterAcquire = (key: string): [number, number] => {
   const served = limiterWaitsServed.get(key) ?? 0;
-  if (served >= limiterWaitCount) {
+  if (key !== limiterWaitKey || served >= limiterWaitCount) {
     return [0, 1];
   }
   limiterWaitsServed.set(key, served + 1);
@@ -232,8 +239,11 @@ vi.mock("@keeper.sh/calendar", async (importOriginal) => {
   };
 });
 
-const ingestSourcesModule = await import("../../src/jobs/ingest-sources");
-const ingestSourcesJob = ingestSourcesModule.default;
+const ingestSourcesModule = await import("../../src/ingest/ingest-sources");
+const runIngestPass = async () => {
+  const { result } = await ingestSourcesModule.ingestSourceCalendars(["calendar-under-test"]);
+  return result;
+};
 
 const emitted: EmittedEvent[] = [];
 const originalWrite = process.stdout.write.bind(process.stdout);
@@ -241,8 +251,10 @@ const originalWrite = process.stdout.write.bind(process.stdout);
 beforeEach(() => {
   emitted.length = 0;
   sourceCount = 1;
+  externalCalendarId = DEFAULT_EXTERNAL_CALENDAR_ID;
   gatedReadMs = 0;
   limiterWaitCount = 0;
+  limiterWaitKey = "ratelimit:user-1:google";
   limiterWaitsServed.clear();
   process.stdout.write = ((chunk: unknown) => {
     for (const line of String(chunk).split("\n")) {
@@ -259,7 +271,7 @@ afterEach(() => {
 });
 
 const runTick = async (): Promise<EmittedEvent[]> => {
-  await Promise.resolve(ingestSourcesJob.callback()).catch(() => null);
+  await Promise.resolve(runIngestPass()).catch(() => null);
   const events = emitted.filter((candidate) => candidate.operation?.name === "ingest-source");
   if (events.length === 0) {
     throw new Error("no ingest-source wide event was emitted");
@@ -308,10 +320,37 @@ describe("rate limiter attribution", () => {
     expect(event.wait?.rate_limiter_key).toBe("ratelimit:user-1:google");
   });
 
+  it("records the project budget as the key when Google's project quota held the ingest", async () => {
+    limiterWaitCount = 1;
+    limiterWaitKey = "ratelimit:google:project";
+
+    const event = await firstEvent();
+
+    expect(event.wait?.rate_limiter_ms).toBeGreaterThanOrEqual(LIMITER_WAIT_MS - TIMER_SLACK_MS);
+    expect(event.wait?.rate_limiter_key).toBe("ratelimit:google:project");
+  });
+
   it("records no limiter key when the ingest never waited", async () => {
     const event = await firstEvent();
 
     expect(event.outcome).toBe("success");
     expect(event.wait?.rate_limiter_key).toBeUndefined();
+  });
+});
+
+describe("source identity", () => {
+  it("names the source by its internal identifiers when the provider's calendar id is an address", async () => {
+    externalCalendarId = ACCOUNT_ADDRESS;
+
+    const event = await firstEvent();
+
+    expect(event.outcome).toBe("success");
+    expect(event.provider).toEqual({
+      account_id: "account-1",
+      calendar_id: CALENDAR_ID,
+      name: "google",
+    });
+    expect(event.user?.id).toBe("user-1");
+    expect(JSON.stringify(event)).not.toContain(ACCOUNT_ADDRESS);
   });
 });
