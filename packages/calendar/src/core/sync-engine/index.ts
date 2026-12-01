@@ -18,6 +18,12 @@ import { computeSyncOperations } from "../sync/operations";
 import type { ReconciliationScope, StaleReasonCounts } from "../sync/operations";
 import type { CalendarSyncProvider, EventUpdate, PendingChanges, PendingUpdate } from "./types";
 import { flushOrDeleteUnrecordedCopies } from "./unrecorded-copies";
+import {
+  collectTouchedMappingIds,
+  createEmptyDestinationRun,
+  resolveEchoDiffFields,
+} from "./destination-writes";
+import type { DestinationRunRecord, DestinationWrite } from "./destination-writes";
 import { appendOperationErrorTallies } from "./operation-error-tallies";
 import type { UnrecordedCopyTally } from "./unrecorded-copies";
 
@@ -242,9 +248,17 @@ const processAddResults = (
   addOperations: Extract<SyncOperation, { type: "add" }>[],
   pushResults: PushResult[],
   calendarId: string,
-): { changes: PendingChanges; added: number; addFailed: number; conflictsResolved: number; errors: OperationError[] } => {
+): {
+  changes: PendingChanges;
+  added: number;
+  addFailed: number;
+  conflictsResolved: number;
+  errors: OperationError[];
+  writes: DestinationWrite[];
+} => {
   const changes: PendingChanges = { inserts: [], deletes: [] };
   const errors: OperationError[] = [];
+  const writes: DestinationWrite[] = [];
   let added = 0;
   let addFailed = 0;
   let conflictsResolved = 0;
@@ -279,6 +293,13 @@ const processAddResults = (
     if (pushResult.conflictResolved) {
       conflictsResolved += 1;
     }
+    writes.push({
+      destinationUid: pushResult.remoteId,
+      echoDiffFields: resolveEchoDiffFields(pushResult.echo),
+      mirrorOf: operation.event.eventStateId ?? operation.event.id,
+      operation: "create",
+      sourceCalendarId: operation.event.calendarId,
+    });
     changes.inserts.push({
       eventStateId: operation.event.eventStateId ?? operation.event.id,
       sourceCalendarId: operation.event.calendarId,
@@ -296,7 +317,7 @@ const processAddResults = (
     }
   }
 
-  return { changes, added, addFailed, conflictsResolved, errors };
+  return { changes, added, addFailed, conflictsResolved, errors, writes };
 };
 
 const processUpdateResults = (
@@ -308,9 +329,11 @@ const processUpdateResults = (
   conflictsResolved: number;
   errors: OperationError[];
   unresolved: Extract<SyncOperation, { type: "replace" }>[];
+  writes: DestinationWrite[];
 } => {
   const updates: PendingUpdate[] = [];
   const errors: OperationError[] = [];
+  const writes: DestinationWrite[] = [];
   const unresolved: Extract<SyncOperation, { type: "replace" }>[] = [];
   let updated = 0;
   let conflictsResolved = 0;
@@ -342,6 +365,13 @@ const processUpdateResults = (
     if (pushResult.conflictResolved) {
       conflictsResolved += 1;
     }
+    writes.push({
+      destinationUid: operation.uid,
+      echoDiffFields: resolveEchoDiffFields(pushResult.echo),
+      mirrorOf: operation.event.eventStateId ?? operation.event.id,
+      operation: "update",
+      sourceCalendarId: operation.event.calendarId,
+    });
     updates.push({
       deleteIdentifier: pushResult.deleteId ?? pushResult.remoteId ?? operation.deleteId,
       endTime: operation.event.endTime,
@@ -353,16 +383,30 @@ const processUpdateResults = (
     });
   }
 
-  return { changes: { inserts: [], deletes: [], updates }, updated, conflictsResolved, errors, unresolved };
+  return {
+    changes: { inserts: [], deletes: [], updates },
+    updated,
+    conflictsResolved,
+    errors,
+    unresolved,
+    writes,
+  };
 };
 
 const processDeleteResults = (
   removeOperations: Extract<SyncOperation, { type: "remove" }>[],
   deleteResults: DeleteResult[],
   mappingsByRemoteIdentity: Map<string, EventMapping>,
-): { deleteIds: string[]; removed: number; removeFailed: number; errors: OperationError[] } => {
+): {
+  deleteIds: string[];
+  removed: number;
+  removeFailed: number;
+  errors: OperationError[];
+  writes: DestinationWrite[];
+} => {
   const deleteIds: string[] = [];
   const errors: OperationError[] = [];
+  const writes: DestinationWrite[] = [];
   let removed = 0;
   let removeFailed = 0;
 
@@ -386,14 +430,21 @@ const processDeleteResults = (
     }
 
     removed += 1;
-    const mappingId = operation.mappingId
-      ?? mappingsByRemoteIdentity.get(`${operation.uid}\u0000${operation.deleteId}`)?.id;
+    const mapping = mappingsByRemoteIdentity.get(`${operation.uid}\u0000${operation.deleteId}`);
+    const mappingId = operation.mappingId ?? mapping?.id;
     if (mappingId) {
       deleteIds.push(mappingId);
     }
+    writes.push({
+      destinationUid: operation.uid,
+      echoDiffFields: [],
+      mirrorOf: mapping?.eventStateId ?? null,
+      operation: "delete",
+      sourceCalendarId: mapping?.sourceCalendarId ?? null,
+    });
   }
 
-  return { deleteIds, removed, removeFailed, errors };
+  return { deleteIds, removed, removeFailed, errors, writes };
 };
 
 interface ExecuteRemoteResult {
@@ -406,6 +457,7 @@ interface ExecuteRemoteResult {
   checkpointRejected: boolean;
   updateFallbacks: number;
   updated: number;
+  writes: DestinationWrite[];
 }
 
 interface RunResult {
@@ -414,6 +466,7 @@ interface RunResult {
   conflictsResolved: number;
   errors: OperationError[];
   pushEcho?: PushEchoCounts;
+  writes: DestinationWrite[];
 }
 
 interface UpdateRunResult {
@@ -428,7 +481,8 @@ const executeAddRun = async (
 ): Promise<RunResult> => {
   const addEvents = adds.map((op) => op.event);
   const pushResults = await provider.pushEvents(addEvents);
-  const { added, addFailed, conflictsResolved, changes, errors } = processAddResults(adds, pushResults, calendarId);
+  const { added, addFailed, conflictsResolved, changes, errors, writes } =
+    processAddResults(adds, pushResults, calendarId);
   const pushEcho = createPushEchoCounts();
   tallyPushEcho(pushEcho, pushResults);
   return {
@@ -437,6 +491,7 @@ const executeAddRun = async (
     conflictsResolved,
     errors,
     pushEcho,
+    writes,
   };
 };
 
@@ -449,7 +504,8 @@ const executeUpdateRun = async (
     event: operation.event,
   }));
   const pushResults = await updateEvents(updates);
-  const { updated, conflictsResolved, changes, errors, unresolved } = processUpdateResults(replacements, pushResults);
+  const { updated, conflictsResolved, changes, errors, unresolved, writes } =
+    processUpdateResults(replacements, pushResults);
   const pushEcho = createPushEchoCounts();
   tallyPushEcho(pushEcho, pushResults);
   return {
@@ -459,6 +515,7 @@ const executeUpdateRun = async (
       conflictsResolved,
       errors,
       pushEcho,
+      writes,
     },
     unresolved,
   };
@@ -471,12 +528,14 @@ const executeRemoveRun = async (
 ): Promise<RunResult> => {
   const idsToDelete = removes.map((op) => op.deleteId);
   const deleteResults = await provider.deleteEvents(idsToDelete);
-  const { removed, removeFailed, deleteIds, errors } = processDeleteResults(removes, deleteResults, mappingsByRemoteIdentity);
+  const { removed, removeFailed, deleteIds, errors, writes } =
+    processDeleteResults(removes, deleteResults, mappingsByRemoteIdentity);
   return {
     changes: { inserts: [], deletes: deleteIds },
     result: { added: 0, addFailed: 0, removed, removeFailed },
     conflictsResolved: 0,
     errors,
+    writes,
   };
 };
 
@@ -500,6 +559,7 @@ const mergeRunResult = (
   };
   state.conflictsResolved += runResult.conflictsResolved;
   state.errors.push(...runResult.errors);
+  state.writes.push(...runResult.writes);
   if (runResult.pushEcho) {
     for (const key of Object.keys(state.pushEcho) as (keyof PushEchoCounts)[]) {
       state.pushEcho[key] += runResult.pushEcho[key];
@@ -537,6 +597,7 @@ interface ChunkedExecutionState {
   protectedRemoteUids: Set<string>;
   updateFallbacks: number;
   updated: number;
+  writes: DestinationWrite[];
 }
 
 const checkpointRun = async (
@@ -649,6 +710,7 @@ const replaceViaDeleteThenAdd = async (
     },
     conflictsResolved: 0,
     errors: processedRemoves.errors,
+    writes: processedRemoves.writes,
   }, false);
 
   const adds: Extract<SyncOperation, { type: "add" }>[] = [];
@@ -782,6 +844,7 @@ const executeRemoteOperations = async (
     protectedRemoteUids: new Set<string>(),
     updateFallbacks: 0,
     updated: 0,
+    writes: [],
   };
 
   for (const chunk of operationChunks) {
@@ -851,6 +914,7 @@ const executeRemoteOperations = async (
     checkpointRejected: state.checkpointRejected,
     updateFallbacks: state.updateFallbacks,
     updated: state.updated,
+    writes: state.writes,
   };
 };
 
@@ -873,20 +937,22 @@ interface SyncCalendarOptions {
 interface SyncCalendarResult extends SyncResult {
   conflictsResolved: number;
   errors: string[];
+  run: DestinationRunRecord;
   throttled: number;
   writeAccessDenied: boolean;
 }
 
-const EMPTY_RESULT: SyncCalendarResult = {
+const createEmptyResult = (): SyncCalendarResult => ({
   added: 0,
   addFailed: 0,
   removed: 0,
   removeFailed: 0,
   conflictsResolved: 0,
   errors: [],
+  run: createEmptyDestinationRun(),
   throttled: 0,
   writeAccessDenied: false,
-};
+});
 
 const appendDatabaseErrorFields = (
   event: Record<string, unknown>,
@@ -1044,7 +1110,7 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
     if (!stillCurrent) {
       wideEvent["outcome"] = "superseded";
       wideEvent["flushed"] = false;
-      return EMPTY_RESULT;
+      return createEmptyResult();
     }
 
     emitProgress("comparing", localEvents.length, state.remoteEvents.length);
@@ -1053,6 +1119,7 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
       operations,
       staleMappingIds,
       staleReasonCounts,
+      staleReasonsBySource,
     } = timer.measureSync("compute_operations", () => computeSyncOperations(
       localEvents,
       state.existingMappings,
@@ -1084,7 +1151,7 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
       wideEvent["events.add_failed"] = 0;
       wideEvent["events.removed"] = 0;
       wideEvent["events.remove_failed"] = 0;
-      return EMPTY_RESULT;
+      return createEmptyResult();
     }
 
     emitProgress("processing", localEvents.length, state.remoteEvents.length, {
@@ -1146,6 +1213,11 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
       ...outcome.result,
       conflictsResolved: outcome.conflictsResolved,
       errors: errorMessages,
+      run: {
+        staleReasonsBySource,
+        touchedMappingIds: collectTouchedMappingIds(operations, staleMappingIds),
+        writes: outcome.writes,
+      },
       throttled: outcome.errors.filter((operationError) =>
         typeof operationError.statusCode === "number" && isThrottleStatus(operationError.statusCode)).length,
       writeAccessDenied: outcome.errors.some((operationError) => operationError.writeAccessDenied === true),
@@ -1182,4 +1254,5 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
 };
 
 export { executeRemoteOperations, syncCalendar, OPERATION_ERROR_SAMPLE_SIZE };
-export type { CalendarSyncProvider, PendingChanges, SyncCalendarOptions };
+export type { CalendarSyncProvider, PendingChanges, SyncCalendarOptions, SyncCalendarResult };
+export type { DestinationRunRecord, DestinationWrite, EchoDiffField } from "./destination-writes";

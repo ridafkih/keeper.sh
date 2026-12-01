@@ -22,8 +22,25 @@ interface ReconciliationScope {
   withheldSourceEventStateIds?: ReadonlySet<string>;
 }
 
+type StaleReason =
+  | "all_day"
+  | "availability"
+  | "content"
+  | "description"
+  | "location"
+  | "occurrence_reassigned"
+  | "remote_missing"
+  | "source_changed"
+  | "summary"
+  | "time";
+
+type StaleReasonTally = Partial<Record<StaleReason, number>>;
+
+type StaleReasonsBySource = Map<string | null, StaleReasonTally>;
+
 interface StaleMappingResult {
   staleReasonCounts: StaleReasonCounts;
+  staleReasonsBySource: StaleReasonsBySource;
   staleMappingIds: string[];
   staleMappedEventIds: Set<string>;
   staleRemoteMappings: EventMapping[];
@@ -33,6 +50,7 @@ interface ComputeSyncOperationsResult {
   mappingUpdates: MappingUpdate[];
   operations: SyncOperation[];
   staleReasonCounts: StaleReasonCounts;
+  staleReasonsBySource: StaleReasonsBySource;
   staleMappingIds: string[];
 }
 
@@ -402,6 +420,42 @@ const recordStaleReasons = (
   }
 };
 
+const tallyStaleReasons = (
+  staleReasonsBySource: StaleReasonsBySource,
+  sourceCalendarId: string | null,
+  reasons: StaleReason[],
+): void => {
+  const tally = staleReasonsBySource.get(sourceCalendarId) ?? {};
+  for (const reason of reasons) {
+    tally[reason] = (tally[reason] ?? 0) + 1;
+  }
+  staleReasonsBySource.set(sourceCalendarId, tally);
+};
+
+const withReassignedOccurrences = (
+  staleReasonsBySource: StaleReasonsBySource,
+  reassignments: OccurrenceReassignment[],
+): StaleReasonsBySource => {
+  for (const { mapping } of reassignments) {
+    tallyStaleReasons(staleReasonsBySource, mapping.sourceCalendarId, ["occurrence_reassigned"]);
+  }
+  return staleReasonsBySource;
+};
+
+const listStaleReasons = (localHashChanged: boolean, remoteChanges: RemoteStateChanges): StaleReason[] => {
+  const flags: [StaleReason, boolean][] = [
+    ["source_changed", localHashChanged],
+    ["availability", remoteChanges.availability],
+    ["content", remoteChanges.content],
+    ["all_day", remoteChanges.contentFields?.allDay ?? false],
+    ["description", remoteChanges.contentFields?.description ?? false],
+    ["location", remoteChanges.contentFields?.location ?? false],
+    ["summary", remoteChanges.contentFields?.summary ?? false],
+    ["time", remoteChanges.time],
+  ];
+  return flags.filter(([, changed]) => changed).map(([reason]) => reason);
+};
+
 const identifyStaleMappings = (
   mappings: EventMapping[],
   localEventIds: Set<string>,
@@ -413,6 +467,7 @@ const identifyStaleMappings = (
   const staleMappedEventIds = new Set<string>();
   const staleRemoteMappings: EventMapping[] = [];
   const staleReasonCounts = createStaleReasonCounts();
+  const staleReasonsBySource: StaleReasonsBySource = new Map();
 
   for (const mapping of mappings) {
     const syncEventId = getMappingSyncEventId(mapping);
@@ -422,6 +477,7 @@ const identifyStaleMappings = (
       || authoritativeMappingIds.has(mapping.id);
     if (localEventExists && !remoteEvent && remoteReadCoversMapping) {
       staleReasonCounts.remoteMissing += 1;
+      tallyStaleReasons(staleReasonsBySource, mapping.sourceCalendarId, ["remote_missing"]);
       staleMappingIds.push(mapping.id);
       staleMappedEventIds.add(syncEventId);
       staleRemoteMappings.push(mapping);
@@ -446,6 +502,11 @@ const identifyStaleMappings = (
 
     if (localHashChanged || remoteStateChanged) {
       recordStaleReasons(staleReasonCounts, localHashChanged, remoteChanges);
+      tallyStaleReasons(
+        staleReasonsBySource,
+        mapping.sourceCalendarId,
+        listStaleReasons(localHashChanged, remoteChanges),
+      );
       staleMappingIds.push(mapping.id);
       staleMappedEventIds.add(syncEventId);
       staleRemoteMappings.push(mapping);
@@ -456,6 +517,7 @@ const identifyStaleMappings = (
     staleMappedEventIds,
     staleMappingIds,
     staleReasonCounts,
+    staleReasonsBySource,
     staleRemoteMappings,
   };
 };
@@ -695,7 +757,13 @@ const computeSyncOperations = (
       getRemoteIdentity(remoteEvent.uid, remoteEvent.deleteId)),
   );
 
-  const { staleMappingIds, staleMappedEventIds, staleReasonCounts, staleRemoteMappings } =
+  const {
+    staleMappingIds,
+    staleMappedEventIds,
+    staleReasonCounts,
+    staleReasonsBySource,
+    staleRemoteMappings,
+  } =
     identifyStaleMappings(
       standardMappings,
       localEventIds,
@@ -794,6 +862,7 @@ const computeSyncOperations = (
       ...staleReasonCounts,
       occurrenceReassigned: remoteReassignments.length,
     },
+    staleReasonsBySource: withReassignedOccurrences(staleReasonsBySource, remoteReassignments),
     staleMappingIds: [
       ...staleMappingIds,
       ...remoteReassignments.map(({ mapping }) => mapping.id),
@@ -817,5 +886,8 @@ export type {
   OccurrenceReassignment,
   ReconciliationScope,
   StaleMappingResult,
+  StaleReason,
   StaleReasonCounts,
+  StaleReasonsBySource,
+  StaleReasonTally,
 };

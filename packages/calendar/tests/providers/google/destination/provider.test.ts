@@ -266,6 +266,7 @@ describe("createGoogleSyncProvider", () => {
         remoteMissing: 0,
         remoteTimeChanged: 0,
       },
+      staleReasonsBySource: new Map(),
       staleMappingIds: [],
     });
 
@@ -307,6 +308,7 @@ describe("createGoogleSyncProvider", () => {
         remoteMissing: 0,
         remoteTimeChanged: 0,
       },
+      staleReasonsBySource: new Map(),
       staleMappingIds: [],
     });
   });
