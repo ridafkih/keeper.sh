@@ -17,7 +17,7 @@ const collectedBodies: string[] = [];
 const collector = Bun.serve({
   port: 0,
   fetch: async (request) => {
-    collectedBodies.push(await request.text());
+    collectedBodies.push(new TextDecoder().decode(Bun.gunzipSync(await request.bytes())));
     return Response.json({});
   },
 });
