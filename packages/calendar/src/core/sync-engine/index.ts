@@ -8,6 +8,8 @@ import type {
   SyncResult,
 } from "../types";
 import { hasPushEchoDivergence } from "../events/push-echo";
+import { toStoredMirrorColumns } from "../events/stored-mirror";
+import { isThrottleStatus } from "../utils/retry-after";
 import type { EventMapping } from "../events/mappings";
 import { getDatabaseErrorDetails } from "@keeper.sh/database";
 import type { SyncProgressUpdate } from "../sync/types";
@@ -284,7 +286,7 @@ const processAddResults = (
       calendarId,
       destinationEventUid: pushResult.remoteId,
       deleteIdentifier: pushResult.deleteId ?? pushResult.remoteId,
-      remoteAvailability: pushResult.remoteAvailability ?? null,
+      ...toStoredMirrorColumns(pushResult.stored),
       syncEventHash: createSyncEventContentHash(operation.event),
       startTime: operation.event.startTime,
       endTime: operation.event.endTime,
@@ -344,7 +346,7 @@ const processUpdateResults = (
       deleteIdentifier: pushResult.deleteId ?? pushResult.remoteId ?? operation.deleteId,
       endTime: operation.event.endTime,
       id: operation.staleMappingId,
-      remoteAvailability: pushResult.remoteAvailability ?? null,
+      ...toStoredMirrorColumns(pushResult.stored),
       startTime: operation.event.startTime,
       syncEventHash: createSyncEventContentHash(operation.event),
       syncEventId: operation.event.id,
@@ -871,6 +873,7 @@ interface SyncCalendarOptions {
 interface SyncCalendarResult extends SyncResult {
   conflictsResolved: number;
   errors: string[];
+  throttled: number;
   writeAccessDenied: boolean;
 }
 
@@ -881,6 +884,7 @@ const EMPTY_RESULT: SyncCalendarResult = {
   removeFailed: 0,
   conflictsResolved: 0,
   errors: [],
+  throttled: 0,
   writeAccessDenied: false,
 };
 
@@ -1142,6 +1146,8 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
       ...outcome.result,
       conflictsResolved: outcome.conflictsResolved,
       errors: errorMessages,
+      throttled: outcome.errors.filter((operationError) =>
+        typeof operationError.statusCode === "number" && isThrottleStatus(operationError.statusCode)).length,
       writeAccessDenied: outcome.errors.some((operationError) => operationError.writeAccessDenied === true),
     };
   } catch (error) {

@@ -15,6 +15,9 @@ interface EventMapping {
   destinationEventUid: string;
   deleteIdentifier: string;
   remoteAvailability?: EventAvailability | null;
+  remoteContentHash?: string | null;
+  remoteEndTime?: Date | null;
+  remoteStartTime?: Date | null;
   syncEventHash: string | null;
   startTime: Date;
   endTime: Date;
@@ -66,6 +69,9 @@ const getEventMappingsForDestination = async (
       eventStateId: eventMappingsTable.eventStateId,
       id: eventMappingsTable.id,
       remoteAvailability: eventMappingsTable.remoteAvailability,
+      remoteContentHash: eventMappingsTable.remoteContentHash,
+      remoteEndTime: eventMappingsTable.remoteEndTime,
+      remoteStartTime: eventMappingsTable.remoteStartTime,
       sourceCalendarId: eventMappingsTable.sourceCalendarId,
       syncEventId: eventMappingsTable.syncEventId,
       syncEventHash: eventMappingsTable.syncEventHash,

@@ -305,8 +305,10 @@ const getRemoteStateChanges = (
   localEvent: MaterializedSyncableEvent,
   remoteEvent: RemoteEvent,
 ): RemoteStateChanges => {
+  const expectedRemoteContentHash = mapping.remoteContentHash
+    ?? createEditableEventContentHash(localEvent);
   const remoteContentChanged = typeof remoteEvent.editableContentHash === "string"
-    && remoteEvent.editableContentHash !== createEditableEventContentHash(localEvent);
+    && remoteEvent.editableContentHash !== expectedRemoteContentHash;
   let contentFields: RemoteContentFieldChanges | null = null;
   if (remoteContentChanged && remoteEvent.editableContent) {
     const localContent = createEditableEventContentSnapshot(localEvent);
@@ -327,8 +329,11 @@ const getRemoteStateChanges = (
     ?? resolveWrittenAvailability(localEvent, remoteEvent);
   const remoteAvailabilityChanged = typeof remoteEvent.editableAvailability === "string"
     && remoteEvent.editableAvailability !== expectedRemoteAvailability;
-  const remoteTimeChanged = !isSameSerializedSecond(remoteEvent.startTime, mapping.startTime)
-    || !isSameSerializedSecond(remoteEvent.endTime, mapping.endTime);
+  const remoteTimeChanged = !isSameSerializedSecond(
+    remoteEvent.startTime,
+    mapping.remoteStartTime ?? mapping.startTime,
+  )
+    || !isSameSerializedSecond(remoteEvent.endTime, mapping.remoteEndTime ?? mapping.endTime);
 
   return {
     availability: remoteAvailabilityChanged,
