@@ -9,6 +9,7 @@ import type {
 } from "../types";
 import { hasPushEchoDivergence } from "../events/push-echo";
 import { toStoredMirrorColumns } from "../events/stored-mirror";
+import { isThrottleStatus } from "../utils/retry-after";
 import type { EventMapping } from "../events/mappings";
 import { getDatabaseErrorDetails } from "@keeper.sh/database";
 import type { SyncProgressUpdate } from "../sync/types";
@@ -872,6 +873,7 @@ interface SyncCalendarOptions {
 interface SyncCalendarResult extends SyncResult {
   conflictsResolved: number;
   errors: string[];
+  throttled: number;
   writeAccessDenied: boolean;
 }
 
@@ -882,6 +884,7 @@ const EMPTY_RESULT: SyncCalendarResult = {
   removeFailed: 0,
   conflictsResolved: 0,
   errors: [],
+  throttled: 0,
   writeAccessDenied: false,
 };
 
@@ -1143,6 +1146,8 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
       ...outcome.result,
       conflictsResolved: outcome.conflictsResolved,
       errors: errorMessages,
+      throttled: outcome.errors.filter((operationError) =>
+        typeof operationError.statusCode === "number" && isThrottleStatus(operationError.statusCode)).length,
       writeAccessDenied: outcome.errors.some((operationError) => operationError.writeAccessDenied === true),
     };
   } catch (error) {

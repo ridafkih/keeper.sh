@@ -72,7 +72,7 @@ const createThrottlingFetch = (requestedMasterIds: string[]): typeof fetch => {
     if (masterId === FAILING_MASTER_ID) {
       return Response.json(
         { error: { code: "TooManyRequests", message: "throttled" } },
-        { status: THROTTLED_STATUS },
+        { headers: { "Retry-After": "120" }, status: THROTTLED_STATUS },
       );
     }
 
