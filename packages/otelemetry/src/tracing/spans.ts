@@ -74,5 +74,60 @@ const withSpanInContext = <Result>(
 const withSpan = <Result>(name: string, options: SpanOptions, run: () => Promise<Result>): Promise<Result> =>
   withSpanInContext(name, options, resolveParentContext(options), run);
 
-export { SpanKind, markActiveSpanFailed, markSpanFailed, withSpan, withSpanInContext };
-export type { SpanOptions };
+interface SpanEventRecord {
+  name: string;
+  attributes: Attributes;
+}
+
+interface CompletedSpan {
+  name: string;
+  attributes: Attributes;
+  events?: SpanEventRecord[];
+  failed?: boolean;
+  startTime: number;
+}
+
+const isActiveSpanRecording = (): boolean => trace.getActiveSpan()?.isRecording() ?? false;
+
+const setActiveSpanAttributes = (attributes: Attributes): void => {
+  trace.getActiveSpan()?.setAttributes(attributes);
+};
+
+const addEvents = (span: Span, events: SpanEventRecord[]): void => {
+  for (const event of events) {
+    span.addEvent(event.name, event.attributes);
+  }
+};
+
+const addActiveSpanEvents = (events: SpanEventRecord[]): void => {
+  const span = trace.getActiveSpan();
+  if (span) {
+    addEvents(span, events);
+  }
+};
+
+const recordCompletedSpan = (completed: CompletedSpan): void => {
+  const span = tracer().startSpan(
+    completed.name,
+    { kind: SpanKind.INTERNAL, attributes: completed.attributes, startTime: completed.startTime },
+    context.active(),
+  );
+  addEvents(span, completed.events ?? []);
+  if (completed.failed) {
+    span.setStatus({ code: SpanStatusCode.ERROR });
+  }
+  span.end();
+};
+
+export {
+  SpanKind,
+  addActiveSpanEvents,
+  isActiveSpanRecording,
+  markActiveSpanFailed,
+  markSpanFailed,
+  recordCompletedSpan,
+  setActiveSpanAttributes,
+  withSpan,
+  withSpanInContext,
+};
+export type { Attributes as SpanAttributes, CompletedSpan, SpanEventRecord, SpanOptions };
