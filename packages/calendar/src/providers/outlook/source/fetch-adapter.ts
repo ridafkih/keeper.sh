@@ -93,6 +93,7 @@ const createOutlookSourceFetcher = (config: OutlookSourceFetcherConfig): Outlook
         unrepresentable: parsed.unrepresentableCount,
       },
       selfAuthoredEventCount: parsed.selfAuthoredCount,
+      selfAuthoredMethod: "uid_suffix_or_category",
       changedEventIds: result.changedEventIds,
       cancelledEventIds: result.cancelledEventIds,
       isDeltaSync: result.isDeltaSync,
