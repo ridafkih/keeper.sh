@@ -176,6 +176,7 @@ There are seven images currently available: two designed for convenience, and fi
 | POLAR_MODE                     | `api`         | Optional. Polar environment, `sandbox` or `production`.                                                                                                             |
 | POLAR_WEBHOOK_SECRET           | `api`         | Optional. Secret to verify Polar webhooks.                                                                                                                          |
 | ENCRYPTION_KEY                 | `api`, `cron`, `worker` | Key for encrypting CalDAV credentials at rest.<br><br>e.g. `openssl rand -base64 32`                                                                                |
+| TELEMETRY_HASH_SECRET          | `api`, `cron`, `worker` | Required. Secret used to hash calendar identifiers before they are attached to traces, so telemetry never carries them in readable form. The services refuse to start without it. Must be at least 32 characters.<br><br>e.g. `openssl rand -base64 32` |
 | RESEND_API_KEY                 | `api`         | Optional. API key for sending emails via Resend.                                                                                                                    |
 | FEEDBACK_EMAIL                 | `api`         | Optional. Address that in-app feedback submissions are emailed to, through the `user-feedback` and `problem-report` Resend templates. Agent feedback received at `/api/v1/agent-feedback` goes to the same address through the `agent-feedback` template, under an `Agent feedback:` subject. Requires `RESEND_API_KEY`. |
 | PASSKEY_RP_ID                  | `api`         | Optional. Relying party ID for passkey authentication.                                                                                                              |
@@ -353,11 +354,12 @@ The following will generate a `.env` file that contains the key used to generate
 
 ```bash
 cat > .env << EOF
-# BETTER_AUTH_SECRET and ENCRYPTION_KEY are required.
+# BETTER_AUTH_SECRET, ENCRYPTION_KEY and TELEMETRY_HASH_SECRET are required.
 # TRUSTED_ORIGINS is required if you plan on accessing Keeper.sh from an
 # origin other than http://localhost/
 BETTER_AUTH_SECRET=$(openssl rand -base64 32)
 ENCRYPTION_KEY=$(openssl rand -base64 32)
+TELEMETRY_HASH_SECRET=$(openssl rand -base64 32)
 TRUSTED_ORIGINS=
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
@@ -393,6 +395,7 @@ services:
     environment:
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      TELEMETRY_HASH_SECRET: ${TELEMETRY_HASH_SECRET}
       TRUSTED_ORIGINS: ${TRUSTED_ORIGINS}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
@@ -423,6 +426,7 @@ cat > .env << EOF
 # *_CLIENT_ID and *_CLIENT_SECRET are optional.
 BETTER_AUTH_SECRET=$(openssl rand -base64 32)
 ENCRYPTION_KEY=$(openssl rand -base64 32)
+TELEMETRY_HASH_SECRET=$(openssl rand -base64 32)
 DATABASE_URL=postgres://keeper:keeper@postgres:5432/keeper
 REDIS_URL=redis://redis:6379
 BETTER_AUTH_URL=http://localhost:3000
@@ -472,6 +476,7 @@ services:
       BETTER_AUTH_URL: ${BETTER_AUTH_URL}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      TELEMETRY_HASH_SECRET: ${TELEMETRY_HASH_SECRET}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       MICROSOFT_CLIENT_ID: ${MICROSOFT_CLIENT_ID:-}
@@ -506,6 +511,7 @@ cat > .env << EOF
 # The only optional variables are *_CLIENT_ID, *_CLIENT_SECRET
 BETTER_AUTH_SECRET=$(openssl rand -base64 32)
 ENCRYPTION_KEY=$(openssl rand -base64 32)
+TELEMETRY_HASH_SECRET=$(openssl rand -base64 32)
 VITE_API_URL=http://api:3001
 POSTGRES_USER=keeper
 POSTGRES_PASSWORD=keeper
@@ -557,6 +563,7 @@ services:
       BETTER_AUTH_URL: ${BETTER_AUTH_URL}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      TELEMETRY_HASH_SECRET: ${TELEMETRY_HASH_SECRET}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       MICROSOFT_CLIENT_ID: ${MICROSOFT_CLIENT_ID:-}
@@ -573,6 +580,7 @@ services:
       DATABASE_URL: postgres://keeper:keeper@postgres:5432/keeper
       REDIS_URL: redis://redis:6379
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      TELEMETRY_HASH_SECRET: ${TELEMETRY_HASH_SECRET}
       WORKER_JOB_QUEUE_ENABLED: "true"
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
@@ -590,6 +598,7 @@ services:
       DATABASE_URL: postgres://keeper:keeper@postgres:5432/keeper
       REDIS_URL: redis://redis:6379
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      TELEMETRY_HASH_SECRET: ${TELEMETRY_HASH_SECRET}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       MICROSOFT_CLIENT_ID: ${MICROSOFT_CLIENT_ID:-}
