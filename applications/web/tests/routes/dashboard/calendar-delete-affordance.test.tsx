@@ -80,6 +80,7 @@ const makeCalendar = (capabilities: string[]): CalendarDetail => ({
   excludeFocusTime: false,
   excludeOutOfOffice: false,
   excludeTitleKeywords: [],
+  forcedAvailability: null,
   id: CALENDAR_ID,
   ingestFailureCount: 0,
   ingestLastFailureAt: null,

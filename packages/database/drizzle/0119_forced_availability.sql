@@ -1,0 +1,2 @@
+ALTER TABLE "calendars" ADD COLUMN IF NOT EXISTS "forcedAvailability" text;--> statement-breakpoint
+ALTER TABLE "calendars" ADD CONSTRAINT "calendars_forced_availability_check" CHECK ("calendars"."forcedAvailability" IS NULL OR "calendars"."forcedAvailability" IN ('busy', 'free', 'oof'));

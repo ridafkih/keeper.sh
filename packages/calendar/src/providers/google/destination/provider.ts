@@ -1,4 +1,4 @@
-import { generateDeterministicEventUid, isKeeperEvent } from "../../../core/events/identity";
+import { generateDeterministicEventUid } from "../../../core/events/identity";
 import { ensureValidToken } from "../../../core/oauth/ensure-valid-token";
 import type { TokenState, TokenRefresher } from "../../../core/oauth/ensure-valid-token";
 import type { RedisRateLimiter } from "../../../core/utils/redis-rate-limiter";
@@ -30,8 +30,10 @@ import {
 } from "../shared/errors";
 import type { BatchSubRequest, BatchSubResponse } from "../shared/batch";
 import { parseEventTime } from "../shared/date-time";
+import { resolveIsAllDayEvent } from "../../../core/events/all-day";
 import { normalizeGoogleEvent } from "./normalize-event";
-import { serializeGoogleEvent } from "./serialize-event";
+import { restoreAllDayOooTimes, serializeGoogleEvent } from "./serialize-event";
+import { readKeeperEventUid, toGoogleEventId } from "./ooo-identity";
 import {
   createEditableEventContentSnapshot,
   hashEditableEventContentSnapshot,
@@ -53,6 +55,50 @@ interface GoogleSyncProviderConfig {
 }
 
 const isDirectEventId = (identifier: string): boolean => !identifier.includes("@");
+
+const readCalendarTimeZone = (body: unknown): string => {
+  if (
+    typeof body === "object"
+    && body !== null
+    && "timeZone" in body
+    && typeof body.timeZone === "string"
+    && body.timeZone.length > 0
+  ) {
+    return body.timeZone;
+  }
+  return "";
+};
+
+const readSettingValue = (body: unknown): string => {
+  if (
+    typeof body === "object"
+    && body !== null
+    && "value" in body
+    && typeof body.value === "string"
+    && body.value.length > 0
+  ) {
+    return body.value;
+  }
+  return "";
+};
+
+const hasAllDayOutOfOffice = (events: readonly (MaterializedSyncableEvent | undefined)[]): boolean => {
+  for (const event of events) {
+    if (event?.availability === "oof" && resolveIsAllDayEvent(event)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const pageHasOutOfOffice = (events: readonly GoogleEvent[]): boolean => {
+  for (const event of events) {
+    if (event.eventType === "outOfOffice") {
+      return true;
+    }
+  }
+  return false;
+};
 
 const extractBatchErrorMessage = (body: unknown, fallbackStatus: number): string => {
   const fallback = `Batch sub-request failed with status ${fallbackStatus}`;
@@ -78,24 +124,51 @@ const createFailedSubResponseResult = (response: BatchSubResponse): PushResult &
 const parseGoogleAvailability = (
   resource: GoogleEvent,
 ): MaterializedSyncableEvent["availability"] => {
+  if (resource.eventType === "outOfOffice") {
+    return "oof";
+  }
   if (resource.transparency === "transparent") {
     return "free";
   }
   return "busy";
 };
 
-const buildGoogleEchoObservation = (resource: GoogleEvent): PushEchoObservation | null => {
-  const startTime = parseEventTime(resource.start);
-  const endTime = parseEventTime(resource.end);
-  if (!startTime || !endTime) {
+const buildGoogleEchoObservation = (
+  resource: GoogleEvent,
+  destinationTimeZone = "",
+): PushEchoObservation | null => {
+  const parsedStart = parseEventTime(resource.start);
+  const parsedEnd = parseEventTime(resource.end);
+  if (!parsedStart || !parsedEnd) {
     return null;
   }
+
+  let startTime = parsedStart;
+  let endTime = parsedEnd;
+  let isAllDay = Boolean(resource.start?.date);
+  if (resource.eventType === "outOfOffice") {
+    const restored = restoreAllDayOooTimes(
+      resource.start?.dateTime,
+      resource.end?.dateTime,
+      parsedStart,
+      parsedEnd,
+      {
+        destinationTimeZone,
+        startTimeZone: resource.start?.timeZone,
+      },
+    );
+    ({ startTime, endTime } = restored);
+    if (restored.isAllDay) {
+      isAllDay = true;
+    }
+  }
+
   return {
     content: createEditableEventContentSnapshot({
       availability: parseGoogleAvailability(resource),
       description: resource.description,
       endTime,
-      isAllDay: Boolean(resource.start?.date),
+      isAllDay,
       location: resource.location,
       startTime,
       summary: resource.summary ?? "",
@@ -105,24 +178,28 @@ const buildGoogleEchoObservation = (resource: GoogleEvent): PushEchoObservation 
   };
 };
 
-const toGoogleRemoteEvent = (event: GoogleEvent): RemoteEvent | null => {
-  if (!event.iCalUID || !isKeeperEvent(event.iCalUID)) {
+const toGoogleRemoteEvent = (
+  event: GoogleEvent,
+  destinationTimeZone = "",
+): RemoteEvent | null => {
+  const keeperUid = readKeeperEventUid(event);
+  if (!keeperUid) {
     return null;
   }
-  const observation = buildGoogleEchoObservation(event);
+  const observation = buildGoogleEchoObservation(event, destinationTimeZone);
   if (!observation) {
     return null;
   }
   return {
-    deleteId: event.id ?? event.iCalUID,
+    deleteId: event.id ?? keeperUid,
     editableAvailability: parseGoogleAvailability(event),
     editableContent: observation.content,
     editableContentHash: hashEditableEventContentSnapshot(observation.content),
     endTime: observation.endTime,
     isKeeperEvent: true,
     startTime: observation.startTime,
-    supportedAvailabilities: ["busy", "free"],
-    uid: event.iCalUID,
+    supportedAvailabilities: ["busy", "free", "oof"],
+    uid: keeperUid,
   };
 };
 
@@ -131,13 +208,17 @@ interface ImportEcho {
   stored?: StoredMirrorState;
 }
 
-const readGoogleImportEcho = (sent: GoogleEvent, body: unknown): ImportEcho => {
+const readGoogleImportEcho = (
+  sent: GoogleEvent,
+  body: unknown,
+  destinationTimeZone = "",
+): ImportEcho => {
   if (!googleEventSchema.allows(body)) {
     return { comparison: { comparable: false, reason: "echo-not-parseable" } };
   }
   const echoResource = googleEventSchema.assert(body);
-  const echoObservation = buildGoogleEchoObservation(echoResource);
-  const sentObservation = buildGoogleEchoObservation(sent);
+  const echoObservation = buildGoogleEchoObservation(echoResource, destinationTimeZone);
+  const sentObservation = buildGoogleEchoObservation(sent, destinationTimeZone);
   if (!echoObservation || !sentObservation) {
     return { comparison: { comparable: false, reason: "echo-times-missing" } };
   }
@@ -254,22 +335,84 @@ const createGoogleSyncProvider = (config: GoogleSyncProviderConfig) => {
   };
 
   const eventsPath = `/calendar/v3/calendars/${encodeURIComponent(config.externalCalendarId)}/events`;
+  let cachedDestinationTimeZone = "";
+  let hasResolvedDestinationTimeZone = false;
 
-  // Writes go through events.import, which upserts by iCalUID: re-pushing an existing event updates it rather than 409ing.
+  const fetchGoogleJson = (path: string): Promise<unknown> =>
+    withBackoff(async () => {
+      if (config.rateLimiter) {
+        await config.rateLimiter.acquire(1, config.signal);
+      }
+      const response = await fetchWithTimeout(
+        new URL(path, GOOGLE_CALENDAR_API),
+        {
+          headers: { Authorization: `Bearer ${tokenState.accessToken}` },
+          method: "GET",
+        },
+        PROVIDER_PUSH_REQUEST_TIMEOUT_MS,
+        config.signal,
+      );
+      if (!response.ok) {
+        const errorBody = await response.text();
+        throw new GoogleCalendarApiError(response.status, errorBody);
+      }
+      return response.json();
+    }, {
+      signal: config.signal,
+      shouldRetry: (error) =>
+        error instanceof GoogleCalendarApiError && isRateLimitApiError(error.status, error.apiError),
+    });
+
+  const resolveDestinationTimeZone = async (): Promise<string> => {
+    if (hasResolvedDestinationTimeZone) {
+      return cachedDestinationTimeZone;
+    }
+
+    const calendarId = encodeURIComponent(config.externalCalendarId);
+    const sources: { path: string; read: (body: unknown) => string }[] = [
+      { path: `calendars/${calendarId}`, read: readCalendarTimeZone },
+      { path: `users/me/calendarList/${calendarId}`, read: readCalendarTimeZone },
+      { path: "users/me/settings/timezone", read: readSettingValue },
+    ];
+
+    let timeZone = "";
+    for (const source of sources) {
+      if (timeZone) {
+        break;
+      }
+      try {
+        timeZone = source.read(await fetchGoogleJson(source.path));
+      } catch {
+        // Calendar timezone, then calendarList, then the account setting.
+      }
+    }
+
+    cachedDestinationTimeZone = timeZone;
+    hasResolvedDestinationTimeZone = true;
+    return timeZone;
+  };
+
+  // Default events use events.import (upserts by iCalUID). Out-of-office requires events.insert.
   const buildPushRequest = (
     event: MaterializedSyncableEvent,
+    destinationTimeZone?: string,
   ): { uid: string; resource: GoogleEvent; request: BatchSubRequest } | null => {
     const uid = generateDeterministicEventUid(`${event.id}:${config.externalCalendarId}`);
-    const resource = serializeGoogleEvent(event, uid);
+    const resource = serializeGoogleEvent(event, uid, { destinationTimeZone });
     if (!resource) {
       return null;
+    }
+    const isOutOfOffice = resource.eventType === "outOfOffice";
+    let path = `${eventsPath}/import`;
+    if (isOutOfOffice) {
+      path = eventsPath;
     }
     return {
       uid,
       resource,
       request: {
         method: "POST",
-        path: `${eventsPath}/import`,
+        path,
         headers: { "Content-Type": "application/json" },
         body: resource,
       },
@@ -278,6 +421,11 @@ const createGoogleSyncProvider = (config: GoogleSyncProviderConfig) => {
 
   const pushEvents = async (events: MaterializedSyncableEvent[]): Promise<PushResult[]> => {
     await refreshIfNeeded();
+
+    let destinationTimeZone = "";
+    if (hasAllDayOutOfOffice(events)) {
+      destinationTimeZone = await resolveDestinationTimeZone();
+    }
 
     const results: PushResult[] = Array.from({ length: events.length });
     const pending: {
@@ -295,7 +443,7 @@ const createGoogleSyncProvider = (config: GoogleSyncProviderConfig) => {
         continue;
       }
 
-      const built = buildPushRequest(event);
+      const built = buildPushRequest(event, destinationTimeZone);
       if (!built) {
         results[index] = { success: true };
         continue;
@@ -316,6 +464,14 @@ const createGoogleSyncProvider = (config: GoogleSyncProviderConfig) => {
 
     const responses = await executeBatchChunked(requests, tokenState.accessToken, { rateLimiter: config.rateLimiter, signal: config.signal, timeoutMs: PROVIDER_PUSH_REQUEST_TIMEOUT_MS });
 
+    const conflictUpdates: {
+      batchIndex: number;
+      entryIndex: number;
+      resource: GoogleEvent;
+      uid: string;
+    }[] = [];
+    const conflictUpdateRequests: BatchSubRequest[] = [];
+
     for (const entry of pending) {
       const response = responses[entry.batchIndex];
       if (!response) {
@@ -330,10 +486,54 @@ const createGoogleSyncProvider = (config: GoogleSyncProviderConfig) => {
           deleteId,
           entry.uid,
           response.statusCode,
-          readGoogleImportEcho(entry.resource, response.body),
+          readGoogleImportEcho(entry.resource, response.body, destinationTimeZone),
         );
+      } else if (response.statusCode === HTTP_STATUS.CONFLICT && entry.resource.eventType === "outOfOffice") {
+        const { id: _ignoredId, ...updateBody } = entry.resource;
+        conflictUpdates.push({
+          batchIndex: conflictUpdateRequests.length,
+          entryIndex: entry.index,
+          resource: updateBody,
+          uid: entry.uid,
+        });
+        conflictUpdateRequests.push({
+          method: "PUT",
+          path: `${eventsPath}/${encodeURIComponent(toGoogleEventId(entry.uid))}`,
+          headers: { "Content-Type": "application/json" },
+          body: updateBody,
+        });
       } else {
         results[entry.index] = createFailedSubResponseResult(response);
+      }
+    }
+
+    if (conflictUpdateRequests.length > 0) {
+      const updateResponses = await executeBatchChunked(
+        conflictUpdateRequests,
+        tokenState.accessToken,
+        { rateLimiter: config.rateLimiter, signal: config.signal, timeoutMs: PROVIDER_PUSH_REQUEST_TIMEOUT_MS },
+      );
+
+      for (const update of conflictUpdates) {
+        const response = updateResponses[update.batchIndex];
+        if (response && response.statusCode >= 200 && response.statusCode < 300) {
+          results[update.entryIndex] = createImportResult(
+            getImportedEventId(response.body) ?? toGoogleEventId(update.uid),
+            update.uid,
+            response.statusCode,
+            readGoogleImportEcho(update.resource, response.body, destinationTimeZone),
+          );
+          continue;
+        }
+        if (!response) {
+          results[update.entryIndex] = {
+            error: "Missing batch response",
+            errorType: "GoogleBatchProtocolError",
+            success: false,
+          };
+          continue;
+        }
+        results[update.entryIndex] = createFailedSubResponseResult(response);
       }
     }
 
@@ -468,6 +668,10 @@ const createGoogleSyncProvider = (config: GoogleSyncProviderConfig) => {
     url.searchParams.set("maxResults", String(GOOGLE_CALENDAR_MAX_RESULTS));
     url.searchParams.set("timeMin", options.timeMin.toISOString());
     url.searchParams.set("timeMax", options.timeMax.toISOString());
+    // Explicit event types: some Google responses omit out-of-office when this is unset.
+    url.searchParams.append("eventTypes", "default");
+    url.searchParams.append("eventTypes", "outOfOffice");
+    url.searchParams.append("eventTypes", "focusTime");
     if (pageToken) {
       url.searchParams.set("pageToken", pageToken);
     }
@@ -489,10 +693,15 @@ const createGoogleSyncProvider = (config: GoogleSyncProviderConfig) => {
 
     const body = await response.json();
     const data = googleEventListSchema.assert(body);
+    const pageItems = data.items ?? [];
+    let destinationTimeZone = "";
+    if (pageHasOutOfOffice(pageItems)) {
+      destinationTimeZone = await resolveDestinationTimeZone();
+    }
 
     const items: RemoteEvent[] = [];
-    for (const event of data.items ?? []) {
-      const remoteEvent = toGoogleRemoteEvent(event);
+    for (const event of pageItems) {
+      const remoteEvent = toGoogleRemoteEvent(event, destinationTimeZone);
       if (remoteEvent) {
         items.push(remoteEvent);
       }

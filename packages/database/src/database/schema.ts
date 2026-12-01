@@ -18,6 +18,7 @@ import {
   DEFAULT_FEED_SETTINGS,
   DEFAULT_FUTURE_SYNC_RANGE,
   DEFAULT_HISTORIC_SYNC_RANGE,
+  FORCED_AVAILABILITIES,
   SYNC_RANGE_DEFINITIONS,
 } from "@keeper.sh/data-schemas";
 import { user } from "./auth-schema";
@@ -26,6 +27,8 @@ const DEFAULT_EVENT_COUNT = 0;
 
 const toSqlValueList = (values: readonly string[]): string =>
   values.map((value) => `'${value}'`).join(", ");
+
+const FORCED_AVAILABILITY_SQL_VALUES = toSqlValueList(FORCED_AVAILABILITIES);
 
 const SYNC_RANGE_SQL_VALUES = SYNC_RANGE_DEFINITIONS
   .map(({ value }) => `'${value}'`)
@@ -129,6 +132,8 @@ const calendarsTable = pgTable(
     excludeFocusTime: boolean().notNull().default(false),
     excludeOutOfOffice: boolean().notNull().default(false),
     excludeTitleKeywords: text().array().notNull().default([]),
+    /** When set, destination events use this availability instead of the source value. */
+    forcedAvailability: text(),
     includeInIcalFeed: boolean().notNull().default(false),
     treatFullDayTimedEventsAsAllDay: boolean().notNull().default(false),
     customEventName: text().notNull().default("{{calendar_name}}"),
@@ -177,6 +182,10 @@ const calendarsTable = pgTable(
      * asserts it, far from the writer that caused it. Constraining them here
      * keeps a corrupt persisted value distinguishable from a corrupt read.
      */
+    check(
+      "calendars_forced_availability_check",
+      sql`${table.forcedAvailability} IS NULL OR ${table.forcedAvailability} IN (${sql.raw(FORCED_AVAILABILITY_SQL_VALUES)})`,
+    ),
     check(
       "calendars_sync_ranges_check",
       sql`"syncHistoricRange" IN (${sql.raw(SYNC_RANGE_SQL_VALUES)}) AND "syncFutureRange" IN (${sql.raw(SYNC_RANGE_SQL_VALUES)})`,

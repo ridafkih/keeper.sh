@@ -18,6 +18,7 @@ export const excludeEventLocationAtom = selectAtom(calendarDetailAtom, (detail) 
 export const excludeAllDayEventsAtom = selectAtom(calendarDetailAtom, (detail) => detail?.excludeAllDayEvents ?? false);
 export const excludeFocusTimeAtom = selectAtom(calendarDetailAtom, (detail) => detail?.excludeFocusTime ?? false);
 export const excludeOutOfOfficeAtom = selectAtom(calendarDetailAtom, (detail) => detail?.excludeOutOfOffice ?? false);
+export const forcedAvailabilityAtom = selectAtom(calendarDetailAtom, (detail) => detail?.forcedAvailability ?? null);
 const NO_AVAILABILITIES: ExcludableAvailability[] = [];
 export const excludeAvailabilitiesAtom = selectAtom(calendarDetailAtom, (detail) => detail?.excludeAvailabilities ?? NO_AVAILABILITIES);
 const NO_TITLE_KEYWORDS: string[] = [];

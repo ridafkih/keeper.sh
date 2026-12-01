@@ -100,6 +100,55 @@ describe("serializeGoogleEvent", () => {
     expect(event?.end).toStrictEqual({ date: "2026-11-04" });
   });
 
+  it("writes out of office as a timed Google event with a deterministic id", () => {
+    const event = serializeGoogleEvent(
+      {
+        availability: "oof",
+        calendarId: "calendar-id",
+        calendarName: "Calendar",
+        calendarUrl: null,
+        endTime: new Date("2026-03-15T10:00:00.000Z"),
+        id: "event-id",
+        sourceEventUid: "source-uid",
+        startTime: new Date("2026-03-15T09:00:00.000Z"),
+        summary: "Away",
+      },
+      "destination-uid@keeper.sh",
+    );
+
+    expect(event?.eventType).toBe("outOfOffice");
+    expect(event?.iCalUID).toBeUndefined();
+    expect(event?.id).toMatch(/^[0-9a-f]{64}$/);
+    expect(event?.extendedProperties?.private?.keeperEventUid).toBe("destination-uid@keeper.sh");
+    expect(event?.outOfOfficeProperties).toEqual({
+      autoDeclineMode: "declineAllConflictingInvitations",
+    });
+    expect(event?.transparency).toBe("opaque");
+    expect(event?.start).toStrictEqual({ dateTime: "2026-03-15T09:00:00.000Z" });
+  });
+
+  it("writes all-day out of office as destination-local offsets", () => {
+    const event = serializeGoogleEvent(
+      {
+        availability: "oof",
+        calendarId: "calendar-id",
+        calendarName: "Calendar",
+        calendarUrl: null,
+        endTime: new Date("2026-09-01T00:00:00.000Z"),
+        id: "event-id",
+        isAllDay: true,
+        sourceEventUid: "source-uid",
+        startTime: new Date("2026-08-22T00:00:00.000Z"),
+        summary: "Gamescom",
+      },
+      "destination-uid@keeper.sh",
+      { destinationTimeZone: "Europe/Berlin" },
+    );
+
+    expect(event?.start).toStrictEqual({ dateTime: "2026-08-22T00:00:00+02:00" });
+    expect(event?.end).toStrictEqual({ dateTime: "2026-08-31T23:59:59+02:00" });
+  });
+
   it("takes only the event and its uid", () => {
     expect(serializeGoogleEvent).toHaveLength(2);
   });

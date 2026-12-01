@@ -1,5 +1,6 @@
 import type {
   ExcludableAvailability,
+  ForcedAvailability,
   SyncRange,
   SyncRuleOverrides,
   SyncRules,
@@ -65,6 +66,7 @@ export interface CalendarDetail {
   excludeFocusTime: boolean;
   excludeOutOfOffice: boolean;
   excludeTitleKeywords: string[];
+  forcedAvailability: ForcedAvailability | null;
   treatFullDayTimedEventsAsAllDay: boolean;
   syncFutureRange: SyncRange;
   syncHistoricRange: SyncRange;
