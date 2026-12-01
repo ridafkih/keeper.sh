@@ -5,6 +5,7 @@ import {
   createDatabaseFlush,
   createAdaptiveCalDAVAccountLimiter,
   createGoogleUserRateLimiter,
+  createOutlookAccountRequestLimiter,
   createRedisRateLimiter,
   getCalDAVAccountThrottlePolicy,
   withGoogleProjectBudget,
@@ -21,7 +22,7 @@ import {
 import { OUTLOOK_REQUESTS_PER_MINUTE } from "@keeper.sh/constants";
 import { syncRangeSchema } from "@keeper.sh/data-schemas";
 import type { Plan } from "@keeper.sh/data-schemas";
-import type { RedisRateLimiter } from "@keeper.sh/calendar";
+import type { RedisLeaseClient, RedisRateLimiter } from "@keeper.sh/calendar";
 import type { SafeFetchOptions } from "@keeper.sh/calendar/safe-fetch";
 import type {
   EventMapping,
@@ -85,6 +86,24 @@ const createProviderRateLimiter = (
   return createRedisRateLimiter(redis, `ratelimit:${userId}:outlook`, {
     requestsPerMinute: OUTLOOK_REQUESTS_PER_MINUTE,
   });
+};
+
+const toRedisLeaseClient = (redis: Redis): RedisLeaseClient => ({
+  del: (...keys: string[]): Promise<number> => redis.del(...keys),
+  set: (key: string, value: string, ...options: string[]): Promise<string | null> =>
+    redis.call("set", key, value, ...options) as Promise<string | null>,
+});
+
+// Import holds permits from the same per-mailbox budget, so writes and reads never stack past Graph's limit.
+const createMailboxLimiter = (
+  redis: Redis,
+  accountId: string,
+  provider: string,
+): RedisRateLimiter | undefined => {
+  if (provider !== "outlook") {
+    return;
+  }
+  return createOutlookAccountRequestLimiter(toRedisLeaseClient(redis), accountId);
 };
 
 const resetDestinationBackoff = async (
@@ -925,6 +944,7 @@ const syncDestinationsForUser = async (
             destination.provider,
             config.googleProjectRequestsPerMinute,
           ),
+          mailboxLimiter: createMailboxLimiter(redis, destination.accountId, destination.provider),
           signal: config.abortSignal,
         }));
         const syncProvider = providerResolve.value;

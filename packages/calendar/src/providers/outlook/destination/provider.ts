@@ -51,6 +51,11 @@ import { normalizeOutlookEvent } from "./normalize-event";
 import { serializeOutlookEvent } from "./serialize-event";
 import { fetchWithTimeout } from "../../../core/utils/fetch-with-timeout";
 import {
+  acquireMailboxPermits,
+  releaseMailboxPermits,
+  withMailboxPermit,
+} from "../../../core/utils/mailbox-permits";
+import {
   createEditableEventContentSnapshot,
   hashEditableEventContentSnapshot,
 } from "../../../core/events/content-hash";
@@ -64,6 +69,7 @@ interface OutlookSyncProviderConfig {
   userId: string;
   refreshAccessToken?: TokenRefresher;
   rateLimiter?: RedisRateLimiter;
+  mailboxLimiter?: RedisRateLimiter;
   signal?: AbortSignal;
 }
 
@@ -213,6 +219,13 @@ const readOutlookCreateEcho = (
   };
 };
 
+const resolveSliceSize = (permitCount: number, requestCount: number): number => {
+  if (permitCount === 0) {
+    return requestCount;
+  }
+  return permitCount;
+};
+
 const createOutlookSyncProvider = (config: OutlookSyncProviderConfig) => {
   const tokenState: TokenState = {
     accessToken: config.accessToken,
@@ -266,12 +279,8 @@ const createOutlookSyncProvider = (config: OutlookSyncProviderConfig) => {
     );
   };
 
-  const sendRequestWithRetry = (
-    url: URL,
-    init: RequestInit,
-    requestCount: number,
-  ): Promise<Response> =>
-    withBackoff(() => sendRequest(url, init, requestCount), {
+  const retryWhileThrottled = <TResult>(operation: () => Promise<TResult>): Promise<TResult> =>
+    withBackoff(operation, {
       getRetryDelayMs: getThrottleRetryDelayMs,
       maxRetries: OUTLOOK_MAX_THROTTLE_RETRIES,
       onRetry: recordThrottleRetry,
@@ -279,8 +288,18 @@ const createOutlookSyncProvider = (config: OutlookSyncProviderConfig) => {
       signal: config.signal,
     });
 
-  const sendBatch = async (requests: GraphBatchRequest[]): Promise<GraphBatchSubResponse[]> => {
-    const response = await sendRequestWithRetry(new URL(graphBatchUrl), {
+  const sendRequestWithRetry = (
+    url: URL,
+    init: RequestInit,
+  ): Promise<Response> =>
+    retryWhileThrottled(() => withMailboxPermit(
+      config.mailboxLimiter,
+      () => sendRequest(url, init, 1),
+      config.signal,
+    ));
+
+  const postBatch = async (requests: GraphBatchRequest[]): Promise<GraphBatchSubResponse[]> => {
+    const response = await sendRequest(new URL(graphBatchUrl), {
       body: JSON.stringify({ requests }),
       headers: getHeaders(),
       method: "POST",
@@ -291,6 +310,34 @@ const createOutlookSyncProvider = (config: OutlookSyncProviderConfig) => {
     }
 
     return microsoftGraphBatchResponseSchema.assert(await response.json()).responses;
+  };
+
+  /*
+   * Graph runs a batch's sub-requests concurrently and counts each against the mailbox's
+   * concurrency limit, so a batch only carries as many sub-requests as permits it holds.
+   */
+  const postPermittedSlice = async (
+    requests: GraphBatchRequest[],
+  ): Promise<{ responses: GraphBatchSubResponse[]; sentCount: number }> => {
+    const permits = await acquireMailboxPermits(config.mailboxLimiter, requests.length, config.signal);
+    try {
+      const slice = requests.slice(0, resolveSliceSize(permits.length, requests.length));
+      return { responses: await postBatch(slice), sentCount: slice.length };
+    } finally {
+      await releaseMailboxPermits(permits);
+    }
+  };
+
+  const sendBatch = async (requests: GraphBatchRequest[]): Promise<GraphBatchSubResponse[]> => {
+    const responses: GraphBatchSubResponse[] = [];
+    let remaining = requests;
+    while (remaining.length > 0) {
+      const pending = remaining;
+      const sent = await retryWhileThrottled(() => postPermittedSlice(pending));
+      responses.push(...sent.responses);
+      remaining = remaining.slice(sent.sentCount);
+    }
+    return responses;
   };
 
   const sendGraphBatch = (requests: GraphBatchRequest[]): Promise<Map<string, GraphBatchOutcome>> =>
@@ -428,7 +475,7 @@ const createOutlookSyncProvider = (config: OutlookSyncProviderConfig) => {
           Prefer: `outlook.body-content-type="text"`,
         },
         method: "GET",
-      }, 1);
+      });
 
       if (!response.ok) {
         throw new Error(await readGraphErrorMessage(response));
@@ -467,7 +514,7 @@ const createOutlookSyncProvider = (config: OutlookSyncProviderConfig) => {
           Prefer: `outlook.body-content-type="text"`,
         },
         method: "GET",
-      }, 1);
+      });
 
       if (response.status === HTTP_STATUS.NOT_FOUND) {
         await response.body?.cancel?.();
@@ -509,7 +556,7 @@ const createOutlookSyncProvider = (config: OutlookSyncProviderConfig) => {
           Prefer: `outlook.body-content-type="text"`,
         },
         method: "GET",
-      }, 1);
+      });
 
       if (response.status === HTTP_STATUS.NOT_FOUND) {
         await response.body?.cancel?.();
