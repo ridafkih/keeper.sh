@@ -8,6 +8,7 @@ import { Client } from "pg";
 import { readUserAgentFeedbackEnabled } from "../../src/database/user-agent-feedback";
 import { closeDatabase, createDatabase } from "../../src/utils/database";
 import { MIGRATION_LOCK_NAME } from "../../src/database/roles";
+import { READONLY_TABLES, READONLY_WITHHELD_TABLES } from "../../src/database/readonly-access";
 import type { ProvisionReport } from "../../src/database/roles";
 
 const SUPERUSER_DATABASE_URL = Bun.env.MIGRATION_TEST_DATABASE_URL;
@@ -134,11 +135,11 @@ const runScript = async (script: string, env: Record<string, string>): Promise<s
   return output;
 };
 
-const readonlyUrl = (enabled: boolean, databaseName: string): string => {
+const readonlyEnvironment = (enabled: boolean, databaseName: string): Record<string, string> => {
   if (!enabled) {
-    return "";
+    return { DATABASE_READONLY_ENABLED: "", DATABASE_READONLY_URL: "" };
   }
-  return urlFor(READONLY, databaseName);
+  return { DATABASE_READONLY_ENABLED: "true", DATABASE_READONLY_URL: urlFor(READONLY, databaseName) };
 };
 
 const provisionRoles = async (
@@ -150,7 +151,7 @@ const provisionRoles = async (
     DATABASE_MCP_URL: urlFor(MCP, databaseName),
     DATABASE_MIGRATION_URL: urlFor(MIGRATION, databaseName),
     DATABASE_OWNER_ROLE: OWNER,
-    DATABASE_READONLY_URL: readonlyUrl(readonly, databaseName),
+    ...readonlyEnvironment(readonly, databaseName),
     DATABASE_RUNTIME_CONNECTION_LIMIT: "20",
     DATABASE_RUNTIME_URL: urlFor(RUNTIME, databaseName),
     DATABASE_URL: urlFor(ADMINISTRATOR, databaseName),
@@ -211,7 +212,7 @@ describe("separate database roles", () => {
       { connectionLimit: 5, elevated: false, login: true, memberOf: [], name: MCP },
       { connectionLimit: -1, elevated: false, login: true, memberOf: [OWNER], name: MIGRATION },
       { connectionLimit: -1, elevated: false, login: false, memberOf: [], name: OWNER },
-      { connectionLimit: -1, elevated: false, login: true, memberOf: [], name: READONLY },
+      { connectionLimit: 3, elevated: false, login: true, memberOf: [], name: READONLY },
     ]);
   });
 
@@ -323,22 +324,70 @@ describe("separate database roles", () => {
     });
   });
 
-  it("lets the readonly role read every table, including ones migrations created later, and change nothing", async () => {
+  it("classifies every application column as readable or withheld from the readonly role", async () => {
+    const columns = await withConnection(superuserUrl(), (superuser) =>
+      superuser.query<{ column: string; table: string }>(
+        `SELECT table_name::text AS "table", column_name::text AS "column"
+         FROM information_schema.columns WHERE table_schema = 'public'`,
+      ));
+    const present = new Set(columns.rows.map(({ column, table }) => `${table}.${column}`));
+    const tables = new Set(columns.rows.map(({ table }) => table));
+
+    const unclassified = [...present].filter((name) => {
+      const [table = "", column = ""] = name.split(".");
+      if (READONLY_WITHHELD_TABLES.includes(table)) {
+        return false;
+      }
+      const classified = READONLY_TABLES[table];
+      return !classified?.readable.includes(column) && !classified?.withheld.includes(column);
+    });
+    expect(unclassified).toEqual([]);
+
+    const stale = [
+      ...READONLY_WITHHELD_TABLES.filter((table) => !tables.has(table)),
+      ...Object.entries(READONLY_TABLES).flatMap(([table, { readable, withheld }]) =>
+        [...readable, ...withheld].map((column) => `${table}.${column}`).filter((name) => !present.has(name))),
+    ];
+    expect(stale).toEqual([]);
+  });
+
+  it("lets the readonly role read the allowlisted columns, including ones migrations created later, and nothing else", async () => {
+    expect(firstReport?.readonlyColumns).toContain(`"public"."user"."email"`);
+    expect(firstReport?.readonlyColumns).not.toContain(`"public"."session"."token"`);
+
     await withConnection(superuserUrl(), (superuser) =>
       superuser.query(
         `INSERT INTO "user" ("id", "email", "name") VALUES ('readonly-user', 'readonly@keeper.test', 'Readonly')`,
       ));
+    await provisionRoles();
 
     await withConnection(urlFor(READONLY), async (readonly) => {
-      const setting = await readonly.query<{ readOnly: string }>(
-        `SELECT current_setting('default_transaction_read_only') AS "readOnly"`,
+      const settings = await readonly.query(
+        `SELECT
+           current_setting('default_transaction_read_only') AS "readOnly",
+           current_setting('statement_timeout') AS "statementTimeout",
+           current_setting('idle_in_transaction_session_timeout') AS "idleTimeout",
+           current_setting('lock_timeout') AS "lockTimeout"`,
       );
-      expect(setting.rows).toEqual([{ readOnly: "on" }]);
+      expect(settings.rows).toEqual([
+        { idleTimeout: "2min", lockTimeout: "5s", readOnly: "on", statementTimeout: "1min" },
+      ]);
 
       const users = await readonly.query(`SELECT "email" FROM "user" WHERE "id" = 'readonly-user'`);
       expect(users.rows).toEqual([{ email: "readonly@keeper.test" }]);
-      const created = await readonly.query(`SELECT * FROM "${TABLE_CREATED_BY_THE_MIGRATION_ROLE}"`);
+      const created = await readonly.query(`SELECT "userId" FROM "${TABLE_CREATED_BY_THE_MIGRATION_ROLE}"`);
       expect(created.rows).toEqual([]);
+      const sessions = await readonly.query(`SELECT "id", "userId", "expiresAt" FROM "session"`);
+      expect(sessions.rows).toEqual([]);
+
+      await expectDenied(readonly, `SELECT * FROM "session"`);
+      await expectDenied(readonly, `SELECT "token" FROM "session"`);
+      await expectDenied(readonly, `SELECT "accessToken", "refreshToken" FROM "oauth_credentials"`);
+      await expectDenied(readonly, `SELECT "password" FROM "account"`);
+      await expectDenied(readonly, `SELECT "token" FROM "ical_feeds"`);
+      await expectDenied(readonly, `SELECT * FROM "jwks"`);
+      await expectDenied(readonly, `SELECT * FROM "verification"`);
+      await expectDenied(readonly, `SELECT * FROM "oauth_access_token"`);
 
       await readonly.query("SET default_transaction_read_only = off");
       await expectDenied(readonly, `INSERT INTO "user" ("id", "email", "name") VALUES ('intruder', 'intruder@keeper.test', 'Intruder')`);
@@ -355,6 +404,27 @@ describe("separate database roles", () => {
 
     await withConnection(superuserUrl(), (superuser) =>
       superuser.query(`DELETE FROM "user" WHERE "id" = 'readonly-user'`));
+  });
+
+  it("refuses a readonly URL without the flag, and the flag without a URL", async () => {
+    await expect(runScript("roles.ts", {
+      DATABASE_MCP_URL: urlFor(MCP),
+      DATABASE_MIGRATION_URL: urlFor(MIGRATION),
+      DATABASE_OWNER_ROLE: OWNER,
+      DATABASE_READONLY_ENABLED: "",
+      DATABASE_READONLY_URL: urlFor(READONLY),
+      DATABASE_RUNTIME_URL: urlFor(RUNTIME),
+      DATABASE_URL: urlFor(ADMINISTRATOR),
+    })).rejects.toThrow("DATABASE_READONLY_ENABLED");
+    await expect(runScript("roles.ts", {
+      DATABASE_MCP_URL: urlFor(MCP),
+      DATABASE_MIGRATION_URL: urlFor(MIGRATION),
+      DATABASE_OWNER_ROLE: OWNER,
+      DATABASE_READONLY_ENABLED: "true",
+      DATABASE_READONLY_URL: "",
+      DATABASE_RUNTIME_URL: urlFor(RUNTIME),
+      DATABASE_URL: urlFor(ADMINISTRATOR),
+    })).rejects.toThrow("DATABASE_READONLY_URL is missing");
   });
 
   it("keeps the migration role powerless unless it acts as the owner", async () => {
