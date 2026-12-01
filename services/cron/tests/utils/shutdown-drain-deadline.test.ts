@@ -24,6 +24,7 @@ vi.mock("../../src/env", () => ({
     DATABASE_POOL_MAX: 10,
     DATABASE_URL: TEST_DATABASE_URL,
     REDIS_URL: "redis://cron-test:6379",
+    TELEMETRY_HASH_SECRET: "cron-test-telemetry-secret-0123456789",
   },
 }));
 
@@ -48,6 +49,7 @@ vi.mock("@keeper.sh/premium", () => ({
 }));
 
 vi.mock("@keeper.sh/calendar", () => ({
+  createTelemetryIdentifiers: () => ({ forUser: () => (identifier: string) => identifier }),
   resolveWebhookConfig: () => null,
 }));
 

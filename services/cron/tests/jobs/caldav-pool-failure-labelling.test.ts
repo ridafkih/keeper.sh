@@ -128,6 +128,7 @@ const createUpdateQuery = (): unknown => {
 };
 
 vi.mock("@/context", () => ({
+  telemetryIdentifiers: { forUser: () => (identifier: string) => identifier },
   flushDrainRegistry: { register: (): null => null },
   database: {
     select: (projection: Record<string, unknown>) =>

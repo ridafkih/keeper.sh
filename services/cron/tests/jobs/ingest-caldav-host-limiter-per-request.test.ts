@@ -283,6 +283,7 @@ vi.mock("../../src/env", () => ({
   default: { ENCRYPTION_KEY: Buffer.alloc(32).toString("base64") },
 }));
 vi.mock("../../src/context", () => ({
+  telemetryIdentifiers: { forUser: () => (identifier: string) => identifier },
   flushDrainRegistry: { register: (): null => null },
   database: harness.fakeDatabase,
   flushDatabase: harness.fakeDatabase,

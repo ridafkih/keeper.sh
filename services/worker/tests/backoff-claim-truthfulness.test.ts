@@ -116,6 +116,7 @@ vi.mock("../src/env", () => ({
 }));
 
 vi.mock("../src/context", () => ({
+  telemetryIdentifiers: { forUser: () => (identifier: string) => identifier },
   database: fakeDatabase,
   refreshLockRedis: {},
   refreshLockStore: {},
@@ -137,6 +138,7 @@ vi.mock("@keeper.sh/calendar", async (importOriginal) => {
       diagnostics: {
         candidateEventStateCount: 0,
         excludedBySyncPolicyCount: 0,
+        excludedBySyncPolicyCountBySource: {},
         materializedEventCount: 0,
         missingSourceEventUidCount: 0,
         outsideReconciliationWindowCount: 0,

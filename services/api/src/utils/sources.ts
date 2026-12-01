@@ -8,6 +8,7 @@ import {
 } from "@keeper.sh/calendar/ics";
 import {
   buildEventStateInsertRow,
+  createSourceReadTelemetry,
   ingestSource,
   insertEventStatesWithConflictResolution,
   selectIngestWideEventFields,
@@ -33,7 +34,7 @@ import {
 import { safeFetchOptions } from "./safe-fetch-options";
 
 import { spawnBackgroundJob } from "./background-task";
-import { database, premiumService, redis } from "@/context";
+import { database, premiumService, redis, telemetryIdentifiers } from "@/context";
 import { widelog } from "@/utils/logging";
 import { createSyncLock } from "@keeper.sh/sync";
 
@@ -43,6 +44,7 @@ const sourceIngestLock = createSyncLock(redis);
 const destinationRangesReader = createDestinationRangesReader(database);
 
 const ICAL_CALENDAR_TYPE = "ical";
+const ICS_PROVIDER = "ics";
 type Source = typeof calendarsTable.$inferSelect;
 
 const createIngestionPersistenceTransaction = (calendarId: string) =>
@@ -148,6 +150,10 @@ const ingestIcsSource = async (source: Source): Promise<void> => {
         }),
       isCurrent: lockResult.handle.isCurrent,
       onIngestEvent: recordIngestWideEvent,
+      telemetry: createSourceReadTelemetry(telemetryIdentifiers, {
+        provider: ICS_PROVIDER,
+        userId: source.userId,
+      }),
       withPersistenceTransaction: createIngestionPersistenceTransaction(source.id),
     });
   } finally {
@@ -218,7 +224,7 @@ const createSource = async (
             .values({
               authType: "none",
               displayName,
-              provider: "ics",
+              provider: ICS_PROVIDER,
               userId: accountUserId,
             })
             .returning({ id: calendarAccountsTable.id });

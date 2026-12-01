@@ -13,6 +13,7 @@ import {
   createMappingSyncStatePublisher,
   createMappingSyncStateReader,
   createSyncAggregateRuntime,
+  createTelemetryIdentifiers,
   resolveWebhookConfig,
 } from "@keeper.sh/calendar";
 import { widelog } from "@/utils/logging";
@@ -196,11 +197,13 @@ const feedbackEmail = env.FEEDBACK_EMAIL ?? null;
 const baseUrl = env.BETTER_AUTH_URL;
 const encryptionKey = env.ENCRYPTION_KEY;
 const webhookConfig = resolveWebhookConfig(env.WEBHOOK_PUBLIC_URL);
+const telemetryIdentifiers = createTelemetryIdentifiers(env.TELEMETRY_HASH_SECRET);
 
 export {
   database,
   redis,
   env,
+  telemetryIdentifiers,
   webhookConfig,
   trustedOrigins,
   auth,

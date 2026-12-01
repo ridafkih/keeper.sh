@@ -199,6 +199,7 @@ vi.mock("@keeper.sh/sync", () => ({
 /* No ENCRYPTION_KEY, so the CalDAV family early-returns and only ICS sources run. */
 vi.mock("../../src/env", () => ({ default: {} }));
 vi.mock("../../src/context", () => ({
+  telemetryIdentifiers: { forUser: () => (identifier: string) => identifier },
   flushDrainRegistry: { register: (): null => null },
   database: harness.pooledDatabase,
   flushDatabase: harness.flushDatabase,
