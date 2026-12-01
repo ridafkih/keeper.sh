@@ -827,6 +827,13 @@
       "when": 1795402877289,
       "tag": "0117_mapping_remote_availability",
       "breakpoints": true
+    },
+    {
+      "idx": 118,
+      "version": "7",
+      "when": 1796154475878,
+      "tag": "0118_mapping_remote_echo",
+      "breakpoints": true
     }
   ]
 }
