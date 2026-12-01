@@ -30,6 +30,7 @@ const OWNER = `keeper_roles_owner_${SUFFIX}`;
 const MIGRATION = `keeper_roles_migrate_${SUFFIX}`;
 const RUNTIME = `keeper_roles_app_${SUFFIX}`;
 const MCP = `keeper_roles_mcp_${SUFFIX}`;
+const READONLY = `keeper_roles_readonly_${SUFFIX}`;
 
 interface JournalEntry {
   idx: number;
@@ -71,7 +72,7 @@ const dropEverything = (): Promise<void> =>
   withConnection(SUPERUSER_DATABASE_URL, async (superuser) => {
     await superuser.query(`DROP DATABASE IF EXISTS "${DATABASE_NAME}" WITH (FORCE)`);
     await superuser.query(`DROP DATABASE IF EXISTS "${EMPTY_DATABASE_NAME}" WITH (FORCE)`);
-    for (const role of [MCP, RUNTIME, MIGRATION, OWNER, ADMINISTRATOR]) {
+    for (const role of [READONLY, MCP, RUNTIME, MIGRATION, OWNER, ADMINISTRATOR]) {
       await superuser.query(`DROP ROLE IF EXISTS "${role}"`);
     }
   });
@@ -133,12 +134,23 @@ const runScript = async (script: string, env: Record<string, string>): Promise<s
   return output;
 };
 
-const provisionRoles = async (databaseName: string = DATABASE_NAME): Promise<ProvisionReport> =>
+const readonlyUrl = (enabled: boolean, databaseName: string): string => {
+  if (!enabled) {
+    return "";
+  }
+  return urlFor(READONLY, databaseName);
+};
+
+const provisionRoles = async (
+  databaseName: string = DATABASE_NAME,
+  { readonly = true }: { readonly?: boolean } = {},
+): Promise<ProvisionReport> =>
   JSON.parse(await runScript("roles.ts", {
     DATABASE_MCP_CONNECTION_LIMIT: "5",
     DATABASE_MCP_URL: urlFor(MCP, databaseName),
     DATABASE_MIGRATION_URL: urlFor(MIGRATION, databaseName),
     DATABASE_OWNER_ROLE: OWNER,
+    DATABASE_READONLY_URL: readonlyUrl(readonly, databaseName),
     DATABASE_RUNTIME_CONNECTION_LIMIT: "20",
     DATABASE_RUNTIME_URL: urlFor(RUNTIME, databaseName),
     DATABASE_URL: urlFor(ADMINISTRATOR, databaseName),
@@ -192,13 +204,14 @@ describe("separate database roles", () => {
 
   it("creates only unprivileged roles, with the migration role alone joining the owner", () => {
     const provisioned = firstReport?.roles.filter(({ name }) =>
-      [OWNER, MIGRATION, RUNTIME, MCP].includes(name));
+      [OWNER, MIGRATION, RUNTIME, MCP, READONLY].includes(name));
 
     expect(provisioned).toEqual([
       { connectionLimit: 20, elevated: false, login: true, memberOf: [], name: RUNTIME },
       { connectionLimit: 5, elevated: false, login: true, memberOf: [], name: MCP },
       { connectionLimit: -1, elevated: false, login: true, memberOf: [OWNER], name: MIGRATION },
       { connectionLimit: -1, elevated: false, login: false, memberOf: [], name: OWNER },
+      { connectionLimit: -1, elevated: false, login: true, memberOf: [], name: READONLY },
     ]);
   });
 
@@ -206,10 +219,10 @@ describe("separate database roles", () => {
     const stored = await withConnection(superuserUrl(), (superuser) =>
       superuser.query<{ password: string }>(
         "SELECT rolpassword AS password FROM pg_authid WHERE rolname = ANY($1::text[])",
-        [[MIGRATION, RUNTIME, MCP]],
+        [[MIGRATION, RUNTIME, MCP, READONLY]],
       ));
 
-    expect(stored.rows).toHaveLength(3);
+    expect(stored.rows).toHaveLength(4);
     for (const { password } of stored.rows) {
       expect(password).toMatch(/^SCRAM-SHA-256\$4096:/);
     }
@@ -310,6 +323,40 @@ describe("separate database roles", () => {
     });
   });
 
+  it("lets the readonly role read every table, including ones migrations created later, and change nothing", async () => {
+    await withConnection(superuserUrl(), (superuser) =>
+      superuser.query(
+        `INSERT INTO "user" ("id", "email", "name") VALUES ('readonly-user', 'readonly@keeper.test', 'Readonly')`,
+      ));
+
+    await withConnection(urlFor(READONLY), async (readonly) => {
+      const setting = await readonly.query<{ readOnly: string }>(
+        `SELECT current_setting('default_transaction_read_only') AS "readOnly"`,
+      );
+      expect(setting.rows).toEqual([{ readOnly: "on" }]);
+
+      const users = await readonly.query(`SELECT "email" FROM "user" WHERE "id" = 'readonly-user'`);
+      expect(users.rows).toEqual([{ email: "readonly@keeper.test" }]);
+      const created = await readonly.query(`SELECT * FROM "${TABLE_CREATED_BY_THE_MIGRATION_ROLE}"`);
+      expect(created.rows).toEqual([]);
+
+      await readonly.query("SET default_transaction_read_only = off");
+      await expectDenied(readonly, `INSERT INTO "user" ("id", "email", "name") VALUES ('intruder', 'intruder@keeper.test', 'Intruder')`);
+      await expectDenied(readonly, `UPDATE "user" SET "name" = 'Intruder'`);
+      await expectDenied(readonly, `DELETE FROM "user"`);
+      await expectDenied(readonly, `TRUNCATE "user" CASCADE`);
+      await expectDenied(readonly, `CREATE TABLE "public"."intruder" ("id" int)`);
+      await expectDenied(readonly, `CREATE TEMP TABLE "intruder" ("id" int)`);
+      await expectDenied(readonly, `ALTER TABLE "user" ADD COLUMN "intruder" text`);
+      await expectDenied(readonly, `SET ROLE "${OWNER}"`);
+      await expectDenied(readonly, `SELECT rolpassword FROM pg_authid`);
+      await expectDenied(readonly, `SELECT * FROM "drizzle"."__drizzle_migrations"`);
+    });
+
+    await withConnection(superuserUrl(), (superuser) =>
+      superuser.query(`DELETE FROM "user" WHERE "id" = 'readonly-user'`));
+  });
+
   it("keeps the migration role powerless unless it acts as the owner", async () => {
     await withConnection(urlFor(MIGRATION), async (migration) => {
       const acting = await migration.query<{ current: string; session: string }>(
@@ -378,9 +425,12 @@ describe("separate database roles", () => {
     await withConnection(urlFor(ADMINISTRATOR, "postgres"), (administrator) =>
       administrator.query(`CREATE DATABASE "${EMPTY_DATABASE_NAME}"`));
 
-    const before = await provisionRoles(EMPTY_DATABASE_NAME);
+    const before = await provisionRoles(EMPTY_DATABASE_NAME, { readonly: false });
     expect(before.mcpTables).toEqual([]);
     expect(before.pending).toHaveLength(2);
+    await expect(
+      withConnection(urlFor(READONLY, EMPTY_DATABASE_NAME), (readonly) => readonly.query("SELECT 1")),
+    ).rejects.toMatchObject({ code: INSUFFICIENT_PRIVILEGE });
 
     await runScript("migrate.ts", { DATABASE_URL: urlFor(MIGRATION, EMPTY_DATABASE_NAME) });
     await withConnection(urlFor(RUNTIME, EMPTY_DATABASE_NAME), async (runtime) => {

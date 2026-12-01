@@ -37,6 +37,13 @@ const readRoleConnection = (variable: string): RoleConnection => {
   return { name, password, url };
 };
 
+const readOptionalRoleConnection = (variable: string): RoleConnection | null => {
+  if (!Bun.env[variable]) {
+    return null;
+  }
+  return readRoleConnection(variable);
+};
+
 const readConnectionLimit = (variable: string): number | null => {
   const value = Bun.env[variable];
   if (!value) {
@@ -67,6 +74,7 @@ const inspect = ({ url }: RoleConnection): Promise<RoleSession> =>
 const migration = readRoleConnection("DATABASE_MIGRATION_URL");
 const runtime = readRoleConnection("DATABASE_RUNTIME_URL");
 const mcp = readRoleConnection("DATABASE_MCP_URL");
+const readonly = readOptionalRoleConnection("DATABASE_READONLY_URL");
 
 const roles = {
   mcp: {
@@ -76,6 +84,7 @@ const roles = {
   },
   migration: { name: migration.name, password: migration.password },
   owner: readRequired("DATABASE_OWNER_ROLE"),
+  readonly: readonly && { name: readonly.name, password: readonly.password },
   runtime: {
     connectionLimit: readConnectionLimit("DATABASE_RUNTIME_CONNECTION_LIMIT"),
     name: runtime.name,
@@ -92,6 +101,7 @@ assertRoleSessions(
   {
     mcp: await inspect(mcp),
     migration: await inspect(migration),
+    readonly: readonly && (await inspect(readonly)),
     runtime: await inspect(runtime),
   },
   roles,
