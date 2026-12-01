@@ -8,6 +8,7 @@ import type {
   SyncResult,
 } from "../types";
 import { hasPushEchoDivergence } from "../events/push-echo";
+import { toStoredMirrorColumns } from "../events/stored-mirror";
 import type { EventMapping } from "../events/mappings";
 import { getDatabaseErrorDetails } from "@keeper.sh/database";
 import type { SyncProgressUpdate } from "../sync/types";
@@ -284,7 +285,7 @@ const processAddResults = (
       calendarId,
       destinationEventUid: pushResult.remoteId,
       deleteIdentifier: pushResult.deleteId ?? pushResult.remoteId,
-      remoteAvailability: pushResult.remoteAvailability ?? null,
+      ...toStoredMirrorColumns(pushResult.stored),
       syncEventHash: createSyncEventContentHash(operation.event),
       startTime: operation.event.startTime,
       endTime: operation.event.endTime,
@@ -344,7 +345,7 @@ const processUpdateResults = (
       deleteIdentifier: pushResult.deleteId ?? pushResult.remoteId ?? operation.deleteId,
       endTime: operation.event.endTime,
       id: operation.staleMappingId,
-      remoteAvailability: pushResult.remoteAvailability ?? null,
+      ...toStoredMirrorColumns(pushResult.stored),
       startTime: operation.event.startTime,
       syncEventHash: createSyncEventContentHash(operation.event),
       syncEventId: operation.event.id,

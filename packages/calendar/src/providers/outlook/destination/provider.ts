@@ -13,10 +13,12 @@ import type {
   PushEchoComparison,
   PushResult,
   RemoteEvent,
+  StoredMirrorState,
 } from "../../../core/types";
 import type { OutlookEvent } from "@keeper.sh/data-schemas";
 import { comparePushEchoObservations } from "../../../core/events/push-echo";
 import type { PushEchoObservation } from "../../../core/events/push-echo";
+import { describeStoredMirror, describeStoredMirrorTimes } from "../../../core/events/stored-mirror";
 import { getErrorMessage } from "../../../core/utils/error";
 import { ensureValidToken } from "../../../core/oauth/ensure-valid-token";
 import type { TokenState, TokenRefresher } from "../../../core/oauth/ensure-valid-token";
@@ -136,7 +138,7 @@ const buildOutlookEchoObservation = (resource: OutlookEvent): PushEchoObservatio
       availability: parseRemoteAvailability(resource.showAs),
       description: resource.body?.content,
       endTime,
-      isAllDay,
+      isAllDay: resource.isAllDay,
       location: resource.location?.displayName,
       startTime,
       summary: resource.subject ?? "",
@@ -177,21 +179,37 @@ const toOutlookRemoteEvent = (event: OutlookEvent): RemoteEvent | null => {
   };
 };
 
-const compareOutlookCreateEcho = (
+interface CreateEcho {
+  comparison: PushEchoComparison;
+  stored?: StoredMirrorState;
+}
+
+/*
+ * An HTML body is not what a listing reads back (listings ask for text), so its content
+ * hash would never match; the times and availability it reports still hold.
+ */
+const readOutlookCreateEcho = (
   sent: OutlookEvent,
   echo: OutlookEvent,
-): PushEchoComparison => {
-  if (echo.body && echo.body.contentType !== "text") {
-    return { comparable: false, reason: "echo-body-not-text" };
-  }
+): CreateEcho => {
   const echoObservation = buildOutlookEchoObservation(echo);
   const sentObservation = buildOutlookEchoObservation(sent);
   if (!echoObservation || !sentObservation) {
-    return { comparable: false, reason: "echo-times-missing" };
+    return { comparison: { comparable: false, reason: "echo-times-missing" } };
+  }
+  const availability = parseRemoteAvailability(echo.showAs);
+  if (echo.body && echo.body.contentType !== "text") {
+    return {
+      comparison: { comparable: false, reason: "echo-body-not-text" },
+      stored: describeStoredMirrorTimes(echoObservation, availability),
+    };
   }
   return {
-    comparable: true,
-    divergence: comparePushEchoObservations(sentObservation, echoObservation),
+    comparison: {
+      comparable: true,
+      divergence: comparePushEchoObservations(sentObservation, echoObservation),
+    },
+    stored: describeStoredMirror(echoObservation, availability),
   };
 };
 
@@ -298,11 +316,13 @@ const createOutlookSyncProvider = (config: OutlookSyncProviderConfig) => {
     }
     try {
       const created = outlookEventSchema.assert(response.body);
+      const echo = readOutlookCreateEcho(resource, created);
       return {
         deleteId: created.id,
-        echo: compareOutlookCreateEcho(resource, created),
+        echo: echo.comparison,
         remoteId: created.iCalUId ?? created.id,
         success: true,
+        ...(echo.stored && { stored: echo.stored }),
       };
     } catch (error) {
       return createCaughtFailure(error);
