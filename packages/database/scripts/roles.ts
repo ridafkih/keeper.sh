@@ -37,6 +37,27 @@ const readRoleConnection = (variable: string): RoleConnection => {
   return { name, password, url };
 };
 
+const readFlag = (variable: string): boolean => {
+  const value = Bun.env[variable];
+  if (!value || value === "false") {
+    return false;
+  }
+  if (value === "true") {
+    return true;
+  }
+  throw new Error(`${variable} must be true or false`);
+};
+
+const readReadonlyConnection = (): RoleConnection | null => {
+  if (readFlag("DATABASE_READONLY_ENABLED")) {
+    return readRoleConnection("DATABASE_READONLY_URL");
+  }
+  if (Bun.env.DATABASE_READONLY_URL) {
+    throw new Error("DATABASE_READONLY_URL is set but DATABASE_READONLY_ENABLED is not true");
+  }
+  return null;
+};
+
 const readConnectionLimit = (variable: string): number | null => {
   const value = Bun.env[variable];
   if (!value) {
@@ -67,6 +88,7 @@ const inspect = ({ url }: RoleConnection): Promise<RoleSession> =>
 const migration = readRoleConnection("DATABASE_MIGRATION_URL");
 const runtime = readRoleConnection("DATABASE_RUNTIME_URL");
 const mcp = readRoleConnection("DATABASE_MCP_URL");
+const readonly = readReadonlyConnection();
 
 const roles = {
   mcp: {
@@ -76,6 +98,7 @@ const roles = {
   },
   migration: { name: migration.name, password: migration.password },
   owner: readRequired("DATABASE_OWNER_ROLE"),
+  readonly: readonly && { name: readonly.name, password: readonly.password },
   runtime: {
     connectionLimit: readConnectionLimit("DATABASE_RUNTIME_CONNECTION_LIMIT"),
     name: runtime.name,
@@ -92,10 +115,11 @@ assertRoleSessions(
   {
     mcp: await inspect(mcp),
     migration: await inspect(migration),
+    readonly: readonly && (await inspect(readonly)),
     runtime: await inspect(runtime),
   },
   roles,
-  report.mcpTables,
+  report,
 );
 
 process.stdout.write(`${JSON.stringify(report)}\n`);

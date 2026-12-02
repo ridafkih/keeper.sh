@@ -6,6 +6,7 @@ import {
   DEFAULT_STATEMENT_TIMEOUT_MS,
 } from "../utils/database";
 import { oauthResource } from "./auth-schema";
+import { READONLY_TABLES } from "./readonly-access";
 import { buildScramVerifier } from "./scram-verifier";
 import { USER_AGENT_FEEDBACK_READ } from "./user-agent-feedback";
 
@@ -19,6 +20,14 @@ const OWNERSHIP_LOCK_TIMEOUT = "2s";
 const OWNERSHIP_ATTEMPTS = 20;
 const OWNERSHIP_RETRY_DELAY_MS = 1000;
 const LOCK_NOT_AVAILABLE = "55P03";
+const READONLY_CONNECTION_LIMIT = 3;
+const READONLY_SETTINGS = {
+  idle_in_transaction_session_timeout: "2min",
+  lock_timeout: "5s",
+  statement_timeout: "60s",
+};
+const READONLY_AUDIT_CLASSES = "read, misc";
+const AUDIT_LOG_SETTING = "pgaudit.log";
 
 interface LoginRole {
   name: string;
@@ -34,6 +43,7 @@ interface DatabaseRoles {
   migration: LoginRole;
   runtime: ServiceRole;
   mcp: ServiceRole;
+  readonly: LoginRole | null;
 }
 
 interface McpRead {
@@ -56,12 +66,16 @@ interface RoleSession {
   createsInSchema: boolean;
   deniedTables: string[];
   reachableTables: string[];
+  readableColumns: string[];
+  writableTables: string[];
+  readOnly: boolean;
 }
 
 interface RoleSessions {
   migration: RoleSession;
   runtime: RoleSession;
   mcp: RoleSession;
+  readonly: RoleSession | null;
 }
 
 interface ProvisionReport {
@@ -73,6 +87,7 @@ interface ProvisionReport {
   roles: RoleAttributes[];
   connections: Record<string, number>;
   publicPrivileges: string[];
+  readonlyColumns: string[];
 }
 
 const OWNERSHIP_TRANSFERS_QUERY = `
@@ -203,7 +218,24 @@ const ROLE_SESSION_QUERY = `
         OR has_table_privilege(oid, 'DELETE, TRUNCATE, TRIGGER')
       )
       ORDER BY identity
-    ) AS "reachableTables"
+    ) AS "reachableTables",
+    ARRAY(
+      SELECT relation.identity || '.' || ${quoted("attribute.attname")}
+      FROM (${APPLICATION_RELATIONS}) relation
+      INNER JOIN pg_attribute attribute ON attribute.attrelid = relation.oid
+      WHERE relation.relkind <> 'S' AND attribute.attnum > 0 AND NOT attribute.attisdropped
+        AND has_column_privilege(relation.oid, attribute.attnum, 'SELECT')
+      ORDER BY 1
+    ) AS "readableColumns",
+    ARRAY(
+      SELECT identity FROM (${APPLICATION_RELATIONS}) relation
+      WHERE relkind <> 'S' AND (
+        has_any_column_privilege(oid, 'INSERT, UPDATE, REFERENCES')
+        OR has_table_privilege(oid, 'DELETE, TRUNCATE, TRIGGER')
+      )
+      ORDER BY identity
+    ) AS "writableTables",
+    current_setting('default_transaction_read_only')::boolean AS "readOnly"
 `;
 
 const CONNECTIONS_QUERY = `
@@ -246,13 +278,18 @@ const MCP_READS: McpRead[] = [
   { columns: null, table: identify(getTableName(oauthResource)) },
 ];
 
+const loginRoles = (roles: DatabaseRoles): LoginRole[] =>
+  [roles.migration, roles.runtime, roles.mcp, roles.readonly].filter(
+    (role): role is LoginRole => role !== null,
+  );
+
 const assertDistinctRoles = (roles: DatabaseRoles, administrator: string): void => {
-  const names = [roles.owner, roles.migration.name, roles.runtime.name, roles.mcp.name];
+  const names = [roles.owner, ...loginRoles(roles).map(({ name }) => name)];
   if (names.some((name) => name.length === 0)) {
     throw new Error("Every database role needs a name");
   }
   if (new Set([...names, administrator]).size !== names.length + 1) {
-    throw new Error("The owner, migration, runtime, mcp and administrative roles must all differ");
+    throw new Error("The owner, migration, runtime, mcp, readonly and administrative roles must all differ");
   }
 };
 
@@ -322,14 +359,36 @@ const configureService = async (connection: Client, role: ServiceRole): Promise<
   );
 };
 
+const isAuditLoaded = async (connection: Client): Promise<boolean> => {
+  const result = await connection.query<{ loaded: boolean }>(
+    "SELECT current_setting($1, true) IS NOT NULL AS loaded",
+    [AUDIT_LOG_SETTING],
+  );
+  return result.rows[0]?.loaded === true;
+};
+
+const configureReadonly = async (connection: Client, role: LoginRole): Promise<void> => {
+  const name = escapeIdentifier(role.name);
+  await configureLogin(connection, role, READONLY_CONNECTION_LIMIT);
+  await connection.query(`ALTER ROLE ${name} SET default_transaction_read_only = on`);
+  for (const [setting, value] of Object.entries(READONLY_SETTINGS)) {
+    await connection.query(`ALTER ROLE ${name} SET ${setting} = ${escapeLiteral(value)}`);
+  }
+  if (await isAuditLoaded(connection)) {
+    await connection.query(
+      `ALTER ROLE ${name} SET ${AUDIT_LOG_SETTING} = ${escapeLiteral(READONLY_AUDIT_CLASSES)}`,
+    );
+  }
+};
+
 const grantDatabaseAccess = async (
   connection: Client,
   database: string,
   roles: DatabaseRoles,
 ): Promise<void> => {
   const name = escapeIdentifier(database);
-  const logins = [roles.migration.name, roles.runtime.name, roles.mcp.name]
-    .map((role) => escapeIdentifier(role))
+  const logins = loginRoles(roles)
+    .map((role) => escapeIdentifier(role.name))
     .join(", ");
   await connection.query(`GRANT CONNECT ON DATABASE ${name} TO ${logins}`);
   await connection.query(
@@ -343,10 +402,11 @@ const grantSchemaAccess = async (connection: Client, roles: DatabaseRoles): Prom
   const application = escapeIdentifier(APPLICATION_SCHEMA);
   await connection.query(`REVOKE CREATE ON SCHEMA ${application} FROM PUBLIC`);
   await connection.query(`GRANT USAGE, CREATE ON SCHEMA ${application} TO ${owner}`);
-  await connection.query(`
-    GRANT USAGE ON SCHEMA ${application}
-    TO ${escapeIdentifier(roles.runtime.name)}, ${escapeIdentifier(roles.mcp.name)}
-  `);
+  const readers = [roles.runtime, roles.mcp, roles.readonly]
+    .filter((role): role is LoginRole => role !== null)
+    .map((role) => escapeIdentifier(role.name))
+    .join(", ");
+  await connection.query(`GRANT USAGE ON SCHEMA ${application} TO ${readers}`);
   const bookkeeping = await connection.query(
     "SELECT 1 FROM pg_namespace WHERE nspname = $1",
     [MIGRATION_SCHEMA],
@@ -417,6 +477,49 @@ const grantRuntimeAccess = async (
     await connection.query(`GRANT EXECUTE ON ROUTINE ${routines} TO ${role}`);
     await connection.query(`REVOKE EXECUTE ON ROUTINE ${routines} FROM PUBLIC`);
   }
+};
+
+const readPresentColumns = async (
+  connection: Client,
+  table: string,
+  columns: string[],
+): Promise<string[]> => {
+  const result = await connection.query<{ name: string }>(
+    `SELECT attname::text AS name FROM pg_attribute
+     WHERE attrelid = to_regclass($1) AND attname = ANY($2::text[]) AND attnum > 0 AND NOT attisdropped
+     ORDER BY attname`,
+    [identify(table), columns],
+  );
+  return result.rows.map(({ name }) => name);
+};
+
+const grantReadonlyAccess = async (
+  connection: Client,
+  readonly: string,
+  tables: string[],
+): Promise<string[]> => {
+  const role = escapeIdentifier(readonly);
+  const granted: string[] = [];
+  await connection.query("BEGIN");
+  try {
+    if (tables.length > 0) {
+      await connection.query(`REVOKE ALL ON TABLE ${tables.join(", ")} FROM ${role}`);
+    }
+    for (const [table, { readable }] of Object.entries(READONLY_TABLES)) {
+      const columns = await readPresentColumns(connection, table, readable);
+      if (columns.length === 0) {
+        continue;
+      }
+      const names = columns.map((column) => escapeIdentifier(column)).join(", ");
+      await connection.query(`GRANT SELECT (${names}) ON TABLE ${identify(table)} TO ${role}`);
+      granted.push(...columns.map((column) => `${identify(table)}.${escapeIdentifier(column)}`));
+    }
+    await connection.query("COMMIT");
+  } catch (error) {
+    await connection.query("ROLLBACK");
+    throw error;
+  }
+  return granted.toSorted();
 };
 
 const isReadable = async (connection: Client, { columns, table }: McpRead): Promise<boolean> => {
@@ -511,6 +614,9 @@ const assertRoleAttributes = (attributes: RoleAttributes[], roles: DatabaseRoles
     { login: true, memberOf: [], name: roles.runtime.name },
     { login: true, memberOf: [], name: roles.mcp.name },
   ];
+  if (roles.readonly) {
+    expectations.push({ login: true, memberOf: [], name: roles.readonly.name });
+  }
   for (const expected of expectations) {
     const actual = attributes.find(({ name }) => name === expected.name);
     if (!actual) {
@@ -557,12 +663,19 @@ const provisionDatabaseRoles = async (
   await configureMigration(connection, roles);
   await configureService(connection, roles.runtime);
   await configureService(connection, roles.mcp);
+  if (roles.readonly) {
+    await configureReadonly(connection, roles.readonly);
+  }
   await grantDatabaseAccess(connection, database, roles);
   await grantSchemaAccess(connection, roles);
   const ownershipTransfers = await transferOwnerships(connection, roles.owner);
   const objects = await readApplicationObjects(connection);
   await grantRuntimeAccess(connection, roles.runtime.name, objects);
   const { mcpTables, pending } = await grantMcpAccess(connection, roles.mcp.name, objects.tables);
+  let readonlyColumns: string[] = [];
+  if (roles.readonly) {
+    readonlyColumns = await grantReadonlyAccess(connection, roles.readonly.name, objects.tables);
+  }
   await setDefaultPrivileges(connection, administrator, roles);
 
   const attributes = await readRoleAttributes(connection);
@@ -576,6 +689,7 @@ const provisionDatabaseRoles = async (
     ownershipTransfers,
     pending,
     publicPrivileges: await readPublicPrivileges(connection),
+    readonlyColumns,
     roles: attributes,
   };
 };
@@ -589,12 +703,43 @@ const readRoleSession = async (connection: Client): Promise<RoleSession> => {
   return session;
 };
 
+const assertReadonlySession = (
+  session: RoleSession | null,
+  role: LoginRole | null,
+  readonlyColumns: string[],
+): void => {
+  if (!role) {
+    return;
+  }
+  if (!session) {
+    throw new Error(`${role.name} was not inspected`);
+  }
+  if (session.sessionUser !== role.name || session.currentUser !== role.name) {
+    throw new Error(`${role.name} does not act as itself`);
+  }
+  if (session.createsInDatabase || session.createsInSchema) {
+    throw new Error(`${role.name} can create objects`);
+  }
+  if (!session.readOnly) {
+    throw new Error(`${role.name} does not default to read-only transactions`);
+  }
+  if (session.writableTables.length > 0) {
+    throw new Error(`${role.name} can change ${session.writableTables.join(", ")}`);
+  }
+  const readable = session.readableColumns.toSorted();
+  if (describeList(readable) !== describeList(readonlyColumns)) {
+    throw new Error(
+      `${role.name} reads ${describeList(readable)}, expected ${describeList(readonlyColumns)}`,
+    );
+  }
+};
+
 const assertRoleSessions = (
   sessions: RoleSessions,
   roles: DatabaseRoles,
-  mcpTables: string[],
+  { mcpTables, readonlyColumns }: Pick<ProvisionReport, "mcpTables" | "readonlyColumns">,
 ): void => {
-  const { migration, runtime, mcp } = sessions;
+  const { migration, runtime, mcp, readonly } = sessions;
   if (migration.sessionUser !== roles.migration.name || migration.currentUser !== roles.owner) {
     throw new Error(`${roles.migration.name} does not act as ${roles.owner}`);
   }
@@ -618,6 +763,7 @@ const assertRoleSessions = (
       `${roles.mcp.name} reaches ${describeList(reachable)}, expected ${describeList(mcpTables)}`,
     );
   }
+  assertReadonlySession(readonly, roles.readonly, readonlyColumns);
 };
 
 export { assertRoleSessions, MIGRATION_LOCK_NAME, provisionDatabaseRoles, readRoleSession };
