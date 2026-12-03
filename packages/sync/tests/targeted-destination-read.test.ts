@@ -109,6 +109,7 @@ const createScope = (authoritativeMappingIds: ReadonlySet<string> | null) =>
     authoritativeSourceWindows: new Map([[SOURCE_CALENDAR_ID, REQUESTED_WINDOW]]),
     authoritativeWindow: REQUESTED_WINDOW,
     eventReadDiagnostics: EVENT_READ_DIAGNOSTICS,
+    remoteCalendarShared: true,
     requestedWindow: REQUESTED_WINDOW,
     sourceCalendarIdsAtLocalRead: [SOURCE_CALENDAR_ID],
   });

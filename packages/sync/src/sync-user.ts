@@ -35,10 +35,16 @@ import type {
   SyncProgressUpdate,
   SyncWindow,
 } from "@keeper.sh/calendar";
-import { calendarAccountsTable, calendarsTable } from "@keeper.sh/database/schema";
+import {
+  calendarAccountsTable,
+  calendarsTable,
+  eventMappingsTable,
+  sourceDestinationMappingsTable,
+} from "@keeper.sh/database/schema";
 import { withDatabasePoolWindow } from "@keeper.sh/database";
 import type { DatabasePoolWindow } from "@keeper.sh/database";
-import { and, arrayContains, eq, inArray, isNull } from "drizzle-orm";
+import { and, arrayContains, eq, inArray, isNull, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import type { BunSQLDatabase } from "drizzle-orm/bun-sql";
 import type Redis from "ioredis";
 import {
@@ -386,6 +392,7 @@ interface DestinationReconciliationScopeContext {
   authoritativeSourceWindows: ReadonlyMap<string, SyncWindow>;
   authoritativeWindow: SyncWindow | null;
   eventReadDiagnostics: DestinationEventReadDiagnostics;
+  remoteCalendarShared: boolean;
   requestedWindow: SyncWindow;
   sourceCalendarIdsAtLocalRead: string[];
 }
@@ -405,6 +412,7 @@ const createDestinationReconciliationScope = (
   authoritativeSourceWindows: context.authoritativeSourceWindows,
   authoritativeWindow: context.authoritativeWindow,
   configuredSourceCalendarIds: new Set(context.sourceCalendarIdsAtLocalRead),
+  remoteCalendarShared: context.remoteCalendarShared,
   requestedWindow: context.requestedWindow,
   withheldSourceEventStateIds: new Set(
     context.eventReadDiagnostics.overBudgetSourceEventStateIds,
@@ -668,10 +676,40 @@ interface DestinationAttempt {
   failureCount: number;
   nextAttemptAt: Date | null;
   provider: string;
+  remoteCalendarShared: boolean;
   syncFutureRange: string;
   syncHistoricRange: string;
   userId: string;
 }
+
+const otherDestinationCalendars = alias(calendarsTable, "other_destination_calendars");
+
+/*
+ * Another Keeper.sh destination writes into the same remote calendar when a different
+ * calendar row names the same external calendar or URL and is, or has been, a destination.
+ * A row that names neither cannot be compared, so it is treated as shared.
+ */
+const remoteCalendarSharedColumn = sql<boolean>`(
+  (${calendarsTable.externalCalendarId} IS NULL AND ${calendarsTable.calendarUrl} IS NULL)
+  OR EXISTS (
+    SELECT 1 FROM ${calendarsTable} AS ${otherDestinationCalendars}
+    WHERE ${otherDestinationCalendars.id} <> ${calendarsTable.id}
+      AND (
+        ${otherDestinationCalendars.externalCalendarId} = ${calendarsTable.externalCalendarId}
+        OR ${otherDestinationCalendars.calendarUrl} = ${calendarsTable.calendarUrl}
+      )
+      AND (
+        EXISTS (
+          SELECT 1 FROM ${sourceDestinationMappingsTable}
+          WHERE ${sourceDestinationMappingsTable.destinationCalendarId} = ${otherDestinationCalendars.id}
+        )
+        OR EXISTS (
+          SELECT 1 FROM ${eventMappingsTable}
+          WHERE ${eventMappingsTable.calendarId} = ${otherDestinationCalendars.id}
+        )
+      )
+  )
+)`;
 
 const getDestinationAttempt = async (
   database: BunSQLDatabase,
@@ -685,6 +723,7 @@ const getDestinationAttempt = async (
       failureCount: calendarsTable.failureCount,
       nextAttemptAt: calendarsTable.nextAttemptAt,
       provider: calendarAccountsTable.provider,
+      remoteCalendarShared: remoteCalendarSharedColumn,
       syncFutureRange: calendarsTable.syncFutureRange,
       syncHistoricRange: calendarsTable.syncHistoricRange,
       userId: calendarsTable.userId,
@@ -1139,6 +1178,7 @@ const syncDestinationsForUser = async (
             authoritativeSourceWindows,
             authoritativeWindow,
             eventReadDiagnostics,
+            remoteCalendarShared: destination.remoteCalendarShared,
             requestedWindow,
             sourceCalendarIdsAtLocalRead,
           }),
@@ -1239,6 +1279,7 @@ export {
   createDestinationAttemptWideEventFields,
   createDestinationReconciliationScope,
   createDestinationReconciliationWideEventFields,
+  getDestinationAttempt,
   OVER_BUDGET_SERIES_UID_SAMPLE_SIZE,
   TARGETED_DESTINATION_READ_LIMIT,
   readDestinationReconciliationState,
