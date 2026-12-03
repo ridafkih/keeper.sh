@@ -403,4 +403,53 @@ describe("handlePatchSourceRoute excluded statuses", () => {
 
     expect(response.status).toBe(403);
   });
+
+  it("updates forcedAvailability for pro users", async () => {
+    let receivedUpdates: Record<string, unknown> = {};
+    const response = await handlePatchSourceRoute(
+      { body: { forcedAvailability: "oof" }, params: { id: "source-1" }, userId: "user-1" },
+      {
+        canUseEventFilters: () => Promise.resolve(true),
+        getSourceExclusionState: () => Promise.resolve(OUTLOOK_SOURCE),
+        updateSource: (_userId, _sourceId, updates) => {
+          receivedUpdates = updates;
+          return Promise.resolve({ id: "source-1", ...updates });
+        },
+      },
+    );
+
+    expect(response.status).toBe(200);
+    expect(receivedUpdates).toEqual({ forcedAvailability: "oof" });
+  });
+
+  it("clears forcedAvailability back to the source value", async () => {
+    let receivedUpdates: Record<string, unknown> = {};
+    const response = await handlePatchSourceRoute(
+      { body: { forcedAvailability: null }, params: { id: "source-1" }, userId: "user-1" },
+      {
+        canUseEventFilters: () => Promise.resolve(true),
+        getSourceExclusionState: () => Promise.resolve(OUTLOOK_SOURCE),
+        updateSource: (_userId, _sourceId, updates) => {
+          receivedUpdates = updates;
+          return Promise.resolve({ id: "source-1", ...updates });
+        },
+      },
+    );
+
+    expect(response.status).toBe(200);
+    expect(receivedUpdates).toEqual({ forcedAvailability: null });
+  });
+
+  it("returns 403 when free users update forcedAvailability", async () => {
+    const response = await handlePatchSourceRoute(
+      { body: { forcedAvailability: "busy" }, params: { id: "source-1" }, userId: "user-1" },
+      {
+        canUseEventFilters: () => Promise.resolve(false),
+        getSourceExclusionState: () => Promise.resolve(OUTLOOK_SOURCE),
+        updateSource: () => Promise.resolve({ id: "source-1" }),
+      },
+    );
+
+    expect(response.status).toBe(403);
+  });
 });

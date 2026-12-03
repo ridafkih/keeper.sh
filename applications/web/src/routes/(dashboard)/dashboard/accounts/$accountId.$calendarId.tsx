@@ -4,11 +4,12 @@ import useSWR, { preload, useSWRConfig } from "swr";
 import CheckIcon from "lucide-react/dist/esm/icons/check";
 import { useAtomValue, useStore } from "jotai";
 import {
+  FORCED_AVAILABILITY,
   MAX_EXCLUDE_TITLE_KEYWORDS,
   MAX_EXCLUDE_TITLE_KEYWORD_LENGTH,
   getExcludableAvailabilities,
 } from "@keeper.sh/data-schemas";
-import type { ExcludableAvailability, SyncRange } from "@keeper.sh/data-schemas";
+import type { ExcludableAvailability, ForcedAvailability, SyncRange } from "@keeper.sh/data-schemas";
 import { useEntitlements, canAddMore } from "@/hooks/use-entitlements";
 import { useMappingToggles } from "@/hooks/use-mapping-toggles";
 import { BackButton } from "@/components/ui/primitives/back-button";
@@ -78,6 +79,7 @@ import {
   excludeEventNameAtom,
   excludeFieldAtoms,
   excludeTitleKeywordsAtom,
+  forcedAvailabilityAtom,
   treatFullDayTimedEventsAsAllDayAtom,
 } from "@/state/calendar-detail";
 import type { ExcludeField } from "@/state/calendar-detail";
@@ -629,6 +631,7 @@ function SyncSettingsSection({ calendarId }: { calendarId: string }) {
         <NavigationMenu>
           <SyncEventNameTemplateItem calendarId={calendarId} locked={locked} />
           <SyncEventNameToggle calendarId={calendarId} locked={locked} />
+          <ForcedAvailabilityItem calendarId={calendarId} locked={locked} />
           <ProviderSyncSettings calendarId={calendarId} calendarType={calendarType} locked={locked} />
           {SYNC_SETTINGS.map((setting) => (
             <ExcludeFieldToggle
@@ -661,6 +664,96 @@ function ProviderSyncSettings({
     default:
       return null;
   }
+}
+
+const FORCED_AVAILABILITY_OPTIONS = [
+  { label: "Source", value: null },
+  { label: "Busy", value: FORCED_AVAILABILITY.busy },
+  { label: "Free", value: FORCED_AVAILABILITY.free },
+  { label: "Out of Office", value: FORCED_AVAILABILITY.oof },
+] as const satisfies readonly { label: string; value: ForcedAvailability | null }[];
+
+const forcedAvailabilityLabel = (value: ForcedAvailability | null): string => {
+  const match = FORCED_AVAILABILITY_OPTIONS.find((option) => option.value === value);
+  return match?.label ?? "Source";
+};
+
+function ForcedAvailabilityItem({ calendarId, locked }: { calendarId: string; locked: boolean }) {
+  const store = useStore();
+  const calendar = useAtomValue(calendarDetailAtom);
+  const loadedCalendarId = useAtomValue(calendarDetailLoadedAtom);
+  const forcedAvailability = useAtomValue(forcedAvailabilityAtom);
+
+  if (!calendar || loadedCalendarId !== calendarId) {
+    return null;
+  }
+
+  const selectAvailability = (value: ForcedAvailability | null) => {
+    if (locked || value === forcedAvailability) {
+      return;
+    }
+
+    track(ANALYTICS_EVENTS.calendar_setting_toggled, {
+      enabled: value !== null,
+      field: "forcedAvailability",
+      value: value ?? "source",
+    });
+    store.set(calendarDetailAtom, (previous) => (
+      previous ? { ...previous, forcedAvailability: value } : previous
+    ));
+    patchSource(store, calendarId, { forcedAvailability: value });
+  };
+
+  return (
+    <NavigationMenuPopover
+      disabled={locked}
+      trigger={
+        <>
+          <NavigationMenuItemLabel>Create as</NavigationMenuItemLabel>
+          <NavigationMenuItemTrailing>
+            <Text size="sm" tone={locked ? "disabled" : "muted"}>
+              {forcedAvailabilityLabel(forcedAvailability)}
+            </Text>
+          </NavigationMenuItemTrailing>
+        </>
+      }
+    >
+      {FORCED_AVAILABILITY_OPTIONS.map((option) => (
+        <ForcedAvailabilityOptionItem
+          key={option.label}
+          option={option}
+          selected={option.value === forcedAvailability}
+          onSelect={selectAvailability}
+        />
+      ))}
+    </NavigationMenuPopover>
+  );
+}
+
+function ForcedAvailabilityOptionItem({
+  option,
+  selected,
+  onSelect,
+}: {
+  option: (typeof FORCED_AVAILABILITY_OPTIONS)[number];
+  selected: boolean;
+  onSelect: (value: ForcedAvailability | null) => void;
+}) {
+  const { close } = usePopover();
+
+  return (
+    <NavigationMenuButtonItem
+      onClick={() => {
+        onSelect(option.value);
+        close();
+      }}
+    >
+      <NavigationMenuItemLabel>{option.label}</NavigationMenuItemLabel>
+      <NavigationMenuItemTrailing>
+        {selected && <CheckIcon size={14} />}
+      </NavigationMenuItemTrailing>
+    </NavigationMenuButtonItem>
+  );
 }
 
 function TreatFullDayTimedEventsToggle({ calendarId, locked }: { calendarId: string; locked: boolean }) {

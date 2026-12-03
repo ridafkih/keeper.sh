@@ -1,5 +1,5 @@
 import { calendarsTable, eventStatesTable } from "@keeper.sh/database/schema";
-import { resolveSyncRules } from "@keeper.sh/data-schemas";
+import { isForcedAvailability, resolveSyncRules } from "@keeper.sh/data-schemas";
 import type { SyncRuleOverrides, SyncRules } from "@keeper.sh/data-schemas";
 import { and, asc, eq, gte, inArray, isNotNull, or } from "drizzle-orm";
 import type { BunSQLClient } from "../database-client";
@@ -97,6 +97,14 @@ const parseAvailability = (value: string | null): EventAvailability | undefined 
 
   return value;
 };
+
+const parseForcedAvailability = (value: string | null): EventAvailability | undefined => {
+  if (value === null || !isForcedAvailability(value)) {
+    return;
+  }
+  return value;
+};
+
 const parseSourceEventType = (
   value: string | null,
   availability: string | null,
@@ -451,6 +459,7 @@ const getEventsForCalendarsWithDiagnostics = async (
       excludeFocusTime: calendarsTable.excludeFocusTime,
       excludeOutOfOffice: calendarsTable.excludeOutOfOffice,
       excludeTitleKeywords: calendarsTable.excludeTitleKeywords,
+      forcedAvailability: calendarsTable.forcedAvailability,
       markEventsAsPrivate: calendarsTable.markEventsAsPrivate,
       disableEventReminders: calendarsTable.disableEventReminders,
       availability: eventStatesTable.availability,
@@ -535,7 +544,8 @@ const getEventsForCalendarsWithDiagnostics = async (
       calendarId: result.calendarId,
       calendarName: result.calendarName,
       calendarUrl: result.calendarUrl,
-      availability: parseAvailability(result.availability),
+      availability: parseForcedAvailability(result.forcedAvailability)
+        ?? parseAvailability(result.availability),
       description: presentation.description,
       endTime: result.endTime,
       eventStateId: result.id,

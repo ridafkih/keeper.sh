@@ -2,6 +2,7 @@ import { type } from "arktype";
 import {
   excludableAvailabilitySchema,
   excludeTitleKeywordsSchema,
+  forcedAvailabilitySchema,
   syncRangeSchema,
 } from "@keeper.sh/data-schemas";
 
@@ -29,6 +30,7 @@ const sourcePatchBodySchema = type({
   "excludeFreeEvents?": "boolean",
   "excludeOutOfOffice?": "boolean",
   "excludeTitleKeywords?": excludeTitleKeywordsSchema,
+  "forcedAvailability?": forcedAvailabilitySchema.or("null"),
   "includeInIcalFeed?": "boolean",
   "treatFullDayTimedEventsAsAllDay?": "boolean",
   "syncHistoricRange?": syncRangeSchema,

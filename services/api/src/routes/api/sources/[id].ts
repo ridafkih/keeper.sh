@@ -48,6 +48,7 @@ const getSourceCalendar: AuthenticatedRouteCallback = async ({ params, userId })
       excludeFocusTime: calendarsTable.excludeFocusTime,
       excludeOutOfOffice: calendarsTable.excludeOutOfOffice,
       excludeTitleKeywords: calendarsTable.excludeTitleKeywords,
+      forcedAvailability: calendarsTable.forcedAvailability,
       syncFutureRange: calendarsTable.syncFutureRange,
       syncHistoricRange: calendarsTable.syncHistoricRange,
       treatFullDayTimedEventsAsAllDay: calendarsTable.treatFullDayTimedEventsAsAllDay,

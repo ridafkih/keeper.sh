@@ -573,4 +573,83 @@ describe("createGoogleSyncProvider", () => {
     ]);
     expect(batchMocks.executeBatchChunked).toHaveBeenCalledTimes(1);
   });
+
+  it("inserts out of office instead of importing it", async () => {
+    batchMocks.executeBatchChunked.mockResolvedValueOnce([
+      batchResponse(200, { id: "google-ooo-id" }),
+    ]);
+
+    const [result] = await createProvider().pushEvents([{
+      ...MEETING,
+      availability: "oof",
+      summary: "Away",
+    }]);
+
+    expect(batchMocks.executeBatchChunked.mock.calls[0]?.[0]?.[0]).toMatchObject({
+      method: "POST",
+      path: "/calendar/v3/calendars/primary/events",
+      body: expect.objectContaining({
+        eventType: "outOfOffice",
+        summary: "Away",
+      }),
+    });
+    expect(batchMocks.executeBatchChunked.mock.calls[0]?.[0]?.[0]?.body?.iCalUID).toBeUndefined();
+    expect(result).toMatchObject({ deleteId: "google-ooo-id", success: true });
+  });
+
+  it("updates an existing out-of-office event when insert conflicts", async () => {
+    batchMocks.executeBatchChunked
+      .mockResolvedValueOnce([batchResponse(409, { error: { message: "Conflict" } })])
+      .mockResolvedValueOnce([batchResponse(200, { id: "google-ooo-id" })]);
+
+    const [result] = await createProvider().pushEvents([{
+      ...MEETING,
+      availability: "oof",
+      summary: "Private block",
+    }]);
+
+    expect(batchMocks.executeBatchChunked).toHaveBeenCalledTimes(2);
+    expect(batchMocks.executeBatchChunked.mock.calls[1]?.[0]?.[0]).toMatchObject({
+      method: "PUT",
+      path: expect.stringMatching(/\/events\/[0-9a-f]{64}$/),
+      body: expect.objectContaining({
+        eventType: "outOfOffice",
+        summary: "Private block",
+      }),
+    });
+    expect(batchMocks.executeBatchChunked.mock.calls[1]?.[0]?.[0]?.body?.id).toBeUndefined();
+    expect(result).toMatchObject({ deleteId: "google-ooo-id", success: true });
+  });
+
+  it("lists destination-local all-day out of office as exclusive UTC dates", async () => {
+    const fetchMock = vi.fn((input: URL | Request | string) => {
+      const href = String(input);
+      if (href.includes("/events")) {
+        return Promise.resolve(Response.json({
+          items: [{
+            end: { dateTime: "2026-08-31T23:59:59+02:00", timeZone: "Europe/Berlin" },
+            eventType: "outOfOffice",
+            extendedProperties: { private: { keeperEventUid: "ooo@keeper.sh" } },
+            id: "google-ooo-id",
+            start: { dateTime: "2026-08-22T00:00:00+02:00", timeZone: "Europe/Berlin" },
+            summary: "Gamescom",
+          }],
+        }, { status: 200 }));
+      }
+      return Promise.resolve(Response.json({ timeZone: "Europe/Berlin" }, { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const remoteEvents = await createProvider().listRemoteEvents({
+      timeMax: new Date("2026-09-30T00:00:00.000Z"),
+      timeMin: new Date("2026-08-01T00:00:00.000Z"),
+    });
+
+    expect(remoteEvents).toEqual([expect.objectContaining({
+      editableAvailability: "oof",
+      endTime: new Date("2026-09-01T00:00:00.000Z"),
+      startTime: new Date("2026-08-22T00:00:00.000Z"),
+      uid: "ooo@keeper.sh",
+    })]);
+  });
 });

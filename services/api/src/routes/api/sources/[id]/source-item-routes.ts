@@ -124,6 +124,9 @@ const buildSourceUpdates = (
   if (body.excludeTitleKeywords) {
     updates.excludeTitleKeywords = normalizeTitleKeywords(body.excludeTitleKeywords);
   }
+  if (body.forcedAvailability !== undefined) {
+    updates.forcedAvailability = body.forcedAvailability;
+  }
 
   for (const field of SOURCE_BOOLEAN_UPDATE_FIELDS) {
     if (typeof body[field] === "boolean") {
@@ -160,7 +163,7 @@ const handlePatchSourceRoute = async (
   const hasProGatedUpdates = PRO_GATED_SOURCE_FIELDS.some((field) => {
     const value = parsedBody[field];
     return typeof value === "boolean" || typeof value === "string" || Array.isArray(value);
-  });
+  }) || "forcedAvailability" in parsedBody;
   if (hasProGatedUpdates) {
     const allowed = await dependencies.canUseEventFilters(context.userId);
     if (!allowed) {

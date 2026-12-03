@@ -114,15 +114,42 @@ const createSourceSchema = type({
 
 type CreateSource = typeof createSourceSchema.infer;
 
+const FORCED_AVAILABILITY = {
+  busy: "busy",
+  free: "free",
+  oof: "oof",
+} as const;
+
+type ForcedAvailability = (typeof FORCED_AVAILABILITY)[keyof typeof FORCED_AVAILABILITY];
+
+const FORCED_AVAILABILITIES = [
+  FORCED_AVAILABILITY.busy,
+  FORCED_AVAILABILITY.free,
+  FORCED_AVAILABILITY.oof,
+] as const;
+
+const forcedAvailabilitySchema = type.enumerated(...FORCED_AVAILABILITIES);
+
+const isForcedAvailability = (value: string): value is ForcedAvailability =>
+  forcedAvailabilitySchema.allows(value);
+
 const stringSchema = type("string");
 
 const googleEventSchema = type({
   "description?": "string",
   "end?": { "date?": "string", "dateTime?": "string", "timeZone?": "string" },
   "eventType?": "string",
+  "extendedProperties?": {
+    "private?": "Record<string, string>",
+    "shared?": "Record<string, string>",
+  },
   "iCalUID?": "string",
   "id?": "string",
   "location?": "string",
+  "outOfOfficeProperties?": {
+    "autoDeclineMode?": "string",
+    "declineMessage?": "string",
+  },
   "recurrence?": "string[]",
   "reminders?": {
     "overrides?": type({ method: "string", minutes: "number" }).array(),
@@ -731,6 +758,10 @@ export {
   billingPeriodSchema,
   feedbackRequestSchema,
   createSourceSchema,
+  FORCED_AVAILABILITY,
+  FORCED_AVAILABILITIES,
+  forcedAvailabilitySchema,
+  isForcedAvailability,
   stringSchema,
   googleEventSchema,
   googleEventListSchema,
@@ -790,6 +821,7 @@ export type {
   BillingPeriod,
   FeedbackRequest,
   CreateSource,
+  ForcedAvailability,
   GoogleEvent,
   GoogleEventList,
   GoogleAttendee,
