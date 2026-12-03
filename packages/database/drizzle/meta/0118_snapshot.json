@@ -1,5 +1,5 @@
 {
-  "id": "f89618af-d35e-43a4-8c0a-2ccde6f4a54b",
+  "id": "f696ebff-519c-41b0-ad31-59289cf3e418",
   "prevId": "cb8412c1-796c-45cb-8309-f36320b3235b",
   "version": "7",
   "dialect": "postgresql",
@@ -1451,6 +1451,24 @@
           "primaryKey": false,
           "notNull": false
         },
+        "remoteContentHash": {
+          "name": "remoteContentHash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "remoteEndTime": {
+          "name": "remoteEndTime",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "remoteStartTime": {
+          "name": "remoteStartTime",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "syncEventId": {
           "name": "syncEventId",
           "type": "text",
@@ -1630,12 +1648,6 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
-        },
-        "conference": {
-          "name": "conference",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         },
         "createdAt": {
           "name": "createdAt",

@@ -28,6 +28,7 @@ interface RedisRateLimiter {
   acquire(count: number, signal?: AbortSignal): Promise<void>;
   acquirePermit?(signal?: AbortSignal): Promise<RateLimiterPermit>;
   reportThrottle?(retryAfterMs: number | null): Promise<void>;
+  tryAcquirePermit?(): Promise<RateLimiterPermit | null>;
 }
 
 interface RedisRateLimiterConfig {
@@ -427,6 +428,12 @@ const createHostRateLimiter = (
   { requestsPerMinute: options?.requestsPerMinute ?? HOST_REQUESTS_PER_MINUTE },
 );
 
+/*
+ * Graph allows four concurrent requests per app and mailbox, counting each sub-request of
+ * a JSON batch on its own (https://learn.microsoft.com/graph/throttling-limits#outlook-service-limits,
+ * https://learn.microsoft.com/graph/throttling#throttling-and-batching). Import and
+ * destination writes share this one budget, kept one under the ceiling.
+ */
 const OUTLOOK_ACCOUNT_CONCURRENCY = 3;
 const OUTLOOK_LEASE_MARGIN_MS = 30_000;
 const OUTLOOK_LEASE_TTL_MS = PROVIDER_INGEST_REQUEST_TIMEOUT_MS + OUTLOOK_LEASE_MARGIN_MS;
@@ -434,6 +441,7 @@ const OUTLOOK_LEASE_TTL_MS = PROVIDER_INGEST_REQUEST_TIMEOUT_MS + OUTLOOK_LEASE_
 interface OutlookAccountSemaphore {
   acquireLease(signal?: AbortSignal): Promise<SemaphoreLease>;
   release(lease: SemaphoreLease): Promise<void>;
+  tryAcquireLease(): Promise<SemaphoreLease | null>;
 }
 
 const createOutlookAccountSemaphore = (
@@ -449,6 +457,7 @@ const createOutlookAccountSemaphore = (
   return {
     acquireLease: (signal?: AbortSignal) => semaphore.acquireLease(key, signal),
     release: (lease: SemaphoreLease) => semaphore.release(lease),
+    tryAcquireLease: () => semaphore.tryAcquireLease(key),
   };
 };
 
@@ -497,6 +506,15 @@ const enterAccountGate = (accountId: string, signal?: AbortSignal): Promise<void
   });
 };
 
+const tryEnterAccountGate = (accountId: string): boolean => {
+  const gate = resolveAccountGate(accountId);
+  if (gate.active >= OUTLOOK_ACCOUNT_CONCURRENCY || gate.waiters.length > 0) {
+    return false;
+  }
+  gate.active += 1;
+  return true;
+};
+
 const leaveAccountGate = (accountId: string): void => {
   const gate = resolveAccountGate(accountId);
   while (gate.waiters.length > 0) {
@@ -517,12 +535,7 @@ const createOutlookRequestLimiter = (
   semaphore: OutlookAccountSemaphore,
   accountId: string,
 ): RedisRateLimiter => {
-  const takePermit = async (signal?: AbortSignal): Promise<RateLimiterPermit> => {
-    await enterAccountGate(accountId, signal);
-    const lease = await semaphore.acquireLease(signal).catch((error: unknown) => {
-      leaveAccountGate(accountId);
-      throw error;
-    });
+  const toPermit = (lease: SemaphoreLease): RateLimiterPermit => {
     let released = false;
     const release = async (): Promise<void> => {
       if (released) {
@@ -537,6 +550,30 @@ const createOutlookRequestLimiter = (
     return { release };
   };
 
+  const takePermit = async (signal?: AbortSignal): Promise<RateLimiterPermit> => {
+    await enterAccountGate(accountId, signal);
+    const lease = await semaphore.acquireLease(signal).catch((error: unknown) => {
+      leaveAccountGate(accountId);
+      throw error;
+    });
+    return toPermit(lease);
+  };
+
+  const tryAcquirePermit = async (): Promise<RateLimiterPermit | null> => {
+    if (!tryEnterAccountGate(accountId)) {
+      return null;
+    }
+    const lease = await semaphore.tryAcquireLease().catch((error: unknown) => {
+      leaveAccountGate(accountId);
+      throw error;
+    });
+    if (lease === null) {
+      leaveAccountGate(accountId);
+      return null;
+    }
+    return toPermit(lease);
+  };
+
   const acquirePermit = (signal?: AbortSignal): Promise<RateLimiterPermit> =>
     measureSegment("wait.rate_limiter_ms", () => takePermit(signal));
 
@@ -544,7 +581,7 @@ const createOutlookRequestLimiter = (
     await acquirePermit(signal);
   };
 
-  return { acquire, acquirePermit };
+  return { acquire, acquirePermit, tryAcquirePermit };
 };
 
 const createOutlookAccountRequestLimiter = (

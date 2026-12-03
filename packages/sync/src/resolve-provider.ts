@@ -41,6 +41,7 @@ const resolveOAuthProvider = async (
   refreshLockStore: RefreshLockStore | null,
   rateLimiter?: RedisRateLimiter,
   signal?: AbortSignal,
+  mailboxLimiter?: RedisRateLimiter,
 ): Promise<CalendarSyncProvider | null> => {
   const [oauthCred] = await database
     .select({
@@ -109,6 +110,7 @@ const resolveOAuthProvider = async (
         refreshLockStore,
         rawRefresh: (refreshToken) => refreshMicrosoftToken(refreshToken),
       }),
+      mailboxLimiter,
       rateLimiter,
       signal,
     });
@@ -172,6 +174,7 @@ interface ResolveProviderOptions {
   encryptionKey?: string;
   refreshLockStore?: RefreshLockStore | null;
   rateLimiter?: RedisRateLimiter;
+  mailboxLimiter?: RedisRateLimiter;
   safeFetchOptions?: SafeFetchOptions;
   signal?: AbortSignal;
 }
@@ -188,6 +191,7 @@ const resolveSyncProvider = (options: ResolveProviderOptions): Promise<CalendarS
       options.refreshLockStore ?? null,
       options.rateLimiter,
       options.signal,
+      options.mailboxLimiter,
     );
   }
 

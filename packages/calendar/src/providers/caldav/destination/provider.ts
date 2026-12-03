@@ -523,7 +523,7 @@ const createCalDAVSyncProvider = (config: CalDAVSyncProviderConfig) => {
       if (remoteAvailability !== toMirroredAvailability(events[index]?.availability)) {
         readBackCounts.substituted += 1;
       }
-      return { ...result, remoteAvailability };
+      return { ...result, stored: { availability: remoteAvailability } };
     });
   };
 
@@ -541,7 +541,7 @@ const createCalDAVSyncProvider = (config: CalDAVSyncProviderConfig) => {
         readBackCounts.unappliedUpdates += 1;
         return { success: false };
       }
-      return { ...result, remoteAvailability };
+      return { ...result, stored: { availability: remoteAvailability } };
     });
   };
 

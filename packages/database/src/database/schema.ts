@@ -439,6 +439,9 @@ const eventMappingsTable = pgTable(
       .references(() => eventStatesTable.id, { onDelete: "set null" }),
     id: uuid().notNull().primaryKey().defaultRandom(),
     remoteAvailability: text(),
+    remoteContentHash: text(),
+    remoteEndTime: timestamp({ withTimezone: true }),
+    remoteStartTime: timestamp({ withTimezone: true }),
     syncEventId: text(),
     syncEventHash: text(),
     // Nullable for rolling compatibility with writers from before this column existed.

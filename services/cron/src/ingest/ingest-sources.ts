@@ -15,6 +15,7 @@ import {
   createOutlookAccountSemaphore,
   createOutlookRequestLimiter,
   isCalDAVProvider,
+  readProviderThrottle,
   isHostedCalDAVProvider,
   getCalDAVAccountRequestsPerMinute,
   getCalDAVAccountThrottlePolicy,
@@ -1023,6 +1024,10 @@ const createRequestRejectedIngestionResult = async (
 const resolveRejectedOutcome = (reason: unknown): IngestOutcome => {
   if (isIngestBaselineMovedError(reason)) {
     return { kind: "baseline-moved" };
+  }
+  const throttle = readProviderThrottle(reason);
+  if (throttle) {
+    return { kind: "throttled", retryAfterMs: throttle.retryAfterMs };
   }
   return { backoff: resolveBackoffDecision(reason), kind: "failed" };
 };

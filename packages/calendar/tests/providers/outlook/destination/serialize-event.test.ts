@@ -135,6 +135,24 @@ describe("serializeOutlookEvent", () => {
     expect(event.sensitivity).toBe("private");
   });
 
+  it("tags a private copy under a replaced name as a Keeper event", () => {
+    const event = serializeOutlookEvent({
+      calendarId: "calendar-id",
+      calendarName: "Calendar",
+      calendarUrl: null,
+      endTime: new Date("2026-03-09T17:00:00.000Z"),
+      id: "event-id",
+      isPrivate: true,
+      location: "Room 4",
+      sourceEventUid: "source-uid",
+      startTime: new Date("2026-03-09T16:00:00.000Z"),
+      startTimeZone: "UTC",
+      summary: "Calendar",
+    });
+
+    expect(event.categories).toEqual(["keeper.sh"]);
+  });
+
   it("omits sensitivity when isPrivate is not set", () => {
     const event = serializeOutlookEvent({
       calendarId: "calendar-id",

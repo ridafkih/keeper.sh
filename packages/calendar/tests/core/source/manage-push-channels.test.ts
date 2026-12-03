@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { ProviderThrottledError } from "../../../src/core/utils/provider-throttle";
 import type {
   EligibleSourceCalendar,
   PushChannelRegistration,
@@ -264,6 +265,26 @@ describe("runManagePushChannels registration", () => {
     expect(backoff[1].nextAttemptAt).toBeInstanceOf(Date);
     expect(backoff[1].state).not.toBe("active");
     expect(dependencies.recordError).toHaveBeenCalled();
+  });
+
+  it("waits out a throttled registration for as long as the provider asked, without counting a failure", async () => {
+    const callLog: string[] = [];
+    const registrar = makeRegistrar(callLog, {
+      register: vi.fn(() => Promise.reject(
+        new ProviderThrottledError(429, 30_000, "MailboxConcurrency"),
+      )),
+    });
+    const dependencies = makeDependencies(callLog, {
+      registrar,
+      resolveRegistrar: vi.fn(() => registrar),
+    });
+
+    await runManagePushChannels(dependencies);
+
+    const wait = dependencies.updateChannel.mock.calls.at(-1) as [string, Record<string, unknown>];
+    expect(wait[1].failureCount).toBeUndefined();
+    expect(wait[1].nextAttemptAt).toEqual(new Date(NOW.getTime() + 30_000));
+    expect(wait[1].state).toBe("registering");
   });
 
   it("retries a failed registration on a later tick until it succeeds", async () => {
