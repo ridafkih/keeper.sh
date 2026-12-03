@@ -30,6 +30,7 @@ import {
   parseICalCalendarsToRemoteEvents,
   parseICalToRemoteEvent,
   readCalendarObjectUids,
+  readEventOwnerTag,
   toMirroredAvailability,
 } from "../shared/ics";
 import type { ParsedCalendarEvent } from "../shared/ics";
@@ -276,7 +277,11 @@ const parseCalendarObjectEvents = (data: string): ParsedCalendarEvent[] => {
   return resources.events;
 };
 
-const toCalDAVRemoteEvent = (parsed: ParsedCalendarEvent, objectPath: string): RemoteEvent => {
+const toCalDAVRemoteEvent = (
+  parsed: ParsedCalendarEvent,
+  objectPath: string,
+  ownerTag: string | null,
+): RemoteEvent => {
   const editableContent = createEditableEventContentSnapshot({
     availability: parsed.availability,
     description: parsed.description,
@@ -292,6 +297,7 @@ const toCalDAVRemoteEvent = (parsed: ParsedCalendarEvent, objectPath: string): R
     editableAvailability: parsed.availability,
     editableContent,
     editableContentHash: hashEditableEventContentSnapshot(editableContent),
+    ownerTag,
     supportedAvailabilities: ["busy", "free"],
   };
 };
@@ -325,6 +331,16 @@ const readKeeperEvents = (data: string, objectPath: string): ParsedCalendarEvent
     return [];
   }
   return parseCalendarObjectEvents(data).filter((parsed) => isKeeperEvent(parsed.uid));
+};
+
+const readKeeperObjectOwnerTag = (
+  data: string,
+  keeperEvents: ParsedCalendarEvent[],
+): string | null => {
+  if (keeperEvents.length === 0) {
+    return null;
+  }
+  return readEventOwnerTag(data);
 };
 
 const createCalDAVSyncProvider = (config: CalDAVSyncProviderConfig) => {
@@ -376,7 +392,7 @@ const createCalDAVSyncProvider = (config: CalDAVSyncProviderConfig) => {
     rateLimiter.execute(async (): Promise<PushResult> => {
       try {
         const uid = toEventUid(event);
-        const iCalString = eventToICalString(event, uid);
+        const iCalString = eventToICalString(event, uid, config.destinationCalendarId);
 
         try {
           await client.createCalendarObject({
@@ -460,7 +476,7 @@ const createCalDAVSyncProvider = (config: CalDAVSyncProviderConfig) => {
 
         await client.updateCalendarObjectByUrl({
           ...(etag && { etag }),
-          iCalString: eventToICalString(event, uid),
+          iCalString: eventToICalString(event, uid, config.destinationCalendarId),
           objectUrl,
         });
 
@@ -628,13 +644,15 @@ const createCalDAVSyncProvider = (config: CalDAVSyncProviderConfig) => {
     });
     for (const { data, url } of candidateObjects) {
       const objectPath = new URL(url, calendarUrl).pathname;
-      for (const parsed of readKeeperEvents(data, objectPath)) {
+      const keeperEvents = readKeeperEvents(data, objectPath);
+      const ownerTag = readKeeperObjectOwnerTag(data, keeperEvents);
+      for (const parsed of keeperEvents) {
         const beyondHorizon = parsed.startTime > options.timeMax;
         if (beyondHorizon || resolveTimeRangeEnd(parsed) < options.timeMin) {
           continue;
         }
 
-        remoteEvents.push(toCalDAVRemoteEvent(parsed, objectPath));
+        remoteEvents.push(toCalDAVRemoteEvent(parsed, objectPath, ownerTag));
       }
     }
 
@@ -658,8 +676,10 @@ const createCalDAVSyncProvider = (config: CalDAVSyncProviderConfig) => {
         continue;
       }
       const objectPath = new URL(url, calendarUrl).pathname;
-      for (const parsed of readKeeperEvents(data, objectPath)) {
-        remoteEvents.push(toCalDAVRemoteEvent(parsed, objectPath));
+      const keeperEvents = readKeeperEvents(data, objectPath);
+      const ownerTag = readKeeperObjectOwnerTag(data, keeperEvents);
+      for (const parsed of keeperEvents) {
+        remoteEvents.push(toCalDAVRemoteEvent(parsed, objectPath, ownerTag));
       }
     }
 
@@ -667,6 +687,9 @@ const createCalDAVSyncProvider = (config: CalDAVSyncProviderConfig) => {
   };
 
   return {
+    claimEvents: updateEvents,
+    deriveEventUids: toWritableUids,
+    ownerTag: config.destinationCalendarId,
     pushEvents,
     updateEvents,
     deleteEvents,
