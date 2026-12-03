@@ -5,16 +5,13 @@ import type { CalendarSyncProvider, EventUpdate } from "../sync-engine/types";
 interface OwnershipScope {
   ownerTag: string;
   provenUntaggedUids: ReadonlySet<string>;
+  remoteCalendarShared: boolean;
 }
 
-/*
- * An untagged event is only this destination's when its UID is one this destination derives
- * for an event it mirrors right now. Anything else untagged may belong to another Keeper.sh
- * destination writing into the same calendar, and deleting it starts a war between the two.
- */
 const buildOwnershipScope = (
   provider: Pick<CalendarSyncProvider, "deriveEventUids" | "ownerTag">,
   localEvents: MaterializedSyncableEvent[],
+  remoteCalendarShared: boolean,
 ): OwnershipScope | null => {
   const { deriveEventUids, ownerTag } = provider;
   if (!ownerTag || !deriveEventUids) {
@@ -23,12 +20,23 @@ const buildOwnershipScope = (
   return {
     ownerTag,
     provenUntaggedUids: new Set(localEvents.flatMap((event) => deriveEventUids(event))),
+    remoteCalendarShared,
   };
 };
 
 /*
+ * When this destination is the only Keeper.sh destination on the remote calendar, every
+ * untagged Keeper.sh copy on it was written by this destination. When another destination
+ * shares the calendar, an untagged copy is only this destination's when its UID is one this
+ * destination derives for an event it mirrors right now: deleting or claiming any other
+ * starts a war between the two.
+ */
+const ownsUntaggedCopy = (ownership: OwnershipScope, uid: string): boolean =>
+  !ownership.remoteCalendarShared || ownership.provenUntaggedUids.has(uid);
+
+/*
  * A Keeper.sh copy is this destination's when it carries this destination's tag, or carries
- * no tag and has a UID this destination derives. Providers that do not tag their copies
+ * no tag and this destination owns its untagged copies (see ownsUntaggedCopy). Providers that do not tag their copies
  * report no ownerTag, and every Keeper.sh copy on them is treated as this destination's.
  */
 const isOwnCopy = (remoteEvent: RemoteEvent, ownership?: OwnershipScope): boolean => {
@@ -39,7 +47,7 @@ const isOwnCopy = (remoteEvent: RemoteEvent, ownership?: OwnershipScope): boolea
     return true;
   }
   if (remoteEvent.ownerTag === null) {
-    return ownership.provenUntaggedUids.has(remoteEvent.uid);
+    return ownsUntaggedCopy(ownership, remoteEvent.uid);
   }
   return remoteEvent.ownerTag === ownership.ownerTag;
 };
@@ -82,7 +90,7 @@ const selectOwnerTagBackfill = (input: OwnerTagBackfillInput): EventUpdate[] => 
     if (!remoteEvent || !event || remoteEvent.ownerTag !== null) {
       continue;
     }
-    if (!input.ownership.provenUntaggedUids.has(remoteEvent.uid)) {
+    if (!ownsUntaggedCopy(input.ownership, remoteEvent.uid)) {
       continue;
     }
     updates.push({ deleteId: remoteEvent.deleteId, event });

@@ -1104,7 +1104,11 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
     }
 
     emitProgress("comparing", localEvents.length, state.remoteEvents.length);
-    const ownership = buildOwnershipScope(provider, localEvents);
+    const ownership = buildOwnershipScope(
+      provider,
+      localEvents,
+      reconciliationScope.remoteCalendarShared ?? true,
+    );
     const {
       mappingUpdates,
       operations,

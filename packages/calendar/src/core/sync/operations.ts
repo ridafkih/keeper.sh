@@ -21,6 +21,11 @@ interface ReconciliationScope {
   authoritativeSourceWindows?: ReadonlyMap<string, SyncWindow>;
   configuredSourceCalendarIds?: ReadonlySet<string>;
   ownership?: OwnershipScope;
+  /**
+   * Whether another Keeper.sh destination writes into the same remote calendar. Absent is
+   * read as shared, so untagged copies are only claimed when their UID is proven.
+   */
+  remoteCalendarShared?: boolean;
   requestedWindow: SyncWindow;
   withheldSourceEventStateIds?: ReadonlySet<string>;
 }
