@@ -215,6 +215,7 @@ const READONLY_TABLES: Record<string, ReadonlyTable> = {
     readable: [
       "availability",
       "calendarId",
+      "conference",
       "createdAt",
       "description",
       "endTime",

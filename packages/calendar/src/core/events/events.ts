@@ -14,6 +14,8 @@ import {
   getDestinationSourceChain,
   getEffectiveSourcesForDestination,
 } from "../sync/effective-sources";
+import { parseStoredEventConference } from "./conference";
+import type { EventConference } from "./conference";
 import { parseStoredRecurrenceForMaterialization } from "./stored-recurrence";
 import { materializeRecurrenceEvents } from "./recurrence-materializer";
 import { isEmptyTimeRange, isInvertedTimeRange, resolveTimeRangeEnd } from "./time-range";
@@ -68,6 +70,22 @@ const excludeOrAbsent = <TValue>(exclude: boolean, value: TValue | null): TValue
     return;
   }
   return orAbsent(value);
+};
+
+/*
+ * The join link is event content, so it travels under the same consent as the
+ * description: a calendar mirrored as an opaque busy block must not start
+ * handing out a way into the meeting.
+ */
+const resolveConference = (
+  excludeEventDescription: boolean,
+  value: string | null,
+): EventConference | undefined => {
+  if (excludeEventDescription) {
+    return;
+  }
+
+  return parseStoredEventConference(value);
 };
 
 const orAbsentBoolean = (value: boolean | null): boolean | undefined => {
@@ -324,6 +342,7 @@ const createSourceRulesResolver = (rulePaths: SourceRulePathsBySourceCalendar) =
 
 interface EventPresentation {
   description: string | undefined;
+  excludeEventDescription: boolean;
   isPrivate: true | undefined;
   location: string | undefined;
   remindersDisabled: true | undefined;
@@ -371,6 +390,7 @@ const presentEvent = (
 
   return {
     description: excludeOrAbsent(rules.excludeEventDescription, event.description),
+    excludeEventDescription: rules.excludeEventDescription,
     isPrivate: trueOrAbsent(rules.markEventsAsPrivate),
     location: excludeOrAbsent(rules.excludeEventLocation, event.location),
     remindersDisabled: trueOrAbsent(rules.disableEventReminders),
@@ -400,6 +420,7 @@ const presentEventThroughHops = (
     );
     current = shown && {
       ...shown,
+      excludeEventDescription: current.excludeEventDescription || shown.excludeEventDescription,
       isPrivate: current.isPrivate ?? shown.isPrivate,
       remindersDisabled: current.remindersDisabled ?? shown.remindersDisabled,
     };
@@ -454,6 +475,7 @@ const getEventsForCalendarsWithDiagnostics = async (
       markEventsAsPrivate: calendarsTable.markEventsAsPrivate,
       disableEventReminders: calendarsTable.disableEventReminders,
       availability: eventStatesTable.availability,
+      conference: eventStatesTable.conference,
       description: eventStatesTable.description,
       endTime: eventStatesTable.endTime,
       exceptionDates: eventStatesTable.exceptionDates,
@@ -536,6 +558,7 @@ const getEventsForCalendarsWithDiagnostics = async (
       calendarName: result.calendarName,
       calendarUrl: result.calendarUrl,
       availability: parseAvailability(result.availability),
+      conference: resolveConference(presentation.excludeEventDescription, result.conference),
       description: presentation.description,
       endTime: result.endTime,
       eventStateId: result.id,
@@ -623,6 +646,7 @@ const getEventsForDestination = async (
 export {
   isEventAvailability,
   getEventsForCalendars,
+  resolveConference,
   getEventsForCalendarsWithDiagnostics,
   getEventsForDestination,
   isEventInDestinationReconciliationWindow,

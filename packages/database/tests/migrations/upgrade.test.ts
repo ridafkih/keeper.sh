@@ -224,6 +224,29 @@ describe("migration runner against postgres", () => {
     await expect(isRuntimeReady(databaseUrl)).resolves.toBe(true);
   });
 
+  it("upgrades a database that already has the conference column from the fork", async () => {
+    const databaseUrl = await createDatabase("keeper_migration_legacy_conference");
+    await applyReleasedSchemaState(databaseUrl, 93);
+    await withConnection(databaseUrl, async (client) => {
+      await client.query(`ALTER TABLE "event_states" ADD COLUMN "conference" text`);
+      await client.query(`
+        INSERT INTO drizzle.__drizzle_migrations (hash, created_at)
+        VALUES ('legacy-conference-migration', 1788098641237)
+      `);
+    });
+
+    await runMigrationRunner(databaseUrl);
+    await expect(isRuntimeReady(databaseUrl)).resolves.toBe(true);
+
+    await withConnection(databaseUrl, async (client) => {
+      const { rows } = await client.query(`
+        SELECT created_at FROM drizzle.__drizzle_migrations
+        WHERE created_at = 1791822336241
+      `);
+      expect(rows).toHaveLength(1);
+    });
+  });
+
   it("upgrades a v2.12.2 database and consolidates its duplicate recurring states", async () => {
     const databaseUrl = await createDatabase("keeper_migration_v2_12_2");
     await applyReleasedSchemaState(databaseUrl, RELEASED_SCHEMA_STATES.v2_12_2);
