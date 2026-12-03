@@ -609,6 +609,10 @@ const buildRemoveOperations = (
     }
   }
 
+  const mappedDestinationUids = new Set(
+    existingMappings.map((mapping) => mapping.destinationEventUid),
+  );
+
   for (const remoteEvent of remoteEvents) {
     if (mappedRemoteIdentities.has(`${remoteEvent.uid}\u0000${remoteEvent.deleteId}`)) {
       continue;
@@ -622,11 +626,29 @@ const buildRemoveOperations = (
       continue;
     }
 
-    if (!scope.authoritativeWindow || !overlapsTimeWindow(
+    if (!scope.authoritativeWindow) {
+      continue;
+    }
+
+    /*
+     * An unmapped Keeper copy is untracked whether or not its source is still covered:
+     * every live copy has a mapping, and the requested window has just been listed in
+     * full. The sweep reaches back to the requested edge so copies stranded behind the
+     * coverage start are retired, while a copy past the coverage end is left alone.
+     * Behind the coverage start nothing re-adds a copy, so one whose uid a mapping still
+     * claims is kept rather than guessed at.
+     */
+    const insideCoverage = overlapsTimeWindow(
       remoteEvent,
       scope.authoritativeWindow.timeMin,
       scope.authoritativeWindow.timeMax,
-    )) {
+    );
+    const behindCoverage = !insideCoverage && overlapsTimeWindow(
+      remoteEvent,
+      scope.requestedWindow.timeMin,
+      scope.authoritativeWindow.timeMin,
+    ) && !mappedDestinationUids.has(remoteEvent.uid);
+    if (!insideCoverage && !behindCoverage) {
       continue;
     }
 
