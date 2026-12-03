@@ -1067,6 +1067,9 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
     wideEvent["operations.add_count"] = addCount;
     wideEvent["operations.remove_count"] = removeCount;
     wideEvent["operations.replace_count"] = replaceCount;
+    wideEvent["operations.unmapped_remove_count"] = operations.filter(
+      (op) => op.type === "remove" && !op.mappingId,
+    ).length;
     wideEvent["operations.total"] = addCount + removeCount + replaceCount;
     wideEvent["stale_mappings.count"] = staleMappingIds.length;
     appendStaleReasonFields(wideEvent, staleReasonCounts);
