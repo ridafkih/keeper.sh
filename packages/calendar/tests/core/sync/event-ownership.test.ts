@@ -61,7 +61,8 @@ const provider = {
 
 const scopeFor = (localEvents: MaterializedSyncableEvent[]): ReconciliationScope => ({
   authoritativeWindow: WINDOW,
-  ownership: buildOwnershipScope(provider, localEvents) ?? { ownerTag: OURS, provenUntaggedUids: new Set() },
+  ownership: buildOwnershipScope(provider, localEvents, true)
+    ?? { ownerTag: OURS, provenUntaggedUids: new Set(), remoteCalendarShared: true },
   requestedWindow: WINDOW,
 });
 
@@ -91,6 +92,26 @@ describe("orphan cleanup in a calendar another Keeper.sh destination also writes
     expect(removed).toEqual(["derived-event-9"]);
   });
 
+  it("removes any untagged orphan when no other destination shares the calendar", () => {
+    const { operations } = computeSyncOperations([], [], [remoteKeeperEvent("unknown", null)], {
+      authoritativeWindow: WINDOW,
+      ownership: { ownerTag: OURS, provenUntaggedUids: new Set(), remoteCalendarShared: false },
+      requestedWindow: WINDOW,
+    });
+
+    expect(operations.map((operation) => operation.type)).toEqual(["remove"]);
+  });
+
+  it("still leaves another destination's tagged orphan when no other destination is known", () => {
+    const { operations } = computeSyncOperations([], [], [remoteKeeperEvent("theirs", THEIRS)], {
+      authoritativeWindow: WINDOW,
+      ownership: { ownerTag: OURS, provenUntaggedUids: new Set(), remoteCalendarShared: false },
+      requestedWindow: WINDOW,
+    });
+
+    expect(operations).toEqual([]);
+  });
+
   it("keeps removing orphans for providers that do not tag their events", () => {
     const { operations } = computeSyncOperations(
       [],
@@ -110,7 +131,7 @@ describe("tagging mirrors written before ownership tags", () => {
     limit,
     localEventsById: new Map([[event.id, event]]),
     mappings: [mapping({}), mapping({ id: "mapping-2", syncEventId: "event-1" })],
-    ownership: { ownerTag: OURS, provenUntaggedUids: new Set(["mapped-uid"]) },
+    ownership: { ownerTag: OURS, provenUntaggedUids: new Set(["mapped-uid"]), remoteCalendarShared: true },
     remoteEvents,
     remoteEventsByMappingId: new Map([["mapping-1", mappedRemote], ["mapping-2", mappedRemote]]),
   });
@@ -138,7 +159,7 @@ describe("tagging mirrors written before ownership tags", () => {
     const untagged = remoteKeeperEvent("mapped-uid", null);
     const unproven = {
       ...input([untagged], untagged),
-      ownership: { ownerTag: OURS, provenUntaggedUids: new Set<string>() },
+      ownership: { ownerTag: OURS, provenUntaggedUids: new Set<string>(), remoteCalendarShared: true },
     };
 
     expect(selectOwnerTagBackfill(unproven)).toEqual([]);
@@ -148,6 +169,16 @@ describe("tagging mirrors written before ownership tags", () => {
     const theirs = remoteKeeperEvent("mapped-uid", THEIRS);
 
     expect(selectOwnerTagBackfill(input([theirs], theirs))).toEqual([]);
+  });
+
+  it("claims an untagged mirror it cannot derive when no other destination shares the calendar", () => {
+    const untagged = remoteKeeperEvent("mapped-uid", null);
+    const sole = {
+      ...input([untagged], untagged),
+      ownership: { ownerTag: OURS, provenUntaggedUids: new Set<string>(), remoteCalendarShared: false },
+    };
+
+    expect(selectOwnerTagBackfill(sole)).toHaveLength(1);
   });
 
   it("leaves mirrors this run already rewrites or removes", () => {

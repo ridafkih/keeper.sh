@@ -59,6 +59,7 @@ const createDestination = (
   calendar: SharedCalendar,
   calendarId: string,
   localEvents: MaterializedSyncableEvent[],
+  remoteCalendarShared = true,
 ): Destination => {
   const mappings: EventMapping[] = [];
   const claims: EventUpdate[] = [];
@@ -144,7 +145,7 @@ const createDestination = (
         localEvents,
         remoteEvents: await provider.listRemoteEvents(WINDOW),
       }),
-      reconciliationScope: { authoritativeWindow: WINDOW, requestedWindow: WINDOW },
+      reconciliationScope: { authoritativeWindow: WINDOW, remoteCalendarShared, requestedWindow: WINDOW },
       userId: `user-of-${calendarId}`,
     });
   };
@@ -312,5 +313,62 @@ describe("two Keeper.sh destinations writing into one remote calendar", () => {
 
     expect(first.deletedIds).toEqual(["legacy-own"]);
     expect(calendar.copies.has("legacy-unknown")).toBe(true);
+  });
+});
+
+describe("the only Keeper.sh destination on a remote calendar", () => {
+  const events = [buildEvent("sole-1", 9), buildEvent("sole-2", 11)];
+
+  it("sweeps a legacy untagged orphan whose UID it cannot derive", async () => {
+    const calendar = createSharedCalendar();
+    const sole = createDestination(calendar, "destination-sole", events, false);
+    const orphan = buildEvent("deleted-long-ago", 13);
+    calendar.copies.set("legacy-orphan", {
+      deleteId: "legacy-orphan",
+      endTime: orphan.endTime,
+      ownerTag: null,
+      startTime: orphan.startTime,
+      uid: deriveUid(orphan),
+    });
+
+    await sole.run();
+
+    expect(sole.deletedIds).toEqual(["legacy-orphan"]);
+    expect(calendar.copies.size).toBe(2);
+  });
+
+  it("claims its untagged mirrors and settles with zero churn", async () => {
+    const calendar = createSharedCalendar();
+    const sole = createDestination(calendar, "destination-sole", events, false);
+    for (const event of events) {
+      seedLegacyCopy(calendar, sole, event);
+    }
+
+    await runRounds([sole], 3);
+
+    expect(sole.deletedIds).toEqual([]);
+    expect(sole.pushedUids).toEqual([]);
+    expect([...calendar.copies.values()].map((copy) => copy.ownerTag)).toEqual([
+      "destination-sole",
+      "destination-sole",
+    ]);
+  });
+
+  it("leaves a copy tagged for another destination alone", async () => {
+    const calendar = createSharedCalendar();
+    const sole = createDestination(calendar, "destination-sole", events, false);
+    const foreign = buildEvent("foreign", 13);
+    calendar.copies.set("foreign-copy", {
+      deleteId: "foreign-copy",
+      endTime: foreign.endTime,
+      ownerTag: "destination-elsewhere",
+      startTime: foreign.startTime,
+      uid: deriveUid(foreign),
+    });
+
+    await runRounds([sole], 2);
+
+    expect(sole.deletedIds).toEqual([]);
+    expect(calendar.copies.get("foreign-copy")?.ownerTag).toBe("destination-elsewhere");
   });
 });
