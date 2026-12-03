@@ -875,6 +875,7 @@ describe("syncCalendar", () => {
     expect(event?.["existing_mappings.count"]).toBe(0);
     expect(event?.["operations.add_count"]).toBe(1);
     expect(event?.["operations.remove_count"]).toBe(0);
+    expect(event?.["operations.unmapped_remove_count"]).toBe(0);
     expect(event?.["events.added"]).toBe(1);
     expect(event?.["events.add_failed"]).toBe(0);
     expect(event?.["events.removed"]).toBe(0);
@@ -883,6 +884,43 @@ describe("syncCalendar", () => {
     expect(event?.["flushed"]).toBe(true);
     expect(typeof event?.["duration_ms"]).toBe("number");
     expect(event?.["provider.retry_count"]).toBeUndefined();
+  });
+
+  it("counts removals of unmapped Keeper copies apart from mapped removals", async () => {
+    const { syncCalendar } = await import("../../../src/core/sync-engine/index");
+    const goneMapping = makeMapping("map-gone", "ev-gone", "gone-uid");
+    const strandedCopy = {
+      deleteId: "stranded-delete-id",
+      endTime: new Date("2026-03-16T10:00:00Z"),
+      isKeeperEvent: true,
+      startTime: new Date("2026-03-16T09:00:00Z"),
+      uid: "stranded-uid",
+    };
+    const provider = makeProvider({
+      deleteEvents: (ids) => Promise.resolve(ids.map(() => ({ success: true }))),
+    });
+
+    const emittedEvents: Record<string, unknown>[] = [];
+
+    await syncCalendar({
+      userId: "user-1",
+      calendarId: "dest-cal-1",
+      reconciliationScope: TEST_RECONCILIATION_SCOPE,
+      provider,
+      readState: () => Promise.resolve({
+        localEvents: [],
+        existingMappings: [goneMapping],
+        remoteEvents: [strandedCopy],
+      }),
+      isCurrent: () => Promise.resolve(true),
+      flush: () => Promise.resolve(),
+      onSyncEvent: (event) => { emittedEvents.push(event); },
+    });
+
+    const [event] = emittedEvents;
+    expect(event?.["operations.remove_count"]).toBe(2);
+    expect(event?.["operations.unmapped_remove_count"]).toBe(1);
+    expect(event?.["events.removed"]).toBe(2);
   });
 
   it("emits provider throttle retries on the wide event", async () => {
