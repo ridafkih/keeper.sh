@@ -13,10 +13,12 @@ import type {
   PushEchoComparison,
   PushResult,
   RemoteEvent,
+  StoredMirrorState,
 } from "../../../core/types";
 import type { OutlookEvent } from "@keeper.sh/data-schemas";
 import { comparePushEchoObservations } from "../../../core/events/push-echo";
 import type { PushEchoObservation } from "../../../core/events/push-echo";
+import { describeStoredMirror, describeStoredMirrorTimes } from "../../../core/events/stored-mirror";
 import { getErrorMessage } from "../../../core/utils/error";
 import { ensureValidToken } from "../../../core/oauth/ensure-valid-token";
 import type { TokenState, TokenRefresher } from "../../../core/oauth/ensure-valid-token";
@@ -49,6 +51,11 @@ import { normalizeOutlookEvent } from "./normalize-event";
 import { serializeOutlookEvent } from "./serialize-event";
 import { fetchWithTimeout } from "../../../core/utils/fetch-with-timeout";
 import {
+  acquireMailboxPermits,
+  releaseMailboxPermits,
+  withMailboxPermit,
+} from "../../../core/utils/mailbox-permits";
+import {
   createEditableEventContentSnapshot,
   hashEditableEventContentSnapshot,
 } from "../../../core/events/content-hash";
@@ -62,6 +69,7 @@ interface OutlookSyncProviderConfig {
   userId: string;
   refreshAccessToken?: TokenRefresher;
   rateLimiter?: RedisRateLimiter;
+  mailboxLimiter?: RedisRateLimiter;
   signal?: AbortSignal;
 }
 
@@ -136,7 +144,7 @@ const buildOutlookEchoObservation = (resource: OutlookEvent): PushEchoObservatio
       availability: parseRemoteAvailability(resource.showAs),
       description: resource.body?.content,
       endTime,
-      isAllDay,
+      isAllDay: resource.isAllDay,
       location: resource.location?.displayName,
       startTime,
       summary: resource.subject ?? "",
@@ -177,22 +185,45 @@ const toOutlookRemoteEvent = (event: OutlookEvent): RemoteEvent | null => {
   };
 };
 
-const compareOutlookCreateEcho = (
+interface CreateEcho {
+  comparison: PushEchoComparison;
+  stored?: StoredMirrorState;
+}
+
+/*
+ * An HTML body is not what a listing reads back (listings ask for text), so its content
+ * hash would never match; the times and availability it reports still hold.
+ */
+const readOutlookCreateEcho = (
   sent: OutlookEvent,
   echo: OutlookEvent,
-): PushEchoComparison => {
-  if (echo.body && echo.body.contentType !== "text") {
-    return { comparable: false, reason: "echo-body-not-text" };
-  }
+): CreateEcho => {
   const echoObservation = buildOutlookEchoObservation(echo);
   const sentObservation = buildOutlookEchoObservation(sent);
   if (!echoObservation || !sentObservation) {
-    return { comparable: false, reason: "echo-times-missing" };
+    return { comparison: { comparable: false, reason: "echo-times-missing" } };
+  }
+  const availability = parseRemoteAvailability(echo.showAs);
+  if (echo.body && echo.body.contentType !== "text") {
+    return {
+      comparison: { comparable: false, reason: "echo-body-not-text" },
+      stored: describeStoredMirrorTimes(echoObservation, availability),
+    };
   }
   return {
-    comparable: true,
-    divergence: comparePushEchoObservations(sentObservation, echoObservation),
+    comparison: {
+      comparable: true,
+      divergence: comparePushEchoObservations(sentObservation, echoObservation),
+    },
+    stored: describeStoredMirror(echoObservation, availability),
   };
+};
+
+const resolveSliceSize = (permitCount: number, requestCount: number): number => {
+  if (permitCount === 0) {
+    return requestCount;
+  }
+  return permitCount;
 };
 
 const createOutlookSyncProvider = (config: OutlookSyncProviderConfig) => {
@@ -248,12 +279,8 @@ const createOutlookSyncProvider = (config: OutlookSyncProviderConfig) => {
     );
   };
 
-  const sendRequestWithRetry = (
-    url: URL,
-    init: RequestInit,
-    requestCount: number,
-  ): Promise<Response> =>
-    withBackoff(() => sendRequest(url, init, requestCount), {
+  const retryWhileThrottled = <TResult>(operation: () => Promise<TResult>): Promise<TResult> =>
+    withBackoff(operation, {
       getRetryDelayMs: getThrottleRetryDelayMs,
       maxRetries: OUTLOOK_MAX_THROTTLE_RETRIES,
       onRetry: recordThrottleRetry,
@@ -261,8 +288,18 @@ const createOutlookSyncProvider = (config: OutlookSyncProviderConfig) => {
       signal: config.signal,
     });
 
-  const sendBatch = async (requests: GraphBatchRequest[]): Promise<GraphBatchSubResponse[]> => {
-    const response = await sendRequestWithRetry(new URL(graphBatchUrl), {
+  const sendRequestWithRetry = (
+    url: URL,
+    init: RequestInit,
+  ): Promise<Response> =>
+    retryWhileThrottled(() => withMailboxPermit(
+      config.mailboxLimiter,
+      () => sendRequest(url, init, 1),
+      config.signal,
+    ));
+
+  const postBatch = async (requests: GraphBatchRequest[]): Promise<GraphBatchSubResponse[]> => {
+    const response = await sendRequest(new URL(graphBatchUrl), {
       body: JSON.stringify({ requests }),
       headers: getHeaders(),
       method: "POST",
@@ -273,6 +310,34 @@ const createOutlookSyncProvider = (config: OutlookSyncProviderConfig) => {
     }
 
     return microsoftGraphBatchResponseSchema.assert(await response.json()).responses;
+  };
+
+  /*
+   * Graph runs a batch's sub-requests concurrently and counts each against the mailbox's
+   * concurrency limit, so a batch only carries as many sub-requests as permits it holds.
+   */
+  const postPermittedSlice = async (
+    requests: GraphBatchRequest[],
+  ): Promise<{ responses: GraphBatchSubResponse[]; sentCount: number }> => {
+    const permits = await acquireMailboxPermits(config.mailboxLimiter, requests.length, config.signal);
+    try {
+      const slice = requests.slice(0, resolveSliceSize(permits.length, requests.length));
+      return { responses: await postBatch(slice), sentCount: slice.length };
+    } finally {
+      await releaseMailboxPermits(permits);
+    }
+  };
+
+  const sendBatch = async (requests: GraphBatchRequest[]): Promise<GraphBatchSubResponse[]> => {
+    const responses: GraphBatchSubResponse[] = [];
+    let remaining = requests;
+    while (remaining.length > 0) {
+      const pending = remaining;
+      const sent = await retryWhileThrottled(() => postPermittedSlice(pending));
+      responses.push(...sent.responses);
+      remaining = remaining.slice(sent.sentCount);
+    }
+    return responses;
   };
 
   const sendGraphBatch = (requests: GraphBatchRequest[]): Promise<Map<string, GraphBatchOutcome>> =>
@@ -298,11 +363,13 @@ const createOutlookSyncProvider = (config: OutlookSyncProviderConfig) => {
     }
     try {
       const created = outlookEventSchema.assert(response.body);
+      const echo = readOutlookCreateEcho(resource, created);
       return {
         deleteId: created.id,
-        echo: compareOutlookCreateEcho(resource, created),
+        echo: echo.comparison,
         remoteId: created.iCalUId ?? created.id,
         success: true,
+        ...(echo.stored && { stored: echo.stored }),
       };
     } catch (error) {
       return createCaughtFailure(error);
@@ -408,7 +475,7 @@ const createOutlookSyncProvider = (config: OutlookSyncProviderConfig) => {
           Prefer: `outlook.body-content-type="text"`,
         },
         method: "GET",
-      }, 1);
+      });
 
       if (!response.ok) {
         throw new Error(await readGraphErrorMessage(response));
@@ -447,7 +514,7 @@ const createOutlookSyncProvider = (config: OutlookSyncProviderConfig) => {
           Prefer: `outlook.body-content-type="text"`,
         },
         method: "GET",
-      }, 1);
+      });
 
       if (response.status === HTTP_STATUS.NOT_FOUND) {
         await response.body?.cancel?.();
@@ -489,7 +556,7 @@ const createOutlookSyncProvider = (config: OutlookSyncProviderConfig) => {
           Prefer: `outlook.body-content-type="text"`,
         },
         method: "GET",
-      }, 1);
+      });
 
       if (response.status === HTTP_STATUS.NOT_FOUND) {
         await response.body?.cancel?.();

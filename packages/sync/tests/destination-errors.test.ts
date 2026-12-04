@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RecurrenceMaterializationLimitError, RequestTimeoutError } from "@keeper.sh/calendar";
+import { ProviderThrottledError, RecurrenceMaterializationLimitError, RequestTimeoutError } from "@keeper.sh/calendar";
 import { GoogleCalendarApiError } from "@keeper.sh/calendar/google";
 import {
   hasNoSuccessfulOperations,
@@ -121,6 +121,22 @@ describe("resolveDestinationAttemptVerdict", () => {
       .toBe("succeeded");
   });
 
+  it("fails a run that made only token progress against a burst of failures", () => {
+    expect(resolveDestinationAttemptVerdict(result({ added: 1, addFailed: 149 }), false)).toBe("failed");
+  });
+
+  it("fails a mostly failing run at the configured failure share", () => {
+    expect(resolveDestinationAttemptVerdict(result({ added: 1, addFailed: 3 }), false, 0.75)).toBe("failed");
+    expect(resolveDestinationAttemptVerdict(result({ added: 2, addFailed: 3 }), false, 0.75)).toBe("succeeded");
+  });
+
+  it("does not take write access away when some writes in a mostly failing run landed", () => {
+    expect(resolveDestinationAttemptVerdict(
+      result({ added: 1, addFailed: 99, writeAccessDenied: true }),
+      false,
+    )).toBe("failed");
+  });
+
   it("succeeds a run that found the destination already in sync", () => {
     expect(resolveDestinationAttemptVerdict(result(), false)).toBe("succeeded");
   });
@@ -162,6 +178,25 @@ describe("resolveThrownDestinationVerdict", () => {
 
   it("is inconclusive about a Google rate limit answered as 403", () => {
     expect(resolveThrownDestinationVerdict(new GoogleCalendarApiError(403, RATE_LIMIT_BODY)))
+      .toBe("inconclusive");
+  });
+});
+
+describe("throttled destination operations", () => {
+  it("does not back off a destination whose every write was throttled", () => {
+    expect(resolveDestinationAttemptVerdict(result({ addFailed: 30, throttled: 30 }), false))
+      .toBe("inconclusive");
+  });
+
+  it("judges only the operations the destination answered", () => {
+    expect(resolveDestinationAttemptVerdict(result({ added: 10, addFailed: 20, throttled: 20 }), false))
+      .toBe("succeeded");
+    expect(resolveDestinationAttemptVerdict(result({ addFailed: 30, throttled: 10 }), false))
+      .toBe("failed");
+  });
+
+  it("does not back off when a whole run is cut short by a throttle", () => {
+    expect(resolveThrownDestinationVerdict(new ProviderThrottledError(429, 5000, "MailboxConcurrency")))
       .toBe("inconclusive");
   });
 });

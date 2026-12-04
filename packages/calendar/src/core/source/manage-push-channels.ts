@@ -1,5 +1,6 @@
 import { allSettledWithConcurrency } from "../utils/concurrency";
 import { buildCalendarBackoffState } from "../utils/calendar-backoff";
+import { readProviderThrottle } from "../utils/provider-throttle";
 import { hashPushSecret } from "./push-secret";
 import {
   isPushChannelGoneError,
@@ -182,11 +183,23 @@ const buildActivationUpdates = (
   ...(secretHash !== null && { secretHash }),
 });
 
+const THROTTLED_RETRY_FALLBACK_MS = 60_000;
+
 const applyBackoff = async (
   channel: StoredPushChannel,
   dependencies: ManagePushChannelsDependencies,
   finalState: string,
+  error: unknown,
 ): Promise<void> => {
+  const throttle = readProviderThrottle(error);
+  if (throttle) {
+    const retryAfterMs = throttle.retryAfterMs ?? THROTTLED_RETRY_FALLBACK_MS;
+    await dependencies.updateChannel(channel.id, {
+      nextAttemptAt: new Date(dependencies.now().getTime() + retryAfterMs),
+      state: finalState,
+    });
+    return;
+  }
   const backoff = buildCalendarBackoffState(channel.failureCount, dependencies.now());
   await dependencies.updateChannel(channel.id, {
     failureCount: backoff.failureCount,
@@ -274,7 +287,7 @@ const runRegisterAction = async (
     counters.registered += 1;
   } catch (error) {
     dependencies.recordError(error, "webhook-registration-failed");
-    await applyBackoff(channel, dependencies, "registering");
+    await applyBackoff(channel, dependencies, "registering", error);
     counters.failed += 1;
   }
 };
@@ -373,7 +386,7 @@ const runRenewAction = async (
 
   if (attempt.kind === "failed") {
     dependencies.recordError(attempt.error, "webhook-renewal-failed");
-    await applyBackoff(channel, dependencies, "degraded");
+    await applyBackoff(channel, dependencies, "degraded", attempt.error);
     counters.failed += 1;
     return;
   }
@@ -426,12 +439,12 @@ const runDeregisterAction = async (
     counters.deregistered += 1;
   } catch (error) {
     dependencies.recordError(error, "webhook-deregistration-failed");
-    if (channel.failureCount + 1 >= MAX_DEREGISTER_ATTEMPTS) {
+    if (!readProviderThrottle(error) && channel.failureCount + 1 >= MAX_DEREGISTER_ATTEMPTS) {
       await dependencies.updateChannel(channel.id, { state: "failed" });
       counters.failed += 1;
       return;
     }
-    await applyBackoff(channel, dependencies, channel.state);
+    await applyBackoff(channel, dependencies, channel.state, error);
   }
 };
 

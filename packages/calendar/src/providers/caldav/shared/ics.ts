@@ -47,6 +47,22 @@ const resolveEventTimezones = (
   return [timezone];
 };
 
+type MirroredAvailability = "busy" | "free";
+
+const toMirroredAvailability = (
+  availability: MaterializedSyncableEvent["availability"],
+): MirroredAvailability => {
+  if (availability === "free") {
+    return "free";
+  }
+  return "busy";
+};
+
+const TIME_TRANSPARENCY: Record<MirroredAvailability, NonNullable<IcsEvent["timeTransparent"]>> = {
+  busy: "OPAQUE",
+  free: "TRANSPARENT",
+};
+
 const eventToICalString = (event: MaterializedSyncableEvent, uid: string): string => {
   const isAllDay = resolveIsAllDayEvent(event);
   const timezones = resolveEventTimezones(event, isAllDay);
@@ -57,7 +73,7 @@ const eventToICalString = (event: MaterializedSyncableEvent, uid: string): strin
     stamp: { date: new Date() },
     start: buildZonedIcsDate(event.startTime, event.startTimeZone, isAllDay),
     summary: event.summary.replaceAll(/\r\n?/g, "\n"),
-    ...(event.availability === "free" && { timeTransparent: "TRANSPARENT" }),
+    timeTransparent: TIME_TRANSPARENCY[toMirroredAvailability(event.availability)],
     ...(event.isPrivate && { class: "PRIVATE" }),
     uid,
   };
@@ -260,6 +276,14 @@ const parseICalCalendarsToRemoteEvents = (
   };
 };
 
+const FOLDED_LINE_BREAK = /\r?\n[ \t]/gu;
+const UID_PROPERTY = /^UID(?:;[^:\r\n]*)?:(?<uid>[^\r\n]*)$/gimu;
+
+const readCalendarObjectUids = (icsString: string): string[] =>
+  [...icsString.replaceAll(FOLDED_LINE_BREAK, "").matchAll(UID_PROPERTY)]
+    .map((match) => match.groups?.["uid"]?.trim() ?? "")
+    .filter((uid) => uid.length > 0);
+
 const parseICalToRemoteEvents = (icsString: string): ParsedCalendarEvent[] => {
   const resources = parseICalCalendarsToRemoteEvents([icsString]);
   assertAllEventsSupported(resources);
@@ -279,5 +303,7 @@ export {
   parseICalCalendarsToRemoteEvents,
   parseICalToRemoteEvent,
   parseICalToRemoteEvents,
+  readCalendarObjectUids,
+  toMirroredAvailability,
 };
 export type { ParsedCalendarEvent, ParseICalCalendarsOptions, ParsedCalendarResources };

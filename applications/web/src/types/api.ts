@@ -1,4 +1,9 @@
-import type { ExcludableAvailability, SyncRange } from "@keeper.sh/data-schemas";
+import type {
+  ExcludableAvailability,
+  SyncRange,
+  SyncRuleOverrides,
+  SyncRules,
+} from "@keeper.sh/data-schemas";
 
 export interface CalendarAccount {
   id: string;
@@ -74,6 +79,30 @@ export interface CalendarDetail {
   unavailableSince: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface SourceDestinations {
+  destinationIds: string[];
+  customizedDestinationIds: string[];
+}
+
+export interface InheritedSource {
+  sourceCalendarId: string;
+  viaCalendarIds: string[];
+}
+
+export interface DestinationSources {
+  sourceIds: string[];
+  inheritedSources: InheritedSource[];
+}
+
+export interface MappingSyncRules {
+  sourceCalendarId: string;
+  destinationCalendarId: string;
+  includeUpstreamSources: boolean;
+  overrides: SyncRuleOverrides<ExcludableAvailability>;
+  sourceRules: SyncRules<ExcludableAvailability>;
+  effectiveRules: SyncRules<ExcludableAvailability>;
 }
 
 export interface ApiEvent {

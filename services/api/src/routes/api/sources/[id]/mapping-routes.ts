@@ -22,6 +22,7 @@ type ChangeMappings = (
 interface GetSourceDestinationsDependencies {
   sourceExists: (userId: string, sourceCalendarId: string) => Promise<boolean>;
   getDestinationsForSource: (userId: string, sourceCalendarId: string) => Promise<string[]>;
+  getCustomizedDestinationIds: (userId: string, sourceCalendarId: string) => Promise<string[]>;
 }
 
 interface ChangeSourceDestinationsDependencies {
@@ -31,6 +32,15 @@ interface ChangeSourceDestinationsDependencies {
 interface GetSourcesForDestinationDependencies {
   destinationExists: (userId: string, destinationCalendarId: string) => Promise<boolean>;
   getSourcesForDestination: (userId: string, destinationCalendarId: string) => Promise<string[]>;
+  getInheritedSourcesForDestination: (
+    userId: string,
+    destinationCalendarId: string,
+  ) => Promise<InheritedSource[]>;
+}
+
+interface InheritedSource {
+  sourceCalendarId: string;
+  viaCalendarIds: string[];
 }
 
 interface ChangeSourcesForDestinationDependencies {
@@ -152,8 +162,11 @@ const handleGetSourceDestinationsRoute = async (
     return ErrorResponse.notFound().toResponse();
   }
 
-  const destinationIds = await dependencies.getDestinationsForSource(context.userId, resolved.id);
-  return Response.json({ destinationIds });
+  const [destinationIds, customizedDestinationIds] = await Promise.all([
+    dependencies.getDestinationsForSource(context.userId, resolved.id),
+    dependencies.getCustomizedDestinationIds(context.userId, resolved.id),
+  ]);
+  return Response.json({ customizedDestinationIds, destinationIds });
 };
 
 const handlePutSourceDestinationsRoute = (
@@ -192,8 +205,11 @@ const handleGetSourcesForDestinationRoute = async (
     return ErrorResponse.notFound().toResponse();
   }
 
-  const sourceIds = await dependencies.getSourcesForDestination(context.userId, resolved.id);
-  return Response.json({ sourceIds });
+  const [sourceIds, inheritedSources] = await Promise.all([
+    dependencies.getSourcesForDestination(context.userId, resolved.id),
+    dependencies.getInheritedSourcesForDestination(context.userId, resolved.id),
+  ]);
+  return Response.json({ inheritedSources, sourceIds });
 };
 
 const handlePutSourcesForDestinationRoute = (

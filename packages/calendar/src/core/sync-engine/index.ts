@@ -8,6 +8,8 @@ import type {
   SyncResult,
 } from "../types";
 import { hasPushEchoDivergence } from "../events/push-echo";
+import { toStoredMirrorColumns } from "../events/stored-mirror";
+import { isThrottleStatus } from "../utils/retry-after";
 import type { EventMapping } from "../events/mappings";
 import { getDatabaseErrorDetails } from "@keeper.sh/database";
 import type { SyncProgressUpdate } from "../sync/types";
@@ -16,6 +18,7 @@ import { computeSyncOperations } from "../sync/operations";
 import type { ReconciliationScope, StaleReasonCounts } from "../sync/operations";
 import type { CalendarSyncProvider, EventUpdate, PendingChanges, PendingUpdate } from "./types";
 import { flushOrDeleteUnrecordedCopies } from "./unrecorded-copies";
+import { appendOperationErrorTallies } from "./operation-error-tallies";
 import type { UnrecordedCopyTally } from "./unrecorded-copies";
 
 /*
@@ -105,6 +108,7 @@ interface OperationError {
   type: "add" | "remove" | "update";
   error: string;
   errorType?: string;
+  reason?: string;
   statusCode?: number;
   writeAccessDenied?: boolean;
 }
@@ -256,6 +260,7 @@ const processAddResults = (
           type: "add",
           error: pushResult.error,
           ...(pushResult.errorType && { errorType: pushResult.errorType }),
+          ...(pushResult.reason && { reason: pushResult.reason }),
           ...(typeof pushResult.statusCode === "number" && { statusCode: pushResult.statusCode }),
           ...(pushResult.writeAccessDenied && { writeAccessDenied: true }),
         });
@@ -281,6 +286,7 @@ const processAddResults = (
       calendarId,
       destinationEventUid: pushResult.remoteId,
       deleteIdentifier: pushResult.deleteId ?? pushResult.remoteId,
+      ...toStoredMirrorColumns(pushResult.stored),
       syncEventHash: createSyncEventContentHash(operation.event),
       startTime: operation.event.startTime,
       endTime: operation.event.endTime,
@@ -324,6 +330,7 @@ const processUpdateResults = (
           type: "update",
           error: pushResult.error,
           ...(pushResult.errorType && { errorType: pushResult.errorType }),
+          ...(pushResult.reason && { reason: pushResult.reason }),
           ...(typeof pushResult.statusCode === "number" && { statusCode: pushResult.statusCode }),
           ...(pushResult.writeAccessDenied && { writeAccessDenied: true }),
         });
@@ -339,6 +346,7 @@ const processUpdateResults = (
       deleteIdentifier: pushResult.deleteId ?? pushResult.remoteId ?? operation.deleteId,
       endTime: operation.event.endTime,
       id: operation.staleMappingId,
+      ...toStoredMirrorColumns(pushResult.stored),
       startTime: operation.event.startTime,
       syncEventHash: createSyncEventContentHash(operation.event),
       syncEventId: operation.event.id,
@@ -369,6 +377,7 @@ const processDeleteResults = (
           type: "remove",
           error: deleteResult.error,
           ...(deleteResult.errorType && { errorType: deleteResult.errorType }),
+          ...(deleteResult.reason && { reason: deleteResult.reason }),
           ...(typeof deleteResult.statusCode === "number" && { statusCode: deleteResult.statusCode }),
           ...(deleteResult.writeAccessDenied && { writeAccessDenied: true }),
         });
@@ -396,6 +405,7 @@ interface ExecuteRemoteResult {
   superseded: boolean;
   checkpointRejected: boolean;
   updateFallbacks: number;
+  updated: number;
 }
 
 interface RunResult {
@@ -526,6 +536,7 @@ interface ChunkedExecutionState {
   checkpointRejected: boolean;
   protectedRemoteUids: Set<string>;
   updateFallbacks: number;
+  updated: number;
 }
 
 const checkpointRun = async (
@@ -684,6 +695,7 @@ const executeReplacements = async (
   if (updateEvents) {
     const { runResult, unresolved } = await executeUpdateRun(replacements, updateEvents);
     mergeRunResult(state, runResult);
+    state.updated += runResult.result.added;
     const unresolvedMappingIds = new Set(unresolved.map((operation) => operation.staleMappingId));
     for (const replacement of replacements) {
       if (!unresolvedMappingIds.has(replacement.staleMappingId)) {
@@ -769,6 +781,7 @@ const executeRemoteOperations = async (
     checkpointRejected: false,
     protectedRemoteUids: new Set<string>(),
     updateFallbacks: 0,
+    updated: 0,
   };
 
   for (const chunk of operationChunks) {
@@ -837,6 +850,7 @@ const executeRemoteOperations = async (
     superseded: state.superseded,
     checkpointRejected: state.checkpointRejected,
     updateFallbacks: state.updateFallbacks,
+    updated: state.updated,
   };
 };
 
@@ -859,6 +873,7 @@ interface SyncCalendarOptions {
 interface SyncCalendarResult extends SyncResult {
   conflictsResolved: number;
   errors: string[];
+  throttled: number;
   writeAccessDenied: boolean;
 }
 
@@ -869,6 +884,7 @@ const EMPTY_RESULT: SyncCalendarResult = {
   removeFailed: 0,
   conflictsResolved: 0,
   errors: [],
+  throttled: 0,
   writeAccessDenied: false,
 };
 
@@ -1044,12 +1060,17 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
       reconciliationScope,
     ));
 
-    const addCount = operations.filter((op) => op.type === "add" || op.type === "replace").length;
-    const removeCount = operations.filter((op) => op.type === "remove" || op.type === "replace").length;
+    const addCount = operations.filter((op) => op.type === "add").length;
+    const removeCount = operations.filter((op) => op.type === "remove").length;
+    const replaceCount = operations.filter((op) => op.type === "replace").length;
 
     wideEvent["operations.add_count"] = addCount;
     wideEvent["operations.remove_count"] = removeCount;
-    wideEvent["operations.total"] = addCount + removeCount;
+    wideEvent["operations.replace_count"] = replaceCount;
+    wideEvent["operations.unmapped_remove_count"] = operations.filter(
+      (op) => op.type === "remove" && !op.mappingId,
+    ).length;
+    wideEvent["operations.total"] = addCount + removeCount + replaceCount;
     wideEvent["stale_mappings.count"] = staleMappingIds.length;
     appendStaleReasonFields(wideEvent, staleReasonCounts);
     wideEvent["mapping_updates.count"] = mappingUpdates.length;
@@ -1062,6 +1083,7 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
       wideEvent["outcome"] = "in-sync";
       wideEvent["flushed"] = false;
       wideEvent["events.added"] = 0;
+      wideEvent["events.updated"] = 0;
       wideEvent["events.add_failed"] = 0;
       wideEvent["events.removed"] = 0;
       wideEvent["events.remove_failed"] = 0;
@@ -1092,7 +1114,8 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
       },
     );
 
-    wideEvent["events.added"] = outcome.result.added;
+    wideEvent["events.added"] = outcome.result.added - outcome.updated;
+    wideEvent["events.updated"] = outcome.updated;
     wideEvent["events.add_failed"] = outcome.result.addFailed;
     wideEvent["events.removed"] = outcome.result.removed;
     wideEvent["events.remove_failed"] = outcome.result.removeFailed;
@@ -1102,6 +1125,7 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
     appendPushEchoFields(wideEvent, outcome.pushEcho);
 
     if (outcome.errors.length > 0) {
+      appendOperationErrorTallies(wideEvent, outcome.errors);
       wideEvent["operation_errors"] = outcome.errors.slice(0, OPERATION_ERROR_SAMPLE_SIZE);
       wideEvent["operation_errors.count"] = outcome.errors.length;
       wideEvent["operation_errors.truncated"] = outcome.errors.length > OPERATION_ERROR_SAMPLE_SIZE;
@@ -1125,6 +1149,8 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
       ...outcome.result,
       conflictsResolved: outcome.conflictsResolved,
       errors: errorMessages,
+      throttled: outcome.errors.filter((operationError) =>
+        typeof operationError.statusCode === "number" && isThrottleStatus(operationError.statusCode)).length,
       writeAccessDenied: outcome.errors.some((operationError) => operationError.writeAccessDenied === true),
     };
   } catch (error) {

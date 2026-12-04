@@ -65,6 +65,10 @@ const createDatabaseFlush = (database: BunSQLClient): (changes: PendingChanges) 
               calendarId: insert.calendarId,
               destinationEventUid: insert.destinationEventUid,
               deleteIdentifier: insert.deleteIdentifier,
+              remoteAvailability: insert.remoteAvailability,
+              remoteContentHash: insert.remoteContentHash,
+              remoteEndTime: insert.remoteEndTime,
+              remoteStartTime: insert.remoteStartTime,
               syncEventHash: insert.syncEventHash,
               startTime: insert.startTime,
               endTime: insert.endTime,
@@ -81,6 +85,10 @@ const createDatabaseFlush = (database: BunSQLClient): (changes: PendingChanges) 
               .update(eventMappingsTable)
               .set({
                 deleteIdentifier: update.deleteIdentifier,
+                remoteAvailability: update.remoteAvailability,
+                remoteContentHash: update.remoteContentHash,
+                remoteEndTime: update.remoteEndTime,
+                remoteStartTime: update.remoteStartTime,
                 syncEventHash: update.syncEventHash,
                 syncEventId: update.syncEventId,
                 startTime: update.startTime,

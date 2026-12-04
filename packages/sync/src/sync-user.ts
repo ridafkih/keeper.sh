@@ -3,13 +3,16 @@ import {
   getEventsForCalendarsWithDiagnostics,
   getEventMappingsForDestination,
   createDatabaseFlush,
+  createAdaptiveCalDAVAccountLimiter,
   createGoogleUserRateLimiter,
+  createOutlookAccountRequestLimiter,
   createRedisRateLimiter,
+  getCalDAVAccountThrottlePolicy,
   withGoogleProjectBudget,
   buildCalendarBackoffState,
   RESET_CALENDAR_BACKOFF_STATE,
   createSyncWindow,
-  getMappedSourceCalendarIds,
+  getEffectiveSourcesForDestination,
   withSourceIngestLocks,
   getConfigurableSyncWindow,
   intersectSyncWindows,
@@ -19,7 +22,7 @@ import {
 import { OUTLOOK_REQUESTS_PER_MINUTE } from "@keeper.sh/constants";
 import { syncRangeSchema } from "@keeper.sh/data-schemas";
 import type { Plan } from "@keeper.sh/data-schemas";
-import type { RedisRateLimiter } from "@keeper.sh/calendar";
+import type { RedisLeaseClient, RedisRateLimiter } from "@keeper.sh/calendar";
 import type { SafeFetchOptions } from "@keeper.sh/calendar/safe-fetch";
 import type {
   EventMapping,
@@ -32,11 +35,7 @@ import type {
   SyncProgressUpdate,
   SyncWindow,
 } from "@keeper.sh/calendar";
-import {
-  calendarAccountsTable,
-  calendarsTable,
-  sourceDestinationMappingsTable,
-} from "@keeper.sh/database/schema";
+import { calendarAccountsTable, calendarsTable } from "@keeper.sh/database/schema";
 import { withDatabasePoolWindow } from "@keeper.sh/database";
 import type { DatabasePoolWindow } from "@keeper.sh/database";
 import { and, arrayContains, eq, inArray, isNull } from "drizzle-orm";
@@ -66,9 +65,14 @@ import type { SyncLockHandle } from "./sync-lock";
 const createProviderRateLimiter = (
   redis: Redis,
   userId: string,
+  accountId: string,
   provider: string,
   googleProjectRequestsPerMinute?: number,
 ): RedisRateLimiter | undefined => {
+  const caldavThrottlePolicy = getCalDAVAccountThrottlePolicy(provider);
+  if (caldavThrottlePolicy) {
+    return createAdaptiveCalDAVAccountLimiter(redis, accountId, caldavThrottlePolicy);
+  }
   if (provider === "google") {
     return withGoogleProjectBudget(
       redis,
@@ -82,6 +86,24 @@ const createProviderRateLimiter = (
   return createRedisRateLimiter(redis, `ratelimit:${userId}:outlook`, {
     requestsPerMinute: OUTLOOK_REQUESTS_PER_MINUTE,
   });
+};
+
+const toRedisLeaseClient = (redis: Redis): RedisLeaseClient => ({
+  del: (...keys: string[]): Promise<number> => redis.del(...keys),
+  set: (key: string, value: string, ...options: string[]): Promise<string | null> =>
+    redis.call("set", key, value, ...options) as Promise<string | null>,
+});
+
+// Import holds permits from the same per-mailbox budget, so writes and reads never stack past Graph's limit.
+const createMailboxLimiter = (
+  redis: Redis,
+  accountId: string,
+  provider: string,
+): RedisRateLimiter | undefined => {
+  if (provider !== "outlook") {
+    return;
+  }
+  return createOutlookAccountRequestLimiter(toRedisLeaseClient(redis), accountId);
 };
 
 const resetDestinationBackoff = async (
@@ -815,16 +837,12 @@ const resolveRejectedFirstSyncSources = (
   return verifiedSourceCalendarIds;
 };
 
-const countMappedSources = async (
+const getEffectiveSourceCalendarIds = async (
   database: Pick<BunSQLDatabase, "select">,
   destinationCalendarId: string,
-): Promise<number> => {
-  const mappings = await database
-    .select({ sourceCalendarId: sourceDestinationMappingsTable.sourceCalendarId })
-    .from(sourceDestinationMappingsTable)
-    .where(eq(sourceDestinationMappingsTable.destinationCalendarId, destinationCalendarId));
-
-  return mappings.length;
+): Promise<string[]> => {
+  const sources = await getEffectiveSourcesForDestination(database, destinationCalendarId);
+  return sources.map((source) => source.sourceCalendarId);
 };
 
 const syncDestinationsForUser = async (
@@ -848,7 +866,11 @@ const syncDestinationsForUser = async (
       ),
     );
 
-  const mappedSourceCount = await countMappedSources(database, config.destinationCalendarId);
+  const mappedSourceCalendarIds = await getEffectiveSourceCalendarIds(
+    database,
+    config.destinationCalendarId,
+  );
+  const mappedSourceCount = mappedSourceCalendarIds.length;
 
   const reportSkip = (calendarId: string, reason: DestinationSkipReason): void => {
     callbacks?.onCalendarSkipped?.({ calendarId, mappedSourceCount, reason });
@@ -918,9 +940,11 @@ const syncDestinationsForUser = async (
           rateLimiter: createProviderRateLimiter(
             redis,
             userId,
+            destination.accountId,
             destination.provider,
             config.googleProjectRequestsPerMinute,
           ),
+          mailboxLimiter: createMailboxLimiter(redis, destination.accountId, destination.provider),
           signal: config.abortSignal,
         }));
         const syncProvider = providerResolve.value;
@@ -933,7 +957,7 @@ const syncDestinationsForUser = async (
         const providerRef = syncProvider;
 
         const sourceAuthorityStartedAt = performance.now();
-        const sourceCalendarIds = await getMappedSourceCalendarIds(
+        const sourceCalendarIds = await getEffectiveSourceCalendarIds(
           database,
           destination.calendarId,
         );
@@ -995,7 +1019,7 @@ const syncDestinationsForUser = async (
                 database,
                 sourceCalendarIds,
                 async (lockedDatabase) => {
-                  sourceCalendarIdsAtLocalRead = await getMappedSourceCalendarIds(
+                  sourceCalendarIdsAtLocalRead = await getEffectiveSourceCalendarIds(
                     lockedDatabase,
                     destination.calendarId,
                   );
@@ -1043,6 +1067,7 @@ const syncDestinationsForUser = async (
                       lockedDatabase,
                       [...authoritativeSourceWindows.keys()],
                       localReadWindow,
+                      { destinationCalendarId: destination.calendarId },
                     );
                     eventReadDiagnostics = eventRead.diagnostics;
                     localEvents.push(...eventRead.events);

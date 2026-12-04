@@ -114,13 +114,33 @@ describe("seoMeta", () => {
 
   it("leaves a title that already names the brand without a suffix", () => {
     const meta = seoMeta({
-      title: "Keeper.sh pricing: free plan and $5 a month Pro",
+      title: "Keeper.sh pricing: free plan and $9 a month Pro",
       description: "Plans and pricing.",
       path: "/pricing",
       brandPosition: "none",
     });
 
-    expect(meta[0]).toEqual({ title: "Keeper.sh pricing: free plan and $5 a month Pro" });
+    expect(meta[0]).toEqual({ title: "Keeper.sh pricing: free plan and $9 a month Pro" });
+  });
+
+  it("skips the brand suffix when the title already names Keeper.sh", () => {
+    const meta = seoMeta({
+      title: "OneCal alternative: Keeper.sh vs OneCal",
+      description: "A comparison.",
+      path: "/compare/onecal-alternative",
+    });
+
+    expect(meta[0]).toEqual({ title: "OneCal alternative: Keeper.sh vs OneCal" });
+  });
+
+  it("adds the brand suffix when the title does not name Keeper.sh", () => {
+    const meta = seoMeta({
+      title: "Self-hosted calendar servers compared",
+      description: "A comparison.",
+      path: "/blog/open-source-calendar-sync",
+    });
+
+    expect(meta[0]).toEqual({ title: "Self-hosted calendar servers compared · Keeper.sh" });
   });
 
   it("keeps the declared image dimensions at 1200x630", () => {
@@ -357,7 +377,7 @@ describe("offerCatalogSchema", () => {
 });
 
 describe("softwareApplicationSchema", () => {
-  it("offers Free, monthly Pro, and yearly Pro at 45 USD", () => {
+  it("offers Free, monthly Pro, and yearly Pro at 79 USD", () => {
     const { offers } = softwareApplicationSchema(marketingCopy.softwareSchema);
 
     expect(offers).toEqual([
@@ -370,22 +390,22 @@ describe("softwareApplicationSchema", () => {
       expect.objectContaining({
         "@type": "Offer",
         name: "Pro",
-        price: "5.00",
+        price: "9.00",
         priceCurrency: "USD",
         priceSpecification: expect.objectContaining({
           billingDuration: "P1M",
-          price: "5.00",
+          price: "9.00",
           priceCurrency: "USD",
         }),
       }),
       expect.objectContaining({
         "@type": "Offer",
         name: "Pro",
-        price: "45.00",
+        price: "79.00",
         priceCurrency: "USD",
         priceSpecification: expect.objectContaining({
           billingDuration: "P1Y",
-          price: "45.00",
+          price: "79.00",
           priceCurrency: "USD",
         }),
       }),
