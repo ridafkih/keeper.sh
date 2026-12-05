@@ -131,12 +131,62 @@ export function validateIcsEventDraft(draft: IcsEventDraft): string[] {
   return errors;
 }
 
-function buildTimeProperties(draft: IcsEventDraft): string[] {
-  if (draft.allDay) {
+export type IcsEventTime =
+  | { allDay: true; firstDay: string; lastDay: string }
+  | { allDay: false; start: Date; end: Date };
+
+export interface IcsEventContent {
+  uid: string;
+  summary: string;
+  description: string;
+  location: string;
+  time: IcsEventTime;
+}
+
+function buildTimeProperties(time: IcsEventTime): string[] {
+  if (time.allDay) {
     return [
-      `DTSTART;VALUE=DATE:${formatCompactDate(draft.start)}`,
-      `DTEND;VALUE=DATE:${formatCompactDate(shiftIsoDate(draft.end, 1))}`,
+      `DTSTART;VALUE=DATE:${formatCompactDate(time.firstDay)}`,
+      `DTEND;VALUE=DATE:${formatCompactDate(shiftIsoDate(time.lastDay, 1))}`,
     ];
+  }
+
+  return [`DTSTART:${formatUtcDateTime(time.start)}`, `DTEND:${formatUtcDateTime(time.end)}`];
+}
+
+function buildEventLines(event: IcsEventContent, stamp: Date): string[] {
+  const summary = event.summary.trim();
+  const description = event.description.trim();
+  const location = event.location.trim();
+
+  return [
+    "BEGIN:VEVENT",
+    `UID:${event.uid}`,
+    `DTSTAMP:${formatUtcDateTime(stamp)}`,
+    ...buildTimeProperties(event.time),
+    `SUMMARY:${escapeText(summary)}`,
+    ...(description ? [`DESCRIPTION:${escapeText(description)}`] : []),
+    ...(location ? [`LOCATION:${escapeText(location)}`] : []),
+    "END:VEVENT",
+  ];
+}
+
+export function serializeIcsCalendar(events: IcsEventContent[], stamp: Date): string {
+  const lines = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    `PRODID:${PRODUCT_ID}`,
+    "CALSCALE:GREGORIAN",
+    ...events.flatMap((event) => buildEventLines(event, stamp)),
+    "END:VCALENDAR",
+  ];
+
+  return `${lines.map(foldLine).join(LINE_BREAK)}${LINE_BREAK}`;
+}
+
+function draftTime(draft: IcsEventDraft): IcsEventTime {
+  if (draft.allDay) {
+    return { allDay: true, firstDay: draft.start, lastDay: draft.end };
   }
 
   const start = parseWallClock(draft.start);
@@ -146,7 +196,7 @@ function buildTimeProperties(draft: IcsEventDraft): string[] {
     throw new Error(`buildIcsCalendar received an unparseable time range, ${JSON.stringify(draft)}`);
   }
 
-  return [`DTSTART:${formatUtcDateTime(start)}`, `DTEND:${formatUtcDateTime(end)}`];
+  return { allDay: false, start, end };
 }
 
 export function buildIcsCalendar(draft: IcsEventDraft, options: IcsCalendarOptions): string {
@@ -155,26 +205,16 @@ export function buildIcsCalendar(draft: IcsEventDraft, options: IcsCalendarOptio
     throw new Error(`buildIcsCalendar received an incomplete event, ${errors.join(" ")}`);
   }
 
-  const description = draft.description.trim();
-  const location = draft.location.trim();
-
-  const lines = [
-    "BEGIN:VCALENDAR",
-    "VERSION:2.0",
-    `PRODID:${PRODUCT_ID}`,
-    "CALSCALE:GREGORIAN",
-    "BEGIN:VEVENT",
-    `UID:${options.uid}`,
-    `DTSTAMP:${formatUtcDateTime(options.stamp)}`,
-    ...buildTimeProperties(draft),
-    `SUMMARY:${escapeText(draft.summary.trim())}`,
-    ...(description ? [`DESCRIPTION:${escapeText(description)}`] : []),
-    ...(location ? [`LOCATION:${escapeText(location)}`] : []),
-    "END:VEVENT",
-    "END:VCALENDAR",
-  ];
-
-  return `${lines.map(foldLine).join(LINE_BREAK)}${LINE_BREAK}`;
+  return serializeIcsCalendar(
+    [{
+      uid: options.uid,
+      summary: draft.summary,
+      description: draft.description,
+      location: draft.location,
+      time: draftTime(draft),
+    }],
+    options.stamp,
+  );
 }
 
 const FILE_NAME_FALLBACK = "event";
