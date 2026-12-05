@@ -1506,6 +1506,8 @@ const ingestCalDAVSources = async (
                     provider: calendarAccountsTable.provider,
                     serverUrl: caldavCredentialsTable.serverUrl,
                     storedEventCount: calendarsTable.storedEventCount,
+                    treatFullDayTimedEventsAsAllDay:
+                      calendarsTable.treatFullDayTimedEventsAsAllDay,
                     userId: calendarsTable.userId,
                     username: caldavCredentialsTable.username,
                   })
@@ -1550,6 +1552,7 @@ const ingestCalDAVSources = async (
                     ranges.historicRange,
                     ranges.futureRange,
                   ),
+                  treatFullDayTimedEventsAsAllDay: currentSource.treatFullDayTimedEventsAsAllDay,
                 });
                 const reservation = await reserveIngestFlushWeight(
                   lane,

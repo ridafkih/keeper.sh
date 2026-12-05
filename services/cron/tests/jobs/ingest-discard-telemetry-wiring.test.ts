@@ -75,7 +75,7 @@ const resolveSourceRows = (projection: Record<string, unknown>): unknown[] => {
   if (keys.has("oauthCredentialId") || keys.has("encryptedPassword")) {
     return [];
   }
-  if (keys.has("treatFullDayTimedEventsAsAllDay")) {
+  if (keys.has("url")) {
     return [ICS_SOURCE];
   }
   if (keys.has("syncFutureRange") && keys.has("syncHistoricRange")) {

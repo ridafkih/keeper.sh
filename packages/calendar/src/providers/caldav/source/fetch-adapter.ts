@@ -6,6 +6,7 @@ import { isCalDAVEventInSyncWindow, partitionCalDAVSourceEvents } from "./window
 import { CalDAVClient } from "../shared/client";
 import { assertAllResourcesRead, parseICalCalendarsToRemoteEvents } from "../shared/ics";
 import { measureSyncSegment } from "../../../core/telemetry/segments";
+import { interpretFullDayTimedEventsAsAllDay } from "../../../ics/utils/interpret-full-day-timed-events";
 
 interface CalDAVSourceFetcherConfig {
   authMethod?: "basic" | "digest";
@@ -18,6 +19,7 @@ interface CalDAVSourceFetcherConfig {
   onBeforeRequest?: () => Promise<void> | void;
   onThrottle?: (retryAfterMs: number | null) => Promise<void> | void;
   calendarDiscoveryCache?: CalendarDiscoveryCache;
+  treatFullDayTimedEventsAsAllDay?: boolean;
 }
 
 interface CalDAVSourceFetcher {
@@ -63,9 +65,13 @@ const createCalDAVSourceFetcher = (config: CalDAVSourceFetcherConfig): CalDAVSou
          * the unreadable resources and re-add them next pass. Fail instead.
          */
         assertAllResourcesRead(parsed);
+        const interpretedEvents = interpretFullDayTimedEventsAsAllDay(parsed.events, {
+          calendarTimeZone,
+          enabled: config.treatFullDayTimedEventsAsAllDay ?? false,
+        });
         return {
           resources: parsed,
-          ...partitionCalDAVSourceEvents(parsed.events, syncWindow),
+          ...partitionCalDAVSourceEvents(interpretedEvents, syncWindow),
         };
       },
     );
