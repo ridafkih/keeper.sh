@@ -30,6 +30,7 @@ const schema = {
   MICROSOFT_CLIENT_SECRET: "string?",
   OUTLOOK_INGEST_REQUESTS_PER_MINUTE: "number?",
   REDIS_URL: "string.url",
+  TELEMETRY_HASH_SECRET: "string >= 32",
   WEBHOOK_PUBLIC_URL: "string.url?",
   WORKER_JOB_QUEUE_ENABLED: "boolean?",
 } as const;

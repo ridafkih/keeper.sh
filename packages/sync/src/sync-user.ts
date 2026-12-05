@@ -18,7 +18,10 @@ import {
   intersectSyncWindows,
   overlapsTimeWindow,
   setCalendarWriteAccess,
+  readProviderThrottle,
 } from "@keeper.sh/calendar";
+import { createEmptyDestinationRun } from "@keeper.sh/calendar";
+import { withSpan } from "@keeper.sh/otelemetry/tracing";
 import { OUTLOOK_REQUESTS_PER_MINUTE } from "@keeper.sh/constants";
 import { syncRangeSchema } from "@keeper.sh/data-schemas";
 import type { Plan } from "@keeper.sh/data-schemas";
@@ -32,8 +35,10 @@ import type {
   ReconciliationScope,
   RefreshLockStore,
   RemoteEvent,
+  SyncCalendarResult,
   SyncProgressUpdate,
   SyncWindow,
+  TelemetryIdentifiers,
 } from "@keeper.sh/calendar";
 import { calendarAccountsTable, calendarsTable } from "@keeper.sh/database/schema";
 import { withDatabasePoolWindow } from "@keeper.sh/database";
@@ -56,6 +61,13 @@ import {
   createSyncLock,
 } from "./sync-lock";
 import type { SyncLockHandle } from "./sync-lock";
+import {
+  recordBackedOffDestination,
+  recordDestinationRead,
+  recordDestinationRun,
+} from "./telemetry/record-destination-run";
+import type { DestinationReadScope } from "./telemetry/record-destination-run";
+import type { BackoffState, RunOutcome } from "./telemetry/destination-run";
 
 /*
  * Google's quota is shared across ingest and push, so the push lane claims only its
@@ -167,6 +179,7 @@ interface SyncConfig {
   safeFetchOptions?: SafeFetchOptions;
   deadlineMs?: number;
   abortSignal?: AbortSignal;
+  telemetryIdentifiers: TelemetryIdentifiers;
 }
 
 interface SyncDestinationsResult {
@@ -837,6 +850,55 @@ const resolveRejectedFirstSyncSources = (
   return verifiedSourceCalendarIds;
 };
 
+const resolveCompletedRunOutcome = (
+  result: SyncCalendarResult,
+  verdict: DestinationAttemptVerdict,
+  superseded: boolean,
+): RunOutcome => {
+  if (verdict === "failed" || verdict === "not_writable") {
+    return "failed";
+  }
+  if (result.throttled > 0) {
+    return "throttled";
+  }
+  if (superseded || result.addFailed > 0 || result.removeFailed > 0) {
+    return "partial";
+  }
+  return "ok";
+};
+
+const resolveThrownRunOutcome = (error: unknown): RunOutcome => {
+  if (readProviderThrottle(error)) {
+    return "throttled";
+  }
+  return "failed";
+};
+
+const readBackoffAfterVerdict = async (
+  database: BunSQLDatabase,
+  destination: DestinationAttempt,
+  verdict: DestinationAttemptVerdict,
+): Promise<BackoffState> => {
+  if (verdict === "succeeded") {
+    return { failureCount: 0, nextAttemptAt: null };
+  }
+  if (verdict !== "failed") {
+    return { failureCount: destination.failureCount, nextAttemptAt: destination.nextAttemptAt };
+  }
+  const escalated = await getDestinationAttempt(database, destination.userId, destination.calendarId);
+  const state = escalated ?? destination;
+  return { failureCount: state.failureCount, nextAttemptAt: state.nextAttemptAt };
+};
+
+const resolveDestinationReadScope = (
+  authoritativeMappingIds: ReadonlySet<string> | null,
+): DestinationReadScope => {
+  if (authoritativeMappingIds === null) {
+    return "window";
+  }
+  return "targeted";
+};
+
 const getEffectiveSourceCalendarIds = async (
   database: Pick<BunSQLDatabase, "select">,
   destinationCalendarId: string,
@@ -882,6 +944,7 @@ const syncDestinationsForUser = async (
   }
 
   const syncLock = createSyncLock(redis, "background");
+  const hashIdentifier = config.telemetryIdentifiers.forUser(userId);
 
   let added = 0;
   let addFailed = 0;
@@ -895,6 +958,7 @@ const syncDestinationsForUser = async (
   ): Promise<void> => {
     await withDatabasePoolWindow(async (readPoolWindow): Promise<void> => {
       const attemptStartedAt = performance.now();
+      const runStartedAt = Date.now();
       const lockAcquire = await measurePhase(() => syncLock.acquire(
         destinationCandidate.calendarId,
         config.abortSignal,
@@ -912,6 +976,7 @@ const syncDestinationsForUser = async (
         syncEvent: Record<string, unknown> | null;
       } = { superseded: false, syncEvent: null };
       let attemptedDestination: DestinationAttempt | null = null;
+      let attemptedSourceCalendarIds: string[] = [];
 
       try {
         const destinationLookup = await measurePhase(() => getDestinationAttempt(
@@ -921,6 +986,9 @@ const syncDestinationsForUser = async (
         ));
         const currentDestination = destinationLookup.value;
         if (!currentDestination || !isDestinationAttemptEligible(currentDestination)) {
+          if (currentDestination) {
+            recordBackedOffDestination(currentDestination);
+          }
           reportSkip(destinationCandidate.calendarId, "destination_ineligible");
           return;
         }
@@ -983,6 +1051,7 @@ const syncDestinationsForUser = async (
           candidateEventStateCount: 0,
           emptyTimeRangeCount: 0,
           excludedBySyncPolicyCount: 0,
+          excludedBySyncPolicyCountBySource: {},
           invertedTimeRangeCount: 0,
           materializedEventCount: 0,
           missingSourceEventUidCount: 0,
@@ -1007,6 +1076,11 @@ const syncDestinationsForUser = async (
                 requestedWindow,
               });
               ({ authoritativeMappingIds } = read);
+              recordDestinationRead(
+                read.remoteEvents,
+                resolveDestinationReadScope(read.authoritativeMappingIds),
+                hashIdentifier,
+              );
               return read.remoteEvents;
             } finally {
               remoteReadDurationMs = roundDuration(performance.now() - startedAt);
@@ -1086,6 +1160,7 @@ const syncDestinationsForUser = async (
             }
           },
         );
+        attemptedSourceCalendarIds = sourceCalendarIdsAtLocalRead;
         const reconciliationWideEventFields = createDestinationReconciliationWideEventFields({
           authoritativeWindow,
           eventReadDiagnostics,
@@ -1175,6 +1250,21 @@ const syncDestinationsForUser = async (
           verdict,
         });
 
+        await recordDestinationRun({
+          database,
+          destination,
+          excludedBySource: eventReadDiagnostics.excludedBySyncPolicyCountBySource,
+          existingMappings: reconciliationState.existingMappings,
+          hashIdentifier,
+          localEvents: reconciliationState.localEvents,
+          outcome: resolveCompletedRunOutcome(result, verdict, calendarAttempt.superseded),
+          readBackoff: () => readBackoffAfterVerdict(database, destination, verdict),
+          run: result.run,
+          sourceCalendarIds: sourceCalendarIdsAtLocalRead,
+          startTime: runStartedAt,
+          userId,
+        });
+
         callbacks?.onCalendarComplete?.({
           provider: destination.provider,
           accountId: destination.accountId,
@@ -1217,6 +1307,21 @@ const syncDestinationsForUser = async (
           handle,
           syncEvent: calendarAttempt.syncEvent,
         }));
+        await recordDestinationRun({
+          database,
+          destination,
+          excludedBySource: {},
+          existingMappings: [],
+          hashIdentifier,
+          localEvents: [],
+          outcome: resolveThrownRunOutcome(error),
+          readBackoff: () =>
+            readBackoffAfterVerdict(database, destination, resolveThrownDestinationVerdict(error)),
+          run: createEmptyDestinationRun(),
+          sourceCalendarIds: attemptedSourceCalendarIds,
+          startTime: runStartedAt,
+          userId,
+        });
       } finally {
         await handle.release();
       }
@@ -1228,7 +1333,16 @@ const syncDestinationsForUser = async (
       break;
     }
 
-    await runDestinationAttempt(destinationCandidate);
+    await withSpan(
+      "destination sync",
+      {
+        attributes: {
+          "keeper.dest.calendar.id": destinationCandidate.calendarId,
+          "keeper.user.id": userId,
+        },
+      },
+      () => runDestinationAttempt(destinationCandidate),
+    );
   }
 
   return { added, addFailed, removed, removeFailed, errors, syncEvents };

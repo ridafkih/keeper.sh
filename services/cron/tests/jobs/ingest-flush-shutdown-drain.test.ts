@@ -97,6 +97,7 @@ vi.mock("../../src/env", () => ({
     DATABASE_POOL_MAX: 10,
     DATABASE_URL: "postgres://cron-test/keeper",
     REDIS_URL: "redis://cron-test:6379",
+    TELEMETRY_HASH_SECRET: "cron-test-telemetry-secret-0123456789",
   },
 }));
 

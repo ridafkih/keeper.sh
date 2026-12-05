@@ -24,6 +24,7 @@ interface DestinationEventReadDiagnostics {
   candidateEventStateCount: number;
   emptyTimeRangeCount: number;
   excludedBySyncPolicyCount: number;
+  excludedBySyncPolicyCountBySource: Record<string, number>;
   invertedTimeRangeCount: number;
   materializedEventCount: number;
   missingSourceEventUidCount: number;
@@ -42,6 +43,7 @@ const EMPTY_DESTINATION_EVENT_READ_DIAGNOSTICS: DestinationEventReadDiagnostics 
   candidateEventStateCount: 0,
   emptyTimeRangeCount: 0,
   excludedBySyncPolicyCount: 0,
+  excludedBySyncPolicyCountBySource: {},
   invertedTimeRangeCount: 0,
   materializedEventCount: 0,
   missingSourceEventUidCount: 0,
@@ -487,6 +489,7 @@ const getEventsForCalendarsWithDiagnostics = async (
   const syncableEvents: SyncableEvent[] = [];
   const excludedOverrides: Pick<SyncableEvent, "calendarId" | "recurrenceId" | "sourceEventUid">[] = [];
   let excludedBySyncPolicyCount = 0;
+  const excludedBySyncPolicyCountBySource: Record<string, number> = {};
   let missingSourceEventUidCount = 0;
   let outsideReconciliationWindowCount = 0;
 
@@ -505,6 +508,8 @@ const getEventsForCalendarsWithDiagnostics = async (
       && presentEventThroughHops(result, sourcePresentation, rulePath.inheritedHops);
     if (!presentation) {
       excludedBySyncPolicyCount += 1;
+      excludedBySyncPolicyCountBySource[result.calendarId] =
+        (excludedBySyncPolicyCountBySource[result.calendarId] ?? 0) + 1;
       if (result.recurrenceId) {
         excludedOverrides.push({
           calendarId: result.calendarId,
@@ -578,6 +583,7 @@ const getEventsForCalendarsWithDiagnostics = async (
       candidateEventStateCount: results.length,
       emptyTimeRangeCount,
       excludedBySyncPolicyCount,
+      excludedBySyncPolicyCountBySource,
       invertedTimeRangeCount,
       materializedEventCount: events.length,
       missingSourceEventUidCount,

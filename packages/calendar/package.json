@@ -24,6 +24,7 @@
     "@keeper.sh/data-schemas": "workspace:*",
     "@keeper.sh/database": "workspace:*",
     "@keeper.sh/digest-fetch": "workspace:*",
+    "@keeper.sh/otelemetry": "workspace:*",
     "drizzle-orm": "0.45.2",
     "entities": "^7.0.1",
     "fast-json-stable-stringify": "^2.1.0",

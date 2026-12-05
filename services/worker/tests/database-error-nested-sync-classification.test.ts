@@ -52,6 +52,7 @@ vi.mock("../src/env", () => ({
 }));
 
 vi.mock("../src/context", () => ({
+  telemetryIdentifiers: { forUser: () => (identifier: string) => identifier },
   database: {},
   refreshLockRedis: {},
   refreshLockStore: {},

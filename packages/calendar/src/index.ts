@@ -418,9 +418,22 @@ export {
 } from "./core/sync-engine";
 export type {
   CalendarSyncProvider,
+  DestinationRunRecord,
+  DestinationWrite,
   PendingChanges,
   SyncCalendarOptions,
+  SyncCalendarResult,
 } from "./core/sync-engine";
+export { createEmptyDestinationRun } from "./core/sync-engine/destination-writes";
+export { createTelemetryIdentifiers } from "./core/telemetry/identifier-hasher";
+export type { IdentifierHasher, TelemetryIdentifiers } from "./core/telemetry/identifier-hasher";
+export { describeCalendarRead } from "./core/telemetry/calendar-read-attributes";
+export {
+  createSourceReadTelemetry,
+  resolveSourceKind,
+} from "./core/telemetry/source-read-telemetry";
+export type { SourceIdentity, SourceKind } from "./core/telemetry/source-read-telemetry";
+export { estimateUidSetSimilarity } from "./core/telemetry/uid-set-digest";
 export { createRedisGenerationCheck } from "./core/sync-engine/generation";
 export type { GenerationStore } from "./core/sync-engine/generation";
 export { createDatabaseFlush } from "./core/sync-engine/flush";
@@ -434,6 +447,7 @@ export {
 export { buildSourceEventInstanceKey } from "./core/source/event-instance";
 export type {
   IngestSourceOptions,
+  SourceReadTelemetry,
   IngestionResult,
   IngestionChanges,
   IngestionPersistence,
