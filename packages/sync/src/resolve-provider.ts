@@ -40,6 +40,7 @@ const resolveOAuthProvider = async (
   refreshLockStore: RefreshLockStore | null,
   rateLimiter?: RedisRateLimiter,
   signal?: AbortSignal,
+  mailboxLimiter?: RedisRateLimiter,
 ): Promise<CalendarSyncProvider | null> => {
   const [oauthCred] = await database
     .select({
@@ -105,6 +106,7 @@ const resolveOAuthProvider = async (
         refreshLockStore,
         rawRefresh: (refreshToken) => refreshMicrosoftToken(refreshToken),
       }),
+      mailboxLimiter,
       rateLimiter,
       signal,
     });
@@ -118,6 +120,7 @@ const resolveCalDAVProvider = async (
   calendarId: string,
   encryptionKey: string,
   safeFetchOptions?: SafeFetchOptions,
+  rateLimiter?: RedisRateLimiter,
   signal?: AbortSignal,
 ): Promise<CalendarSyncProvider | null> => {
   const [caldavCred] = await database
@@ -143,6 +146,8 @@ const resolveCalDAVProvider = async (
   return createCalDAVSyncProvider({
     authMethod: resolveAuthMethod(caldavCred.authMethod),
     calendarUrl: caldavCred.calendarUrl ?? caldavCred.serverUrl,
+    destinationCalendarId: calendarId,
+    rateLimiter,
     serverUrl: caldavCred.serverUrl,
     username: caldavCred.username,
     password,
@@ -165,6 +170,7 @@ interface ResolveProviderOptions {
   encryptionKey?: string;
   refreshLockStore?: RefreshLockStore | null;
   rateLimiter?: RedisRateLimiter;
+  mailboxLimiter?: RedisRateLimiter;
   safeFetchOptions?: SafeFetchOptions;
   signal?: AbortSignal;
 }
@@ -181,6 +187,7 @@ const resolveSyncProvider = (options: ResolveProviderOptions): Promise<CalendarS
       options.refreshLockStore ?? null,
       options.rateLimiter,
       options.signal,
+      options.mailboxLimiter,
     );
   }
 
@@ -190,6 +197,7 @@ const resolveSyncProvider = (options: ResolveProviderOptions): Promise<CalendarS
       options.calendarId,
       options.encryptionKey,
       options.safeFetchOptions,
+      options.rateLimiter,
       options.signal,
     );
   }

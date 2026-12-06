@@ -137,6 +137,8 @@ export {
 export { offsetPartsToMinutes } from "./ics/utils/utc-offset";
 export { RateLimiter, type RateLimiterConfig } from "./core/utils/rate-limiter";
 export { CALDAV_ACCOUNT_REQUESTS_PER_MINUTE, FASTMAIL_ACCOUNT_REQUESTS_PER_MINUTE, ICLOUD_ACCOUNT_REQUESTS_PER_MINUTE, createCalDAVAccountRateLimiter, createGoogleUserRateLimiter, createHostRateLimiter, createOutlookAccountRequestLimiter, createOutlookAccountSemaphore, createOutlookRequestLimiter, createRedisRateLimiter, createGoogleInteractiveRateLimiter, GoogleProjectBudgetExhaustedError, resolveGoogleProjectRequestsPerMinute, withGoogleProjectBudget, type HostRateLimiterOptions, type OutlookAccountSemaphore, type RedisRateLimiter, type RedisRateLimiterConfig } from "./core/utils/redis-rate-limiter";
+export { ProviderThrottledError, readProviderThrottle, type ProviderThrottle } from "./core/utils/provider-throttle";
+export { AccountThrottledError, createAdaptiveCalDAVAccountLimiter, isAccountThrottledError, type AdaptiveAccountLimiter } from "./core/utils/adaptive-account-throttle";
 export { createLeasedSemaphore, type LeasedSemaphore, type LeasedSemaphoreConfig, type RedisLeaseClient, type SemaphoreLease } from "./core/utils/leased-semaphore";
 export { flagPacingParkAbortReason, isIngestPacingParkAbortError } from "./core/utils/pacing-park";
 export { allSettledGroupedWithConcurrency, allSettledWithConcurrency, type AllSettledGroupedOptions, type AllSettledWithConcurrencyOptions } from "./core/utils/concurrency";
@@ -174,16 +176,34 @@ export {
   isTimeoutError,
   mergeAbortSignals,
 } from "./core/utils/fetch-with-timeout";
+export { isResponseTooLargeError } from "./utils/bounded-response";
 export { REDIS_UNAVAILABLE_SLUG, isRedisUnavailableError } from "./core/utils/redis-errors";
 export {
   getEventsForCalendars,
   getEventsForCalendarsWithDiagnostics,
   getEventsForDestination,
-  getMappedSourceCalendarIds,
   shouldExcludeSyncEvent,
   type DestinationEventReadDiagnostics,
   type DestinationEventReadResult,
 } from "./core/events/events";
+export { getEffectiveDestinationRangesForSource } from "./core/sync/effective-destination-ranges";
+export {
+  getEffectiveDestinationIdsForOwnedSources,
+  getEffectiveDestinationIdsForSource,
+  getEffectiveSourcesForDestination,
+  getUserSyncMappings,
+  type StoredSyncMapping,
+} from "./core/sync/effective-sources";
+export {
+  isInheritedSource,
+  listEffectiveMappings,
+  resolveDownstreamDestinationIds,
+  resolveEffectiveDestinationIds,
+  resolveEffectiveSources,
+  type EffectiveMapping,
+  type EffectiveSource,
+  type SyncMapping,
+} from "./core/sync/source-chain";
 export {
   findSourceEventsExceedingRecurrenceBudget,
   materializeRecurrenceEvents,
@@ -378,6 +398,7 @@ export {
   getOAuthProviders,
   getCalDAVProviders,
   getCalDAVAccountRequestsPerMinute,
+  getCalDAVAccountThrottlePolicy,
   isCalDAVProvider,
   isHostedCalDAVProvider,
   isOAuthProvider,

@@ -15,6 +15,14 @@ import { KEEPER_CATEGORY } from "@keeper.sh/constants";
 import { isKeeperEvent } from "../../../../core/events/identity";
 import { resolveTimeZone } from "../../../../ics/utils/timezone-instant";
 import { buildTimeoutSignal } from "../../../../core/utils/fetch-with-timeout";
+import { withBackoff } from "../../../../core/utils/backoff";
+import {
+  getThrottleRetryDelayMs,
+  isThrottledError,
+  isThrottleStatus,
+  OutlookThrottledError,
+  parseRetryAfterMs,
+} from "../../shared/throttle";
 import { measureProviderRequest, measureSegment, measureSyncSegment } from "../../../../core/telemetry/segments";
 
 class EventsFetchError extends Error {
@@ -37,6 +45,9 @@ class EventsFetchError extends Error {
 }
 
 const REQUEST_TIMEOUT_MS = 30_000;
+const IN_PLACE_THROTTLE_RETRIES = 3;
+const IN_PLACE_RETRY_AFTER_CEILING_MS = 30_000;
+const MAX_REPORTED_RETRY_AFTER_MS = 60 * 60 * 1000;
 const DEFAULT_PAGE_SIZE = 50;
 const SERIES_MASTER_TYPE = "seriesMaster";
 /*
@@ -236,6 +247,14 @@ const requestEventsPage = async (
     return { fullSyncRequired: true };
   }
 
+  if (isThrottleStatus(response.status)) {
+    throw new OutlookThrottledError(
+      response.status,
+      parseRetryAfterMs(response.headers.get("Retry-After"), MAX_REPORTED_RETRY_AFTER_MS),
+      `Failed to fetch events: ${response.status}: ${await response.text()}`,
+    );
+  }
+
   if (!response.ok) {
     const responseText = await response.text();
     const apiError = parseMicrosoftApiErrorFromText(responseText);
@@ -256,7 +275,7 @@ const requestEventsPage = async (
   }));
 };
 
-const fetchEventsPage = async (
+const fetchPermittedEventsPage = async (
   options: PageFetchOptions,
 ): Promise<PageFetchResult | FullSyncRequiredResult> => {
   const url = getRequestUrl(options);
@@ -276,6 +295,25 @@ const fetchEventsPage = async (
     await permit?.release();
   }
 };
+
+/*
+ * A short Retry-After is waited out in place; a longer one ends the read so the scheduler
+ * can come back when Graph said to, without holding the run open
+ * (https://learn.microsoft.com/graph/throttling#best-practices-to-handle-throttling).
+ */
+const isRetriableInPlace = (error: unknown): boolean =>
+  isThrottledError(error)
+  && (error.retryAfterMs ?? 0) <= IN_PLACE_RETRY_AFTER_CEILING_MS;
+
+const fetchEventsPage = (
+  options: PageFetchOptions,
+): Promise<PageFetchResult | FullSyncRequiredResult> =>
+  withBackoff(() => fetchPermittedEventsPage(options), {
+    getRetryDelayMs: getThrottleRetryDelayMs,
+    maxRetries: IN_PLACE_THROTTLE_RETRIES,
+    shouldRetry: isRetriableInPlace,
+    signal: options.signal,
+  });
 
 const fetchSeriesMasterInstances = async (
   accessToken: string,

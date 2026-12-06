@@ -14,6 +14,7 @@ interface SemaphoreLease {
 interface LeasedSemaphore {
   acquireLease(key: string, signal?: AbortSignal): Promise<SemaphoreLease>;
   release(lease: SemaphoreLease): Promise<void>;
+  tryAcquireLease(key: string): Promise<SemaphoreLease | null>;
 }
 
 interface LeasedSemaphoreConfig {
@@ -100,7 +101,7 @@ const createLeasedSemaphore = (
     await measureRedisCommand(() => redis.del(lease.slotKey));
   };
 
-  return { acquireLease, release };
+  return { acquireLease, release, tryAcquireLease: tryAcquire };
 };
 
 export { createLeasedSemaphore, sleepWithSignal };

@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { isPushChannelGoneError } from "../../../../src/core/source/push-channel";
+import { readProviderThrottle } from "../../../../src/core/utils/provider-throttle";
 import {
   deregisterOutlookSubscription,
   listOutlookSubscriptions,
@@ -162,17 +164,20 @@ describe("renewOutlookSubscription", () => {
     )).rejects.toMatchObject({ channelGone: true });
   });
 
-  it("does not mark a throttled renewal as gone", async () => {
+  it("reports a throttled renewal as a throttle, not as a gone channel", async () => {
     const fetchImpl = vi.fn((_url: string, _init: RequestInit) => Promise.resolve(jsonResponse(
       { error: { code: "TooManyRequests", message: "throttled" } },
       429,
     )));
 
-    await expect(renewOutlookSubscription(
+    const rejection = await renewOutlookSubscription(
       channel,
       SECRET,
       makeContext(fetchImpl as unknown as typeof fetch),
-    )).rejects.toMatchObject({ channelGone: false });
+    ).catch((error: unknown) => error);
+
+    expect(isPushChannelGoneError(rejection)).toBe(false);
+    expect(readProviderThrottle(rejection)).toEqual({ retryAfterMs: null });
   });
 
   it("never calls the reauthorize endpoint", async () => {

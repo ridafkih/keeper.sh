@@ -437,6 +437,10 @@ const eventMappingsTable = pgTable(
     eventStateId: uuid()
       .references(() => eventStatesTable.id, { onDelete: "set null" }),
     id: uuid().notNull().primaryKey().defaultRandom(),
+    remoteAvailability: text(),
+    remoteContentHash: text(),
+    remoteEndTime: timestamp({ withTimezone: true }),
+    remoteStartTime: timestamp({ withTimezone: true }),
     syncEventId: text(),
     syncEventHash: text(),
     // Nullable for rolling compatibility with writers from before this column existed.
@@ -466,11 +470,23 @@ const sourceDestinationMappingsTable = pgTable(
   "source_destination_mappings",
   {
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    customEventName: text(),
     destinationCalendarId: uuid()
       .notNull()
       .references(() => calendarsTable.id, { onDelete: "cascade" }),
+    disableEventReminders: boolean(),
+    excludeAllDayEvents: boolean(),
+    excludeAvailabilities: text().array(),
+    excludeEventDescription: boolean(),
+    excludeEventLocation: boolean(),
+    excludeEventName: boolean(),
+    excludeFocusTime: boolean(),
+    excludeOutOfOffice: boolean(),
+    excludeTitleKeywords: text().array(),
     firstSyncedAt: timestamp({ withTimezone: true }),
     id: uuid().notNull().primaryKey().defaultRandom(),
+    includeUpstreamSources: boolean().notNull().default(false),
+    markEventsAsPrivate: boolean(),
     sourceCalendarId: uuid()
       .notNull()
       .references(() => calendarsTable.id, { onDelete: "cascade" }),

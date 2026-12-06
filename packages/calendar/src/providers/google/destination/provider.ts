@@ -9,6 +9,7 @@ import type {
   PushEchoComparison,
   PushResult,
   RemoteEvent,
+  StoredMirrorState,
 } from "../../../core/types";
 import {
   googleApiErrorSchema,
@@ -37,6 +38,7 @@ import {
 } from "../../../core/events/content-hash";
 import { comparePushEchoObservations } from "../../../core/events/push-echo";
 import type { PushEchoObservation } from "../../../core/events/push-echo";
+import { describeStoredMirror } from "../../../core/events/stored-mirror";
 
 interface GoogleSyncProviderConfig {
   accessToken: string;
@@ -124,18 +126,27 @@ const toGoogleRemoteEvent = (event: GoogleEvent): RemoteEvent | null => {
   };
 };
 
-const compareGoogleImportEcho =(sent: GoogleEvent, body: unknown): PushEchoComparison => {
+interface ImportEcho {
+  comparison: PushEchoComparison;
+  stored?: StoredMirrorState;
+}
+
+const readGoogleImportEcho = (sent: GoogleEvent, body: unknown): ImportEcho => {
   if (!googleEventSchema.allows(body)) {
-    return { comparable: false, reason: "echo-not-parseable" };
+    return { comparison: { comparable: false, reason: "echo-not-parseable" } };
   }
-  const echoObservation = buildGoogleEchoObservation(googleEventSchema.assert(body));
+  const echoResource = googleEventSchema.assert(body);
+  const echoObservation = buildGoogleEchoObservation(echoResource);
   const sentObservation = buildGoogleEchoObservation(sent);
   if (!echoObservation || !sentObservation) {
-    return { comparable: false, reason: "echo-times-missing" };
+    return { comparison: { comparable: false, reason: "echo-times-missing" } };
   }
   return {
-    comparable: true,
-    divergence: comparePushEchoObservations(sentObservation, echoObservation),
+    comparison: {
+      comparable: true,
+      divergence: comparePushEchoObservations(sentObservation, echoObservation),
+    },
+    stored: describeStoredMirror(echoObservation, parseGoogleAvailability(echoResource)),
   };
 };
 
@@ -153,10 +164,16 @@ const createImportResult = (
   deleteId: string | null,
   remoteId: string,
   statusCode: number,
-  echo: PushEchoComparison,
+  echo: ImportEcho,
 ): PushResult => {
   if (deleteId) {
-    return { deleteId, echo, remoteId, success: true };
+    return {
+      deleteId,
+      echo: echo.comparison,
+      remoteId,
+      success: true,
+      ...(echo.stored && { stored: echo.stored }),
+    };
   }
   return {
     error: "Google import response is missing the event ID",
@@ -313,7 +330,7 @@ const createGoogleSyncProvider = (config: GoogleSyncProviderConfig) => {
           deleteId,
           entry.uid,
           response.statusCode,
-          compareGoogleImportEcho(entry.resource, response.body),
+          readGoogleImportEcho(entry.resource, response.body),
         );
       } else {
         results[entry.index] = createFailedSubResponseResult(response);
