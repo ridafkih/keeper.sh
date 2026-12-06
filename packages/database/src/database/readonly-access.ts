@@ -286,6 +286,43 @@ const READONLY_TABLES: Record<string, ReadonlyTable> = {
       "token",
     ],
   },
+  meeting_poll_busy_blocks: {
+    readable: [
+      "id",
+      "participantId",
+    ],
+    withheld: [
+      "endsAt",
+      "startsAt",
+    ],
+  },
+  meeting_poll_participants: {
+    readable: [
+      "createdAt",
+      "id",
+      "pollId",
+    ],
+    withheld: [
+      "name",
+      "nameKey",
+    ],
+  },
+  meeting_polls: {
+    readable: [
+      "createdAt",
+      "dayEndMinute",
+      "dayStartMinute",
+      "durationMinutes",
+      "expiresAt",
+      "firstDate",
+      "id",
+      "lastDate",
+      "timeZone",
+    ],
+    withheld: [
+      "title",
+    ],
+  },
   oauth_application: {
     readable: [
       "applicationType",
