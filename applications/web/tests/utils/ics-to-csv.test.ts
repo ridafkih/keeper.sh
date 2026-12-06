@@ -3,6 +3,7 @@ import { parseCsv } from "../../src/utils/csv";
 import { convertCsvToIcs } from "../../src/utils/csv-to-ics";
 import { parseIcsFile } from "../../src/utils/ics";
 import { ICS_CSV_COLUMNS, icsEventsToCsv } from "../../src/utils/ics-to-csv";
+import { validateIcs } from "../../src/utils/ics-validator";
 
 const ics = [
   "BEGIN:VCALENDAR",
@@ -84,10 +85,66 @@ describe("icsEventsToCsv", () => {
 
     expect(result.problems).toEqual([]);
     expect(events.map((event) => [event.summary, event.start?.raw, event.end?.raw])).toEqual([
-      ["Planning, Q3", "20260820T130000Z", "20260820T143000Z"],
+      ["Planning, Q3", "20260820T090000", "20260820T103000"],
       ["Berlin call", "20260821T070000Z", "20260821T080000Z"],
       ["Offsite", "20260824", "20260826"],
     ]);
+  });
+});
+
+describe("ICS to CSV to ICS", () => {
+  const source = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Example//EN",
+    "BEGIN:VEVENT",
+    "UID:standup@example.com",
+    "DTSTAMP:20261205T180000Z",
+    "DTSTART;TZID=America/Chicago:20261208T183000",
+    "DTEND;TZID=America/Chicago:20261208T190000",
+    "RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=6",
+    "STATUS:CONFIRMED",
+    "SUMMARY:Weekly standup",
+    "END:VEVENT",
+    "BEGIN:VEVENT",
+    "UID:maybe@example.com",
+    "DTSTAMP:20261205T180000Z",
+    "DTSTART;VALUE=DATE:20261224",
+    "DTEND;VALUE=DATE:20261227",
+    "RRULE:FREQ=YEARLY",
+    "STATUS:TENTATIVE",
+    "SUMMARY:Office closed",
+    "END:VEVENT",
+    "END:VCALENDAR",
+  ].join("\r\n");
+
+  const csv = icsEventsToCsv(parseIcsFile(source).events, "America/New_York");
+  const result = convertCsvToIcs(csv, {
+    timeZone: "America/New_York",
+    stamp: new Date("2026-12-05T18:00:00Z"),
+    createUid: () => "generated@keeper.sh",
+  });
+  const events = parseIcsFile(result.calendar ?? "").events;
+
+  it("keeps the repeat rule, UID and status of every event", () => {
+    expect(result.problems).toEqual([]);
+    expect(events.map((event) => [event.uid, event.recurrenceRule, event.status])).toEqual([
+      ["standup@example.com", "FREQ=WEEKLY;BYDAY=TU;COUNT=6", "CONFIRMED"],
+      ["maybe@example.com", "FREQ=YEARLY", "TENTATIVE"],
+    ]);
+  });
+
+  it("anchors a repeating timed event in its own zone so the weekday holds", () => {
+    expect([events[0].start?.raw, events[0].start?.timeZoneId, events[0].end?.raw]).toEqual([
+      "20261208T183000",
+      "America/Chicago",
+      "20261208T190000",
+    ]);
+    expect([events[1].start?.raw, events[1].end?.raw]).toEqual(["20261224", "20261227"]);
+  });
+
+  it("writes a file the validator accepts", () => {
+    expect(validateIcs(result.calendar ?? "").errorCount).toBe(0);
   });
 });
 

@@ -1,4 +1,5 @@
 import { formatIsoDate } from "@/utils/date";
+import type { WallClock } from "@/utils/zoned-time";
 
 const LINE_BREAK = "\r\n";
 const MAX_LINE_OCTETS = 75;
@@ -60,6 +61,11 @@ function unescapeText(value: string): string {
 
 function formatUtcDateTime(date: Date): string {
   return `${date.toISOString().replace(/[-:]/g, "").slice(0, 15)}Z`;
+}
+
+function formatWallClock({ year, month, day, hour, minute, second }: WallClock): string {
+  const pad = (value: number, length = 2) => String(value).padStart(length, "0");
+  return `${pad(year, 4)}${pad(month)}${pad(day)}T${pad(hour)}${pad(minute)}${pad(second)}`;
 }
 
 function formatCompactDate(isoDate: string): string {
@@ -133,7 +139,13 @@ export function validateIcsEventDraft(draft: IcsEventDraft): string[] {
 
 export type IcsEventTime =
   | { allDay: true; firstDay: string; lastDay: string }
-  | { allDay: false; start: Date; end: Date };
+  | { allDay: false; start: Date; end: Date; zoned?: IcsZonedTime };
+
+export interface IcsZonedTime {
+  timeZone: string;
+  start: WallClock;
+  end: WallClock;
+}
 
 export interface IcsEventContent {
   uid: string;
@@ -141,6 +153,8 @@ export interface IcsEventContent {
   description: string;
   location: string;
   time: IcsEventTime;
+  status?: string;
+  recurrenceRule?: string;
 }
 
 function buildTimeProperties(time: IcsEventTime): string[] {
@@ -149,6 +163,11 @@ function buildTimeProperties(time: IcsEventTime): string[] {
       `DTSTART;VALUE=DATE:${formatCompactDate(time.firstDay)}`,
       `DTEND;VALUE=DATE:${formatCompactDate(shiftIsoDate(time.lastDay, 1))}`,
     ];
+  }
+
+  if (time.zoned) {
+    const { timeZone, start, end } = time.zoned;
+    return [`DTSTART;TZID=${timeZone}:${formatWallClock(start)}`, `DTEND;TZID=${timeZone}:${formatWallClock(end)}`];
   }
 
   return [`DTSTART:${formatUtcDateTime(time.start)}`, `DTEND:${formatUtcDateTime(time.end)}`];
@@ -164,9 +183,11 @@ function buildEventLines(event: IcsEventContent, stamp: Date): string[] {
     `UID:${event.uid}`,
     `DTSTAMP:${formatUtcDateTime(stamp)}`,
     ...buildTimeProperties(event.time),
+    ...(event.recurrenceRule ? [`RRULE:${event.recurrenceRule}`] : []),
     `SUMMARY:${escapeText(summary)}`,
     ...(description ? [`DESCRIPTION:${escapeText(description)}`] : []),
     ...(location ? [`LOCATION:${escapeText(location)}`] : []),
+    ...(event.status ? [`STATUS:${event.status}`] : []),
     "END:VEVENT",
   ];
 }

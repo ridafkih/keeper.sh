@@ -120,6 +120,17 @@ describe("convertCsvToIcs", () => {
     ]);
   });
 
+  it("rejects a status or repeat rule it cannot write", () => {
+    const result = convertCsvToIcs(
+      "Subject,Start Date,Status,Repeats\nOne,2026-08-20,Maybe,\nTwo,2026-08-21,,COUNT=3\n",
+      makeOptions(),
+    );
+    expect(result.problems).toEqual([
+      { row: 2, message: 'The status "MAYBE" is not one of TENTATIVE, CONFIRMED or CANCELLED.' },
+      { row: 3, message: 'The repeat rule "COUNT=3" has no FREQ, such as FREQ=WEEKLY.' },
+    ]);
+  });
+
   it("names the columns it needs when the header has neither", () => {
     const result = convertCsvToIcs("Foo,Bar\n1,2\n", makeOptions());
     expect(result.calendar).toBeNull();

@@ -1,6 +1,6 @@
 import { parseCsv } from "@/utils/csv";
 import { serializeIcsCalendar, type IcsEventContent, type IcsEventTime } from "@/utils/ics";
-import { isKnownTimeZone, wallClockToUtc } from "@/utils/zoned-time";
+import { isKnownTimeZone, utcToWallClock, wallClockToUtc } from "@/utils/zoned-time";
 
 type CsvField =
   | "summary"
@@ -11,7 +11,10 @@ type CsvField =
   | "allDay"
   | "timeZone"
   | "description"
-  | "location";
+  | "location"
+  | "status"
+  | "recurrenceRule"
+  | "uid";
 
 const FIELD_ALIASES: Record<CsvField, string[]> = {
   summary: ["subject", "title", "summary", "event", "eventname", "eventtitle", "name"],
@@ -23,9 +26,15 @@ const FIELD_ALIASES: Record<CsvField, string[]> = {
   timeZone: ["timezone", "tz", "tzid", "zone"],
   description: ["description", "notes", "details", "body"],
   location: ["location", "place", "venue", "where", "address"],
+  status: ["status"],
+  recurrenceRule: ["repeats", "rrule", "recurrence", "recurrencerule", "repeat"],
+  uid: ["uid", "icaluid", "eventuid"],
 };
 
 const TRUE_VALUES = new Set(["true", "yes", "y", "1", "x"]);
+const EVENT_STATUSES = new Set(["TENTATIVE", "CONFIRMED", "CANCELLED"]);
+const RRULE_PREFIX = /^RRULE:/i;
+const RRULE_FREQUENCY = /(^|;)FREQ=[A-Z]+(;|$)/;
 const HOUR_IN_MILLISECONDS = 3_600_000;
 const HEADER_ROW_NUMBER = 1;
 
@@ -139,6 +148,9 @@ interface RowCells {
   timeZone: string;
   description: string;
   location: string;
+  status: string;
+  recurrenceRule: string;
+  uid: string;
 }
 
 function readCells(row: string[], columns: Partial<Record<CsvField, number>>): RowCells {
@@ -160,6 +172,9 @@ function readCells(row: string[], columns: Partial<Record<CsvField, number>>): R
     timeZone: cell("timeZone"),
     description: cell("description"),
     location: cell("location"),
+    status: cell("status").toUpperCase(),
+    recurrenceRule: cell("recurrenceRule").replace(RRULE_PREFIX, "").toUpperCase(),
+    uid: cell("uid"),
   };
 }
 
@@ -206,6 +221,28 @@ function resolveTimed(cells: RowCells, start: CalendarDate, timeZone: string): R
   return { time: { allDay: false, start: startInstant, end: endInstant } };
 }
 
+function findDetailProblem(cells: RowCells): string | null {
+  if (cells.status && !EVENT_STATUSES.has(cells.status)) {
+    return `The status "${cells.status}" is not one of TENTATIVE, CONFIRMED or CANCELLED.`;
+  }
+
+  if (cells.recurrenceRule && !RRULE_FREQUENCY.test(cells.recurrenceRule)) {
+    return `The repeat rule "${cells.recurrenceRule}" has no FREQ, such as FREQ=WEEKLY.`;
+  }
+
+  return null;
+}
+
+function anchorRecurrence(time: IcsEventTime, cells: RowCells, defaultTimeZone: string): IcsEventTime {
+  if (time.allDay || !cells.recurrenceRule) return time;
+
+  const timeZone = cells.timeZone || defaultTimeZone;
+  return {
+    ...time,
+    zoned: { timeZone, start: utcToWallClock(time.start, timeZone), end: utcToWallClock(time.end, timeZone) },
+  };
+}
+
 function resolveTime(cells: RowCells, defaultTimeZone: string): RowOutcome {
   if (!cells.startDate) return { problem: "There is no start date." };
 
@@ -248,6 +285,12 @@ export function convertCsvToIcs(text: string, options: CsvToIcsOptions): CsvToIc
       return;
     }
 
+    const detailProblem = findDetailProblem(cells);
+    if (detailProblem) {
+      problems.push({ row: rowNumber, message: detailProblem });
+      return;
+    }
+
     const outcome = resolveTime(cells, options.timeZone);
     if ("problem" in outcome) {
       problems.push({ row: rowNumber, message: outcome.problem });
@@ -255,11 +298,13 @@ export function convertCsvToIcs(text: string, options: CsvToIcsOptions): CsvToIc
     }
 
     events.push({
-      uid: options.createUid(),
+      uid: cells.uid || options.createUid(),
       summary: cells.summary,
       description: cells.description,
       location: cells.location,
-      time: outcome.time,
+      time: anchorRecurrence(outcome.time, cells, options.timeZone),
+      status: cells.status,
+      recurrenceRule: cells.recurrenceRule,
     });
   });
 
