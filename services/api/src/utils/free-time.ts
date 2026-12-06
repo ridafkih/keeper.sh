@@ -235,6 +235,7 @@ const findFreeSlots = (
 };
 
 export {
+  buildCandidateWindows,
   DEFAULT_FREE_SLOTS,
   findFreeSlots,
   FreeTimeValidationError,
@@ -244,4 +245,4 @@ export {
   resolveRequestTimeZone,
   subtractBusyFromWindow,
 };
-export type { FreeSlot, FreeTimeOptions, TimeInterval, WorkingHours };
+export type { FreeSlot, FreeTimeOptions, MsInterval, TimeInterval, WorkingHours };

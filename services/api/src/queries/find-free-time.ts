@@ -100,7 +100,7 @@ const collectBusyIntervals = async (
   userId: string,
   range: TimeInterval,
   timeZone: string,
-  options: KeeperFreeTimeOptions,
+  options: Pick<KeeperFreeTimeOptions, "ignoreAllDayEvents">,
   filters?: KeeperEventFilters,
 ): Promise<TimeInterval[]> => {
   const { calendarIds, sourceMap } = await getSourcesForUser(database, userId, filters);
@@ -202,6 +202,7 @@ const findFreeTime = async (
 };
 
 export {
+  collectBusyIntervals,
   findFreeTime,
   isBlocking,
   projectAllDaySpanToZone,
