@@ -56,12 +56,14 @@ import { Route as dashboardDashboardSettingsRouteRouteImport } from './../../rou
 import { Route as dashboardDashboardIcalRouteRouteImport } from './../../routes/(dashboard)/dashboard/ical/route'
 import { Route as dashboardDashboardConnectRouteRouteImport } from './../../routes/(dashboard)/dashboard/connect/route'
 import { Route as dashboardDashboardAccountsRouteRouteImport } from './../../routes/(dashboard)/dashboard/accounts/route'
+import { Route as marketingToolsWhenToMeetIndexRouteImport } from './../../routes/(marketing)/tools/when-to-meet/index'
 import { Route as dashboardDashboardUpgradeIndexRouteImport } from './../../routes/(dashboard)/dashboard/upgrade/index'
 import { Route as dashboardDashboardSettingsIndexRouteImport } from './../../routes/(dashboard)/dashboard/settings/index'
 import { Route as dashboardDashboardIntegrationsIndexRouteImport } from './../../routes/(dashboard)/dashboard/integrations/index'
 import { Route as dashboardDashboardIcalIndexRouteImport } from './../../routes/(dashboard)/dashboard/ical/index'
 import { Route as dashboardDashboardEventsIndexRouteImport } from './../../routes/(dashboard)/dashboard/events/index'
 import { Route as dashboardDashboardConnectIndexRouteImport } from './../../routes/(dashboard)/dashboard/connect/index'
+import { Route as marketingToolsWhenToMeetPollIdRouteImport } from './../../routes/(marketing)/tools/when-to-meet/$pollId'
 import { Route as dashboardDashboardSettingsPasskeysRouteImport } from './../../routes/(dashboard)/dashboard/settings/passkeys'
 import { Route as dashboardDashboardSettingsChangePasswordRouteImport } from './../../routes/(dashboard)/dashboard/settings/change-password'
 import { Route as dashboardDashboardSettingsApiTokensRouteImport } from './../../routes/(dashboard)/dashboard/settings/api-tokens'
@@ -319,6 +321,12 @@ const dashboardDashboardAccountsRouteRoute =
     path: '/dashboard/accounts',
     getParentRoute: () => dashboardRouteRoute,
   } as any)
+const marketingToolsWhenToMeetIndexRoute =
+  marketingToolsWhenToMeetIndexRouteImport.update({
+    id: '/tools/when-to-meet/',
+    path: '/tools/when-to-meet/',
+    getParentRoute: () => marketingRouteRoute,
+  } as any)
 const dashboardDashboardUpgradeIndexRoute =
   dashboardDashboardUpgradeIndexRouteImport.update({
     id: '/dashboard/upgrade/',
@@ -354,6 +362,12 @@ const dashboardDashboardConnectIndexRoute =
     id: '/',
     path: '/',
     getParentRoute: () => dashboardDashboardConnectRouteRoute,
+  } as any)
+const marketingToolsWhenToMeetPollIdRoute =
+  marketingToolsWhenToMeetPollIdRouteImport.update({
+    id: '/tools/when-to-meet/$pollId',
+    path: '/tools/when-to-meet/$pollId',
+    getParentRoute: () => marketingRouteRoute,
   } as any)
 const dashboardDashboardSettingsPasskeysRoute =
   dashboardDashboardSettingsPasskeysRouteImport.update({
@@ -516,12 +530,14 @@ export interface FileRoutesByFullPath {
   '/dashboard/settings/api-tokens': typeof dashboardDashboardSettingsApiTokensRoute
   '/dashboard/settings/change-password': typeof dashboardDashboardSettingsChangePasswordRoute
   '/dashboard/settings/passkeys': typeof dashboardDashboardSettingsPasskeysRoute
+  '/tools/when-to-meet/$pollId': typeof marketingToolsWhenToMeetPollIdRoute
   '/dashboard/connect/': typeof dashboardDashboardConnectIndexRoute
   '/dashboard/events/': typeof dashboardDashboardEventsIndexRoute
   '/dashboard/ical/': typeof dashboardDashboardIcalIndexRoute
   '/dashboard/integrations/': typeof dashboardDashboardIntegrationsIndexRoute
   '/dashboard/settings/': typeof dashboardDashboardSettingsIndexRoute
   '/dashboard/upgrade/': typeof dashboardDashboardUpgradeIndexRoute
+  '/tools/when-to-meet/': typeof marketingToolsWhenToMeetIndexRoute
   '/dashboard/accounts/$accountId/$calendarId': typeof dashboardDashboardAccountsAccountIdCalendarIdRoute
   '/dashboard/accounts/$accountId/reconnect': typeof dashboardDashboardAccountsAccountIdReconnectRoute
   '/dashboard/accounts/$accountId/setup': typeof dashboardDashboardAccountsAccountIdSetupRoute
@@ -579,12 +595,14 @@ export interface FileRoutesByTo {
   '/dashboard/settings/api-tokens': typeof dashboardDashboardSettingsApiTokensRoute
   '/dashboard/settings/change-password': typeof dashboardDashboardSettingsChangePasswordRoute
   '/dashboard/settings/passkeys': typeof dashboardDashboardSettingsPasskeysRoute
+  '/tools/when-to-meet/$pollId': typeof marketingToolsWhenToMeetPollIdRoute
   '/dashboard/connect': typeof dashboardDashboardConnectIndexRoute
   '/dashboard/events': typeof dashboardDashboardEventsIndexRoute
   '/dashboard/ical': typeof dashboardDashboardIcalIndexRoute
   '/dashboard/integrations': typeof dashboardDashboardIntegrationsIndexRoute
   '/dashboard/settings': typeof dashboardDashboardSettingsIndexRoute
   '/dashboard/upgrade': typeof dashboardDashboardUpgradeIndexRoute
+  '/tools/when-to-meet': typeof marketingToolsWhenToMeetIndexRoute
   '/dashboard/accounts/$accountId/$calendarId': typeof dashboardDashboardAccountsAccountIdCalendarIdRoute
   '/dashboard/accounts/$accountId/reconnect': typeof dashboardDashboardAccountsAccountIdReconnectRoute
   '/dashboard/accounts/$accountId/setup': typeof dashboardDashboardAccountsAccountIdSetupRoute
@@ -652,12 +670,14 @@ export interface FileRoutesById {
   '/(dashboard)/dashboard/settings/api-tokens': typeof dashboardDashboardSettingsApiTokensRoute
   '/(dashboard)/dashboard/settings/change-password': typeof dashboardDashboardSettingsChangePasswordRoute
   '/(dashboard)/dashboard/settings/passkeys': typeof dashboardDashboardSettingsPasskeysRoute
+  '/(marketing)/tools/when-to-meet/$pollId': typeof marketingToolsWhenToMeetPollIdRoute
   '/(dashboard)/dashboard/connect/': typeof dashboardDashboardConnectIndexRoute
   '/(dashboard)/dashboard/events/': typeof dashboardDashboardEventsIndexRoute
   '/(dashboard)/dashboard/ical/': typeof dashboardDashboardIcalIndexRoute
   '/(dashboard)/dashboard/integrations/': typeof dashboardDashboardIntegrationsIndexRoute
   '/(dashboard)/dashboard/settings/': typeof dashboardDashboardSettingsIndexRoute
   '/(dashboard)/dashboard/upgrade/': typeof dashboardDashboardUpgradeIndexRoute
+  '/(marketing)/tools/when-to-meet/': typeof marketingToolsWhenToMeetIndexRoute
   '/(dashboard)/dashboard/accounts/$accountId/$calendarId': typeof dashboardDashboardAccountsAccountIdCalendarIdRoute
   '/(dashboard)/dashboard/accounts/$accountId/reconnect': typeof dashboardDashboardAccountsAccountIdReconnectRoute
   '/(dashboard)/dashboard/accounts/$accountId/setup': typeof dashboardDashboardAccountsAccountIdSetupRoute
@@ -722,12 +742,14 @@ export interface FileRouteTypes {
     | '/dashboard/settings/api-tokens'
     | '/dashboard/settings/change-password'
     | '/dashboard/settings/passkeys'
+    | '/tools/when-to-meet/$pollId'
     | '/dashboard/connect/'
     | '/dashboard/events/'
     | '/dashboard/ical/'
     | '/dashboard/integrations/'
     | '/dashboard/settings/'
     | '/dashboard/upgrade/'
+    | '/tools/when-to-meet/'
     | '/dashboard/accounts/$accountId/$calendarId'
     | '/dashboard/accounts/$accountId/reconnect'
     | '/dashboard/accounts/$accountId/setup'
@@ -785,12 +807,14 @@ export interface FileRouteTypes {
     | '/dashboard/settings/api-tokens'
     | '/dashboard/settings/change-password'
     | '/dashboard/settings/passkeys'
+    | '/tools/when-to-meet/$pollId'
     | '/dashboard/connect'
     | '/dashboard/events'
     | '/dashboard/ical'
     | '/dashboard/integrations'
     | '/dashboard/settings'
     | '/dashboard/upgrade'
+    | '/tools/when-to-meet'
     | '/dashboard/accounts/$accountId/$calendarId'
     | '/dashboard/accounts/$accountId/reconnect'
     | '/dashboard/accounts/$accountId/setup'
@@ -857,12 +881,14 @@ export interface FileRouteTypes {
     | '/(dashboard)/dashboard/settings/api-tokens'
     | '/(dashboard)/dashboard/settings/change-password'
     | '/(dashboard)/dashboard/settings/passkeys'
+    | '/(marketing)/tools/when-to-meet/$pollId'
     | '/(dashboard)/dashboard/connect/'
     | '/(dashboard)/dashboard/events/'
     | '/(dashboard)/dashboard/ical/'
     | '/(dashboard)/dashboard/integrations/'
     | '/(dashboard)/dashboard/settings/'
     | '/(dashboard)/dashboard/upgrade/'
+    | '/(marketing)/tools/when-to-meet/'
     | '/(dashboard)/dashboard/accounts/$accountId/$calendarId'
     | '/(dashboard)/dashboard/accounts/$accountId/reconnect'
     | '/(dashboard)/dashboard/accounts/$accountId/setup'
@@ -1208,6 +1234,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof dashboardDashboardAccountsRouteRouteImport
       parentRoute: typeof dashboardRouteRoute
     }
+    '/(marketing)/tools/when-to-meet/': {
+      id: '/(marketing)/tools/when-to-meet/'
+      path: '/tools/when-to-meet'
+      fullPath: '/tools/when-to-meet/'
+      preLoaderRoute: typeof marketingToolsWhenToMeetIndexRouteImport
+      parentRoute: typeof marketingRouteRoute
+    }
     '/(dashboard)/dashboard/upgrade/': {
       id: '/(dashboard)/dashboard/upgrade/'
       path: '/dashboard/upgrade'
@@ -1249,6 +1282,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/dashboard/connect/'
       preLoaderRoute: typeof dashboardDashboardConnectIndexRouteImport
       parentRoute: typeof dashboardDashboardConnectRouteRoute
+    }
+    '/(marketing)/tools/when-to-meet/$pollId': {
+      id: '/(marketing)/tools/when-to-meet/$pollId'
+      path: '/tools/when-to-meet/$pollId'
+      fullPath: '/tools/when-to-meet/$pollId'
+      preLoaderRoute: typeof marketingToolsWhenToMeetPollIdRouteImport
+      parentRoute: typeof marketingRouteRoute
     }
     '/(dashboard)/dashboard/settings/passkeys': {
       id: '/(dashboard)/dashboard/settings/passkeys'
@@ -1582,6 +1622,8 @@ interface marketingRouteRouteChildren {
   marketingDocsIndexRoute: typeof marketingDocsIndexRoute
   marketingGuidesIndexRoute: typeof marketingGuidesIndexRoute
   marketingRecipesIndexRoute: typeof marketingRecipesIndexRoute
+  marketingToolsWhenToMeetPollIdRoute: typeof marketingToolsWhenToMeetPollIdRoute
+  marketingToolsWhenToMeetIndexRoute: typeof marketingToolsWhenToMeetIndexRoute
 }
 
 const marketingRouteRouteChildren: marketingRouteRouteChildren = {
@@ -1607,6 +1649,8 @@ const marketingRouteRouteChildren: marketingRouteRouteChildren = {
   marketingDocsIndexRoute: marketingDocsIndexRoute,
   marketingGuidesIndexRoute: marketingGuidesIndexRoute,
   marketingRecipesIndexRoute: marketingRecipesIndexRoute,
+  marketingToolsWhenToMeetPollIdRoute: marketingToolsWhenToMeetPollIdRoute,
+  marketingToolsWhenToMeetIndexRoute: marketingToolsWhenToMeetIndexRoute,
 }
 
 const marketingRouteRouteWithChildren = marketingRouteRoute._addFileChildren(

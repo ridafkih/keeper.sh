@@ -22,6 +22,7 @@ const STATIC_PAGE_UPDATED_AT = {
   "/about": "2026-11-10",
   "/tools/ics-generator": "2026-11-10",
   "/tools/ics-viewer": "2026-11-10",
+  "/tools/when-to-meet": "2026-12-05",
   "/docs": "2026-08-14",
   "/guides": "2026-08-14",
   "/recipes": "2026-08-14",

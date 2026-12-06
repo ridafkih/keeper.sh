@@ -115,6 +115,7 @@ function MarketingLayout() {
               <MarketingFooterNavItem to="/support">Support</MarketingFooterNavItem>
               <MarketingFooterNavItem to="/tools/ics-generator">ICS File Generator</MarketingFooterNavItem>
               <MarketingFooterNavItem to="/tools/ics-viewer">ICS File Viewer</MarketingFooterNavItem>
+              <MarketingFooterNavItem to="/tools/when-to-meet">When to Meet</MarketingFooterNavItem>
               <MarketingFooterNavItem to="/compare">Compare</MarketingFooterNavItem>
               <MarketingFooterNavItem href="https://github.com/ridafkih/keeper.sh">GitHub</MarketingFooterNavItem>
             </MarketingFooterNavGroup>

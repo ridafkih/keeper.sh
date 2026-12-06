@@ -187,7 +187,7 @@ jobs:
           COMMERCIAL_MODE: "true"
         run: >-
           bun run smoke / /pricing /features /about /support /self-hosting /privacy /terms
-          /blog /compare /changelog /docs /guides /recipes /tools/ics-viewer /tools/ics-generator
+          /blog /compare /changelog /docs /guides /recipes /tools/ics-viewer /tools/ics-generator /tools/when-to-meet
           /login /register /api/health
 
   migrations:

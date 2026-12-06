@@ -13,6 +13,7 @@ export const staticPagePaths: string[] = [
   "/about",
   "/tools/ics-generator",
   "/tools/ics-viewer",
+  "/tools/when-to-meet",
   "/docs",
   "/guides",
   "/recipes",
