@@ -389,7 +389,11 @@ function checkCalendar(calendar: Component, findings: FindingList): number {
   return events.length;
 }
 
-export function validateIcs(text: string): IcsValidationReport {
+export interface IcsValidationOptions {
+  checkLineEndings: boolean;
+}
+
+export function validateIcs(text: string, options: IcsValidationOptions = { checkLineEndings: true }): IcsValidationReport {
   const findings = new FindingList();
   const { lines, longLines, bareLineFeeds } = splitLogicalLines(text);
   const roots = buildTree(lines, findings);
@@ -415,7 +419,7 @@ export function validateIcs(text: string): IcsValidationReport {
     );
   }
 
-  if (bareLineFeeds) {
+  if (options.checkLineEndings && bareLineFeeds) {
     findings.warning(null, "Lines end with a bare line feed instead of CRLF. Most apps accept this, but the format asks for CRLF.");
   }
 

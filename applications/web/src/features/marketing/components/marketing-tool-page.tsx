@@ -103,9 +103,11 @@ type MarketingToolFileInputProps = {
   placeholder: string;
   text: string;
   fileName: string | null;
-  onChange: (text: string, fileName: string | null) => void;
+  onChange: (text: string, fileName: string | null, source: MarketingToolTextSource) => void;
   children?: ReactNode;
 };
+
+export type MarketingToolTextSource = "file" | "typed";
 
 export function MarketingToolFileInput({
   id,
@@ -124,11 +126,11 @@ export function MarketingToolFileInput({
   const handleFileChange = async (files: FileList | null) => {
     const file = files?.[0];
     if (!file) return;
-    onChange(await file.text(), file.name);
+    onChange(await file.text(), file.name, "file");
   };
 
   const handleClear = () => {
-    onChange("", null);
+    onChange("", null, "typed");
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
@@ -163,7 +165,7 @@ export function MarketingToolFileInput({
         <textarea
           id={id}
           value={text}
-          onChange={(event) => onChange(event.target.value, fileName)}
+          onChange={(event) => onChange(event.target.value, fileName, "typed")}
           rows={14}
           placeholder={placeholder}
           spellCheck={false}

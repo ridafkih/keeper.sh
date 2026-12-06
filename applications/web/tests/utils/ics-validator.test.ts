@@ -130,6 +130,11 @@ describe("validateIcs", () => {
     ]);
   });
 
+  it("skips the line ending check for pasted text, where the browser turns CRLF into LF", () => {
+    const pasted = calendar(...validEvent()).replace(/\r\n/g, "\n");
+    expect(validateIcs(pasted, { checkLineEndings: false }).findings).toEqual([]);
+  });
+
   it("reports blocks that are left open or closed out of order", () => {
     const text = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:x", "BEGIN:VEVENT", "UID:a", "DTSTAMP:20260801T000000Z", "DTSTART:20260820T130000Z", "END:VCALENDAR"].join("\r\n");
     expect(messages(text).map(([, , message]) => message)).toContain("END:VCALENDAR closes BEGIN:VEVENT from line 4.");

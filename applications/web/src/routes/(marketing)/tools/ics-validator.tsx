@@ -12,6 +12,7 @@ import {
   MarketingToolDirectory,
   MarketingToolFileInput,
   MarketingToolIntro,
+  type MarketingToolTextSource,
 } from "@/features/marketing/components/marketing-tool-page";
 import { marketingToolBreadcrumbs, marketingToolHead } from "@/features/marketing/tool-page-head";
 import { validateIcs, type IcsFinding, type IcsValidationReport } from "@/utils/ics-validator";
@@ -53,8 +54,12 @@ function FindingRow({ finding }: { finding: IcsFinding }) {
 function IcsValidatorPage() {
   const [text, setText] = useState("");
   const [fileName, setFileName] = useState<string | null>(null);
+  const [source, setSource] = useState<MarketingToolTextSource>("typed");
 
-  const report = useMemo(() => (text.trim() ? validateIcs(text) : null), [text]);
+  const report = useMemo(
+    () => (text.trim() ? validateIcs(text, { checkLineEndings: source === "file" }) : null),
+    [text, source],
+  );
 
   return (
     <div className="flex flex-col gap-6 py-16">
@@ -72,9 +77,10 @@ function IcsValidatorPage() {
               placeholder="BEGIN:VCALENDAR&#10;VERSION:2.0&#10;..."
               text={text}
               fileName={fileName}
-              onChange={(nextText, nextFileName) => {
+              onChange={(nextText, nextFileName, nextSource) => {
                 setText(nextText);
                 setFileName(nextFileName);
+                setSource(nextSource);
               }}
             />
           </MarketingToolPanel>
