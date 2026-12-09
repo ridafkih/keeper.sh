@@ -117,6 +117,10 @@ interface ParsedCalendarResources {
   unrepresentableEventCount: number;
   skippedResourceCount: number;
   skippedResourceReasons: string[];
+  /** UIDs still legible in resources that could not be parsed. */
+  unreadableEventUids: string[];
+  /** Unparsable resources with no legible UID to stand in for them. */
+  unidentifiedResourceCount: number;
   /**
    * Withheld from ingestion, yet kept in `events` so a snapshot diff does not
    * read them as deleted.
@@ -168,6 +172,17 @@ const assertAllResourcesRead = (resources: ParsedCalendarResources): void => {
   }
 };
 
+/*
+ * A source pull diffs its stored events against what it read, so an unreadable
+ * resource is only safe to step past when its UID is known: those events are
+ * held as they were, and everything readable next to them still syncs.
+ */
+const assertUnreadableResourcesIdentified = (resources: ParsedCalendarResources): void => {
+  if (resources.unidentifiedResourceCount > 0) {
+    throw new CalDAVUnreadableResourceError(resources);
+  }
+};
+
 const parseCalendarResource = (
   icsString: string,
   options: ParseICalCalendarsOptions,
@@ -186,6 +201,14 @@ const parseCalendarResource = (
   return parseIcsCalendar({ icsString: normalizedIcs });
 };
 
+const FOLDED_LINE_BREAK = /\r?\n[ \t]/gu;
+const UID_PROPERTY = /^UID(?:;[^:\r\n]*)?:(?<uid>[^\r\n]*)$/gimu;
+
+const readCalendarObjectUids = (icsString: string): string[] =>
+  [...icsString.replaceAll(FOLDED_LINE_BREAK, "").matchAll(UID_PROPERTY)]
+    .map((match) => match.groups?.["uid"]?.trim() ?? "")
+    .filter((uid) => uid.length > 0);
+
 const toResourceFailure = (error: unknown): Error => {
   if (error instanceof Error) {
     return error;
@@ -200,15 +223,19 @@ const parseICalCalendarsToRemoteEvents = (
   const calendars: IcsCalendar[] = [];
   const readableIcsStrings: string[] = [];
   const failures: Error[] = [];
+  const unreadableUidLists: string[][] = [];
   for (const icsString of icsStrings) {
     try {
       calendars.push(parseCalendarResource(icsString, options));
       readableIcsStrings.push(icsString);
     } catch (error) {
       failures.push(toResourceFailure(error));
+      unreadableUidLists.push(readCalendarObjectUids(icsString));
     }
   }
   const skippedResourceReasons = failures.map(({ message }) => message);
+  const unreadableEventUids = [...new Set(unreadableUidLists.flat())];
+  const unidentifiedResourceCount = unreadableUidLists.filter((uids) => uids.length === 0).length;
   const [firstCalendar] = calendars;
   if (!firstCalendar) {
     /*
@@ -227,6 +254,8 @@ const parseICalCalendarsToRemoteEvents = (
       events: [],
       skippedResourceCount: 0,
       skippedResourceReasons,
+      unidentifiedResourceCount: 0,
+      unreadableEventUids: [],
       unrepresentableEventCount: 0,
       unsupportedEvents: [],
     };
@@ -271,18 +300,12 @@ const parseICalCalendarsToRemoteEvents = (
     events,
     skippedResourceCount: skippedResourceReasons.length,
     skippedResourceReasons,
+    unidentifiedResourceCount,
+    unreadableEventUids,
     unrepresentableEventCount: parsed.unrepresentableCount,
     unsupportedEvents,
   };
 };
-
-const FOLDED_LINE_BREAK = /\r?\n[ \t]/gu;
-const UID_PROPERTY = /^UID(?:;[^:\r\n]*)?:(?<uid>[^\r\n]*)$/gimu;
-
-const readCalendarObjectUids = (icsString: string): string[] =>
-  [...icsString.replaceAll(FOLDED_LINE_BREAK, "").matchAll(UID_PROPERTY)]
-    .map((match) => match.groups?.["uid"]?.trim() ?? "")
-    .filter((uid) => uid.length > 0);
 
 const parseICalToRemoteEvents = (icsString: string): ParsedCalendarEvent[] => {
   const resources = parseICalCalendarsToRemoteEvents([icsString]);
@@ -298,6 +321,7 @@ const parseICalToRemoteEvent = (icsString: string): ParsedCalendarEvent | null =
 export {
   assertAllEventsSupported,
   assertAllResourcesRead,
+  assertUnreadableResourcesIdentified,
   CalDAVUnreadableResourceError,
   eventToICalString,
   parseICalCalendarsToRemoteEvents,
