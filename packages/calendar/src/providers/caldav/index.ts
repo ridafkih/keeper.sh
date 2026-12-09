@@ -13,6 +13,7 @@ export { createCalDAVSourceProvider } from "./source/provider";
 export { createCalDAVSourceService } from "./source/sync";
 
 export {
+  assertSuccessfulResponse,
   CalDAVAuthenticationError,
   CalDAVClient,
   CalDAVIncompleteMultiGetError,

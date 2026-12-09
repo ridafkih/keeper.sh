@@ -20,7 +20,8 @@ vi.mock("../../../src/env", () => ({
   },
 }));
 
-vi.mock("tsdav", () => ({
+vi.mock("tsdav", async (importOriginal) => ({
+  ...await importOriginal<object>(),
   createDAVClient: vi.fn(() => ({
     createCalendarObject: createCalendarObjectMock,
     fetchCalendarObjects: fetchCalendarObjectsMock,
@@ -54,12 +55,12 @@ describe("caldav provider mutations", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    createCalendarObjectMock.mockResolvedValue({});
+    createCalendarObjectMock.mockResolvedValue(new Response(null, { status: 201 }));
     fetchCalendarObjectsMock.mockResolvedValue([
       { url: "url", data: "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:uid\nEND:VEVENT\nEND:VCALENDAR" },
     ]);
-    updateCalendarObjectMock.mockResolvedValue({});
-    deleteCalendarObjectMock.mockResolvedValue({});
+    updateCalendarObjectMock.mockResolvedValue(new Response(null, { status: 204 }));
+    deleteCalendarObjectMock.mockResolvedValue(new Response(null, { status: 204 }));
   });
 
   describe("createCalDAVEvent", () => {
@@ -223,11 +224,12 @@ describe("caldav provider mutations", () => {
         completeUpdateRange({ startTimeZone: "America/Edmonton" }, storedRange),
       );
       const icsString = String(updateCalendarObjectMock.mock.calls[0]?.[0]?.calendarObject?.data ?? "");
+      const eventBlock = icsString.slice(icsString.indexOf("BEGIN:VEVENT"));
 
       expect(result.success).toBe(true);
       expect({
-        end: /^DTEND[^\r\n]*/m.exec(icsString)?.[0],
-        start: /^DTSTART[^\r\n]*/m.exec(icsString)?.[0],
+        end: /^DTEND[^\r\n]*/m.exec(eventBlock)?.[0],
+        start: /^DTSTART[^\r\n]*/m.exec(eventBlock)?.[0],
       }).toEqual({
         end: "DTEND;TZID=America/Edmonton:20261105T090000",
         start: "DTSTART;TZID=America/Edmonton:20261105T080000",
