@@ -293,6 +293,7 @@ describe("createDestinationReconciliationScope", () => {
       authoritativeSourceWindows: new Map([[SOURCE_CALENDAR_ID, WINDOW]]),
       authoritativeWindow: WINDOW,
       eventReadDiagnostics: { ...baseDiagnostics, overBudgetSourceEventStateIds },
+      remoteCalendarShared: true,
       requestedWindow: WINDOW,
       sourceCalendarIdsAtLocalRead: [SOURCE_CALENDAR_ID],
     });

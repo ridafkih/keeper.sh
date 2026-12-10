@@ -12,12 +12,20 @@ import {
 } from "../events/content-hash";
 import { overlapsTimeWindow } from "../events/time-range";
 import type { SyncWindow } from "./sync-range";
+import { isOwnCopy } from "./event-ownership";
+import type { OwnershipScope } from "./event-ownership";
 
 interface ReconciliationScope {
   authoritativeMappingIds?: ReadonlySet<string>;
   authoritativeWindow: SyncWindow | null;
   authoritativeSourceWindows?: ReadonlyMap<string, SyncWindow>;
   configuredSourceCalendarIds?: ReadonlySet<string>;
+  ownership?: OwnershipScope;
+  /**
+   * Whether another Keeper.sh destination writes into the same remote calendar. Absent is
+   * read as shared, so untagged copies are only claimed when their UID is proven.
+   */
+  remoteCalendarShared?: boolean;
   requestedWindow: SyncWindow;
   withheldSourceEventStateIds?: ReadonlySet<string>;
 }
@@ -618,7 +626,7 @@ const buildRemoveOperations = (
       continue;
     }
 
-    if (!remoteEvent.isKeeperEvent) {
+    if (!isOwnCopy(remoteEvent, scope.ownership)) {
       continue;
     }
 
@@ -631,9 +639,10 @@ const buildRemoveOperations = (
     }
 
     /*
-     * An unmapped Keeper copy is untracked whether or not its source is still covered:
-     * every live copy has a mapping, and the requested window has just been listed in
-     * full. The sweep reaches back to the requested edge so copies stranded behind the
+     * An unmapped copy this destination wrote is untracked whether or not its source is
+     * still covered: every live copy of this destination has a mapping, and the requested
+     * window has just been listed in full. Copies another destination wrote into the same
+     * calendar never reach this point. The sweep reaches back to the requested edge so copies stranded behind the
      * coverage start are retired, while a copy past the coverage end is left alone.
      * Behind the coverage start nothing re-adds a copy, so one whose uid a mapping still
      * claims is kept rather than guessed at.
