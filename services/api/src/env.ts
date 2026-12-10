@@ -30,6 +30,7 @@ const schema = {
   POLAR_MODE: "'sandbox' | 'production' | undefined?",
   POLAR_WEBHOOK_SECRET: "string?",
   REDIS_URL: "string.url",
+  TELEMETRY_HASH_SECRET: "string >= 32",
   REGISTRATION_EMAIL_DOMAINS: "string?",
   RESEND_API_KEY: "string?",
   PRIVATE_RESOLUTION_WHITELIST: "string?",

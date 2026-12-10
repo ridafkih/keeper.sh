@@ -15,6 +15,15 @@ import {
   parseStoredSourceEventStatesRecoveringInvalid,
   type StoredSourceEventState,
 } from "../source/stored-event-state";
+import {
+  isActiveSpanRecording,
+  setActiveSpanAttributes,
+  withSpan,
+} from "@keeper.sh/otelemetry/tracing";
+import type { SpanAttributes } from "@keeper.sh/otelemetry/tracing";
+import { describeCalendarRead } from "../telemetry/calendar-read-attributes";
+import type { OwnEventDetectionMethod } from "../telemetry/calendar-read-attributes";
+import type { IdentifierHasher } from "../telemetry/identifier-hasher";
 import { loggedIdentifierFor } from "../telemetry/logged-identifier";
 import { recordSegment } from "../telemetry/segments";
 
@@ -58,6 +67,7 @@ interface FetchEventsResult {
   events: SourceEvent[];
   discardedEventCounts?: DiscardedSourceEventCounts;
   selfAuthoredEventCount?: number;
+  selfAuthoredMethod?: OwnEventDetectionMethod;
   changedEventIds?: string[];
   snapshot?: CalendarSnapshotChange;
   nextSyncToken?: string;
@@ -103,11 +113,17 @@ type IngestionPersistenceWork = ((
   preflight?: IngestionPersistencePreflight;
 };
 
+interface SourceReadTelemetry {
+  attributes: SpanAttributes;
+  hashIdentifier: IdentifierHasher;
+}
+
 interface BaseIngestSourceOptions {
   calendarId: string;
   fetchEvents: () => Promise<FetchEventsResult>;
   isCurrent?: () => Promise<boolean>;
   onIngestEvent?: (event: IngestWideEventFields) => void;
+  telemetry?: SourceReadTelemetry;
 }
 
 interface DirectIngestSourceOptions extends BaseIngestSourceOptions {
@@ -193,8 +209,27 @@ const probeCurrency = async (
   }
 };
 
-const ingestSource = async (options: IngestSourceOptions): Promise<IngestionResult> => {
-  const { calendarId, fetchEvents, isCurrent, onIngestEvent } = options;
+const recordSourceRead = (
+  fetchResult: FetchEventsResult,
+  telemetry: SourceReadTelemetry | undefined,
+): void => {
+  if (!telemetry || !isActiveSpanRecording()) {
+    return;
+  }
+  setActiveSpanAttributes(describeCalendarRead({
+    events: fetchResult.events.map((event) => ({
+      isOccurrence: Boolean(event.recurrenceId),
+      isSeriesMaster: Boolean(event.recurrenceRule) && !event.recurrenceId,
+      uid: event.uid,
+    })),
+    hashIdentifier: telemetry.hashIdentifier,
+    ownDetected: fetchResult.selfAuthoredEventCount ?? 0,
+    ownMethod: fetchResult.selfAuthoredMethod ?? "uid_suffix",
+  }));
+};
+
+const runIngestion = async (options: IngestSourceOptions): Promise<IngestionResult> => {
+  const { calendarId, fetchEvents, isCurrent, onIngestEvent, telemetry } = options;
 
   const wideEvent: IngestWideEventFields = {
     "calendar.id": calendarId,
@@ -222,6 +257,7 @@ const ingestSource = async (options: IngestSourceOptions): Promise<IngestionResu
   try {
     const withPersistenceTransaction = resolvePersistenceTransaction(options);
     const fetchResult = await fetchEvents();
+    recordSourceRead(fetchResult, telemetry);
     wideEvent["source_events.count"] = fetchResult.events.length;
     if (fetchResult.discardedEventCounts) {
       wideEvent["source_events.discarded_outside_window"] =
@@ -462,8 +498,25 @@ const ingestSource = async (options: IngestSourceOptions): Promise<IngestionResu
   }
 };
 
+const ingestSource = (options: IngestSourceOptions): Promise<IngestionResult> => {
+  if (!options.telemetry) {
+    return runIngestion(options);
+  }
+  return withSpan(
+    "source read",
+    {
+      attributes: {
+        "keeper.source.calendar.id": options.calendarId,
+        ...options.telemetry.attributes,
+      },
+    },
+    () => runIngestion(options),
+  );
+};
+
 export { ingestSource };
 export type {
+  SourceReadTelemetry,
   CalendarSnapshotChange,
   DiscardedSourceEventCounts,
   IngestWideEventFields,

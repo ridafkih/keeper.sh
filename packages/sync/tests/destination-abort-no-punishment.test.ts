@@ -20,6 +20,7 @@ vi.mock("@keeper.sh/calendar", async (importOriginal) => {
       diagnostics: {
         candidateEventStateCount: 0,
         excludedBySyncPolicyCount: 0,
+        excludedBySyncPolicyCountBySource: {},
         materializedEventCount: 0,
         missingSourceEventUidCount: 0,
         outsideReconciliationWindowCount: 0,
@@ -114,6 +115,7 @@ const config = (database: unknown) => ({
   redis: {} as never,
   oauthConfig: {} as never,
   recordFirstSyncs: () => Promise.resolve([]),
+  telemetryIdentifiers: { forUser: () => (identifier: string) => identifier },
   plan: "pro" as never,
 });
 

@@ -188,6 +188,7 @@ vi.mock("@keeper.sh/sync", () => ({
 
 vi.mock("../../src/env", () => ({ default: {} }));
 vi.mock("../../src/context", () => ({
+  telemetryIdentifiers: { forUser: () => (identifier: string) => identifier },
   flushDrainRegistry: { register: (): null => null },
   database: harness.pooledDatabase,
   flushDatabase: harness.flushDatabase,

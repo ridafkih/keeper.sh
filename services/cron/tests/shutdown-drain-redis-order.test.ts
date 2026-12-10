@@ -28,6 +28,7 @@ vi.mock("../src/env", () => ({
     DATABASE_URL: "postgres://cron-test/keeper",
     INGEST_LOOP_ENABLED: false,
     REDIS_URL: "redis://cron-test:6379",
+    TELEMETRY_HASH_SECRET: "cron-test-telemetry-secret-0123456789",
     WORKER_JOB_QUEUE_ENABLED: false,
   },
 }));

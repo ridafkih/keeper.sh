@@ -24,6 +24,7 @@ const EVENT_READ_DIAGNOSTICS = {
   candidateEventStateCount: 0,
   emptyTimeRangeCount: 0,
   excludedBySyncPolicyCount: 0,
+  excludedBySyncPolicyCountBySource: {},
   invertedTimeRangeCount: 0,
   materializedEventCount: 0,
   missingSourceEventUidCount: 0,

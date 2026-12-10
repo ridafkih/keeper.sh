@@ -1,4 +1,5 @@
 import {
+  createSourceReadTelemetry,
   ingestSource,
   allSettledGroupedWithConcurrency,
   insertEventStatesWithConflictResolution,
@@ -78,6 +79,7 @@ import {
   flushDatabase,
   refreshLockRedis,
   refreshLockStore,
+  telemetryIdentifiers,
 } from "@/context";
 import env from "@/env";
 import { safeFetchOptions } from "@/utils/safe-fetch-options";
@@ -120,6 +122,7 @@ const UNBOUNDED_USER_GROUPS = 100_000;
 const USER_GROUP_CONCURRENCY = UNBOUNDED_USER_GROUPS;
 const USER_CALENDAR_CONCURRENCY = UNBOUNDED_USER_GROUPS;
 const ICS_CALENDAR_CONCURRENCY = 8;
+const ICS_PROVIDER = "ics";
 
 /*
  * ICS keeps a dedicated group budget: parsing is CPU-bound and starves the Bun event loop
@@ -1346,6 +1349,10 @@ const ingestOAuthSources = async (
                       currentSource.ingestSeq,
                     ),
                     onIngestEvent: recordIngestWideEvent,
+                    telemetry: createSourceReadTelemetry(telemetryIdentifiers, {
+                      provider: source.provider,
+                      userId: source.userId,
+                    }),
                   });
                   return {
                     eventsAdded: ingestionResult.eventsAdded,
@@ -1578,6 +1585,10 @@ const ingestCalDAVSources = async (
                       currentSource.ingestSeq,
                     ),
                     onIngestEvent: recordIngestWideEvent,
+                    telemetry: createSourceReadTelemetry(telemetryIdentifiers, {
+                      provider: source.provider,
+                      userId: source.userId,
+                    }),
                   });
                   return {
                     eventsAdded: ingestionResult.eventsAdded,
@@ -1779,6 +1790,10 @@ const ingestIcsSources = async (
                       currentSource.ingestSeq,
                     ),
                     onIngestEvent: recordIngestWideEvent,
+                    telemetry: createSourceReadTelemetry(telemetryIdentifiers, {
+                      provider: ICS_PROVIDER,
+                      userId: source.userId,
+                    }),
                   });
                   return {
                     eventsAdded: ingestionResult.eventsAdded,

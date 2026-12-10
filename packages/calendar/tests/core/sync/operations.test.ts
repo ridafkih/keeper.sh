@@ -406,6 +406,7 @@ describe("computeSyncOperations", () => {
     })).toEqual({
       mappingUpdates: [],
       operations: [],
+      staleReasonsBySource: new Map(),
       staleMappingIds: [],
       staleReasonCounts: EMPTY_STALE_REASON_COUNTS,
     });
@@ -442,6 +443,7 @@ describe("computeSyncOperations", () => {
     expect(computeSyncOperations([first, second], mappings, remotes)).toEqual({
       mappingUpdates: [],
       operations: [],
+      staleReasonsBySource: new Map(),
       staleMappingIds: [],
       staleReasonCounts: EMPTY_STALE_REASON_COUNTS,
     });
@@ -468,6 +470,7 @@ describe("computeSyncOperations", () => {
         type: "remove",
         uid: mapping.destinationEventUid,
       }],
+      staleReasonsBySource: new Map(),
       staleMappingIds: [],
       staleReasonCounts: EMPTY_STALE_REASON_COUNTS,
     });
@@ -717,6 +720,7 @@ describe("computeSyncOperations", () => {
     expect(computeSyncOperations([event], [mapping], [remoteEvent])).toEqual({
       mappingUpdates: [],
       operations: [],
+      staleReasonsBySource: new Map(),
       staleMappingIds: [],
       staleReasonCounts: EMPTY_STALE_REASON_COUNTS,
     });
@@ -775,6 +779,7 @@ describe("computeSyncOperations", () => {
     expect(computeSyncOperations([event], [mapping], [remoteEvent])).toEqual({
       mappingUpdates: [],
       operations: [],
+      staleReasonsBySource: new Map(),
       staleMappingIds: [],
       staleReasonCounts: EMPTY_STALE_REASON_COUNTS,
     });
@@ -886,6 +891,7 @@ describe("computeSyncOperations", () => {
         syncEventId: event.id,
       }],
       operations: [],
+      staleReasonsBySource: new Map(),
       staleMappingIds: [],
       staleReasonCounts: EMPTY_STALE_REASON_COUNTS,
     });
@@ -938,6 +944,7 @@ describe("computeSyncOperations", () => {
         syncEventId: event.id,
       }],
       operations: [],
+      staleReasonsBySource: new Map(),
       staleMappingIds: [],
       staleReasonCounts: EMPTY_STALE_REASON_COUNTS,
     });

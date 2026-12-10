@@ -13,6 +13,7 @@ const schema = {
   MICROSOFT_CLIENT_SECRET: "string?",
   PRIVATE_RESOLUTION_WHITELIST: "string?",
   REDIS_URL: "string.url",
+  TELEMETRY_HASH_SECRET: "string >= 32",
   WORKER_CONCURRENCY: "string?",
 } as const;
 

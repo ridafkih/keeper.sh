@@ -4,7 +4,7 @@ import { createFlushDrainRegistry } from "./utils/flush-drains";
 import { closeDatabase, createDatabase } from "@keeper.sh/database";
 import Redis from "ioredis";
 import { createPremiumService } from "@keeper.sh/premium";
-import { resolveWebhookConfig } from "@keeper.sh/calendar";
+import { createTelemetryIdentifiers, resolveWebhookConfig } from "@keeper.sh/calendar";
 import type { RefreshLockStore } from "@keeper.sh/calendar";
 
 const database = await createDatabase(env.DATABASE_URL, { maxConnections: env.DATABASE_POOL_MAX });
@@ -72,6 +72,8 @@ const refreshLockRedis = new Redis(env.REDIS_URL, {
 
 const refreshLockStore = createRedisRefreshLockStore(refreshLockRedis);
 
+const telemetryIdentifiers = createTelemetryIdentifiers(env.TELEMETRY_HASH_SECRET);
+
 const shutdownRefreshLockRedis = (): void => {
   refreshLockRedis.disconnect();
 };
@@ -85,5 +87,6 @@ export {
   refreshLockRedis,
   refreshLockStore,
   shutdownRefreshLockRedis,
+  telemetryIdentifiers,
   webhookConfig,
 };
