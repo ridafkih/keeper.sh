@@ -382,6 +382,21 @@ const icsGeneratorSchema = type({
   cta: { "+": "reject", title: "string >= 1", body: "string >= 1" },
 });
 
+const whenToMeetSchema = type({
+  "+": "reject",
+  seo: { "+": "reject", title: "string >= 1", description: "string >= 1" },
+  header: { "+": "reject", heading: "string >= 1" },
+  steps: {
+    "+": "reject",
+    heading: "string >= 1",
+    items: type({ "+": "reject", title: "string >= 1", body: "string >= 1" }).array(),
+  },
+  privacy: { "+": "reject", heading: "string >= 1", body: "string >= 1" },
+  "syncGuides?": toolSyncGuides,
+  faq: { "+": "reject", heading: "string >= 1", items: faqItem.array() },
+  cta: { "+": "reject", title: "string >= 1", body: "string >= 1" },
+});
+
 const softwareSchemaSchema = type({
   "+": "reject",
   description: "string >= 1",
@@ -401,6 +416,7 @@ export type SupportCopy = typeof supportSchema.infer;
 export type SelfHostingCopy = typeof selfHostingSchema.infer;
 export type IcsViewerCopy = typeof icsViewerSchema.infer;
 export type IcsGeneratorCopy = typeof icsGeneratorSchema.infer;
+export type WhenToMeetCopy = typeof whenToMeetSchema.infer;
 export type SoftwareSchemaCopy = typeof softwareSchemaSchema.infer;
 
 export interface MarketingCopy {
@@ -417,6 +433,7 @@ export interface MarketingCopy {
   selfHosting: SelfHostingCopy;
   icsViewer: IcsViewerCopy;
   icsGenerator: IcsGeneratorCopy;
+  whenToMeet: WhenToMeetCopy;
   softwareSchema: SoftwareSchemaCopy;
 }
 
@@ -646,6 +663,14 @@ export const fallbackMarketingCopy: MarketingCopy = {
     faq: { heading: "Keeper.sh", items: [] },
     cta: { title: "Keeper.sh", body: "Keeper.sh" },
   },
+  whenToMeet: {
+    seo: emptySeo,
+    header: { heading: "Keeper.sh" },
+    steps: { heading: "Keeper.sh", items: [] },
+    privacy: { heading: "Keeper.sh", body: "Keeper.sh" },
+    faq: { heading: "Keeper.sh", items: [] },
+    cta: { title: "Keeper.sh", body: "Keeper.sh" },
+  },
   softwareSchema: {
     description: "Keeper.sh",
     offers: { free: "Keeper.sh", proMonthly: "Keeper.sh", proYearly: "Keeper.sh" },
@@ -676,6 +701,7 @@ export function processMarketingDirectory(directory: string): MarketingCopy {
     selfHosting: readSurface(directory, "self-hosting", selfHostingSchema),
     icsViewer: readSurface(directory, "ics-viewer", icsViewerSchema),
     icsGenerator: readSurface(directory, "ics-generator", icsGeneratorSchema),
+    whenToMeet: readSurface(directory, "when-to-meet", whenToMeetSchema),
     softwareSchema: readSurface(directory, "software-schema", softwareSchemaSchema),
   };
 }

@@ -680,6 +680,59 @@ const userSignUpAttributionsTable = pgTable("user_sign_up_attributions", {
   utmSource: text(),
 });
 
+const meetingPollsTable = pgTable(
+  "meeting_polls",
+  {
+    id: uuid().notNull().primaryKey().defaultRandom(),
+    title: text().notNull(),
+    firstDate: text().notNull(),
+    lastDate: text().notNull(),
+    dayStartMinute: integer().notNull(),
+    dayEndMinute: integer().notNull(),
+    durationMinutes: integer().notNull(),
+    timeZone: text().notNull(),
+    expiresAt: timestamp({ withTimezone: true }).notNull(),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("meeting_polls_expires_at_idx").on(table.expiresAt),
+    check("meeting_polls_day_window_check", sql`${table.dayStartMinute} < ${table.dayEndMinute}`),
+    check("meeting_polls_duration_check", sql`${table.durationMinutes} > 0`),
+  ],
+);
+
+const meetingPollParticipantsTable = pgTable(
+  "meeting_poll_participants",
+  {
+    id: uuid().notNull().primaryKey().defaultRandom(),
+    pollId: uuid()
+      .notNull()
+      .references(() => meetingPollsTable.id, { onDelete: "cascade" }),
+    name: text().notNull(),
+    nameKey: text().notNull(),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("meeting_poll_participants_name_idx").on(table.pollId, table.nameKey),
+  ],
+);
+
+const meetingPollBusyBlocksTable = pgTable(
+  "meeting_poll_busy_blocks",
+  {
+    id: uuid().notNull().primaryKey().defaultRandom(),
+    participantId: uuid()
+      .notNull()
+      .references(() => meetingPollParticipantsTable.id, { onDelete: "cascade" }),
+    startsAt: timestamp({ withTimezone: true }).notNull(),
+    endsAt: timestamp({ withTimezone: true }).notNull(),
+  },
+  (table) => [
+    index("meeting_poll_busy_blocks_participant_idx").on(table.participantId),
+    check("meeting_poll_busy_blocks_span_check", sql`${table.startsAt} < ${table.endsAt}`),
+  ],
+);
+
 export {
   agentFeedbackTable,
   apiTokensTable,
@@ -696,6 +749,9 @@ export {
   icalFeedSettingsTable,
   icalFeedsTable,
   INGEST_SCHEDULE_PARKED_REASONS,
+  meetingPollBusyBlocksTable,
+  meetingPollParticipantsTable,
+  meetingPollsTable,
   oauthCredentialsTable,
   sourceDestinationMappingsTable,
   sourceIngestScheduleTable,

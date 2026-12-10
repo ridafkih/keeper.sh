@@ -367,6 +367,72 @@ const applyCalendarTimeZoneToFloatingEventDates = (
   return normalized.ical;
 };
 
+interface ReadIcsEventsOptions {
+  fallbackTimeZone?: string;
+  includeKeeperEvents?: boolean;
+}
+
+interface ReadIcsEventsResult {
+  calendarTimeZone?: string;
+  events: SourceEvent[];
+  selfAuthoredCount: number;
+  unrepresentableCount: number;
+  unsupportedEventUids: string[];
+}
+
+const readIcsEvents = (ical: string, options: ReadIcsEventsOptions = {}): ReadIcsEventsResult => {
+  const initialCalendar = parseIcsCalendarLenient({
+    icsString: ical,
+    patches: [coerceCompliantDate],
+  });
+  const declaredTimeZone = normalizeTimezone(initialCalendar.nonStandard?.wrTimezone);
+  const normalized = normalizeFloatingEventDates(ical, declaredTimeZone ?? options.fallbackTimeZone);
+  let calendar = initialCalendar;
+  if (normalized.ical !== ical) {
+    calendar = parseIcsCalendarLenient({
+      icsString: normalized.ical,
+      patches: [coerceCompliantDate],
+    });
+  }
+  const parsed = parseIcsEventsWithDiagnostics(calendar, {
+    includeKeeperEvents: options.includeKeeperEvents,
+  });
+  const recurrenceTimeZones = resolveRecurrenceTimeZones(
+    parsed.events,
+    readDeclaredTimeZoneOffsets(ical),
+  );
+  const unsupportedEventUids = [...new Set([
+    ...collectRecurrenceDateEventUids(ical),
+    ...recurrenceTimeZones.unsupportedUids,
+    ...parsed.unsupportedEvents.map(({ uid }) => uid),
+    ...normalized.failures.flatMap(({ uid }) => uid ?? []),
+  ])];
+  const events: SourceEvent[] = recurrenceTimeZones.events.map((event) => ({
+    availability: event.availability,
+    description: event.description,
+    endTime: event.endTime,
+    exceptionDates: event.exceptionDates,
+    recurrenceId: event.recurrenceId,
+    isAllDay: event.isAllDay,
+    location: event.location,
+    recurrenceDuration: event.recurrenceDuration,
+    recurrenceRule: event.recurrenceRule,
+    sourceEventType: event.sourceEventType,
+    startTime: event.startTime,
+    startTimeZone: event.startTimeZone,
+    title: event.title,
+    uid: event.uid,
+  }));
+
+  return {
+    events,
+    selfAuthoredCount: parsed.selfAuthoredCount,
+    unrepresentableCount: parsed.unrepresentableCount,
+    unsupportedEventUids,
+    ...declaredTimeZone && { calendarTimeZone: declaredTimeZone },
+  };
+};
+
 const createIcsSourceFetcher = (config: IcsSourceFetcherConfig): IcsSourceFetcher => {
   /**
    * Lets pullRemoteCalendar errors propagate. The previous behavior swallowed
@@ -391,55 +457,12 @@ const createIcsSourceFetcher = (config: IcsSourceFetcherConfig): IcsSourceFetche
        */
       return { events: [], syncWindow, unchanged: true };
     }
-    const recurrenceDateUids = collectRecurrenceDateEventUids(ical);
+    const read = measureSyncSegment("work.transform_ms", () => readIcsEvents(ical));
     const snapshotResult = await prepareCalendarSnapshot(config.database, config.calendarId, ical);
-    const { calendarTimeZone, normalized, parsed, recurrenceTimeZones } = measureSyncSegment(
-      "work.transform_ms",
-      () => {
-        const initialCalendar = parseIcsCalendarLenient({
-          icsString: ical,
-          patches: [coerceCompliantDate],
-        });
-        const timeZone = normalizeTimezone(initialCalendar.nonStandard?.wrTimezone);
-        const normalizedIcal = normalizeFloatingEventDates(ical, timeZone);
-        let calendar = initialCalendar;
-        if (normalizedIcal.ical !== ical) {
-          calendar = parseIcsCalendarLenient({
-            icsString: normalizedIcal.ical,
-            patches: [coerceCompliantDate],
-          });
-        }
-        const diagnosed = parseIcsEventsWithDiagnostics(calendar);
-        return {
-          calendarTimeZone: timeZone,
-          normalized: normalizedIcal,
-          parsed: diagnosed,
-          recurrenceTimeZones: resolveRecurrenceTimeZones(
-            diagnosed.events,
-            readDeclaredTimeZoneOffsets(ical),
-          ),
-        };
-      },
-    );
-    let events: SourceEvent[] = recurrenceTimeZones.events.map((event) => ({
-      availability: event.availability,
-      description: event.description,
-      endTime: event.endTime,
-      exceptionDates: event.exceptionDates,
-      recurrenceId: event.recurrenceId,
-      isAllDay: event.isAllDay,
-      location: event.location,
-      recurrenceDuration: event.recurrenceDuration,
-      recurrenceRule: event.recurrenceRule,
-      sourceEventType: event.sourceEventType,
-      startTime: event.startTime,
-      startTimeZone: event.startTimeZone,
-      title: event.title,
-      uid: event.uid,
-    }));
+    let { events } = read;
     if (options.interpretEvents) {
       events = options.interpretEvents(events, {
-        calendarTimeZone,
+        calendarTimeZone: read.calendarTimeZone,
       });
     }
     /*
@@ -454,20 +477,15 @@ const createIcsSourceFetcher = (config: IcsSourceFetcherConfig): IcsSourceFetche
      * them as absent would delete the stored state they already have. One event
      * Keeper cannot represent must not fail, or silently empty, the whole feed.
      */
-    const unsupportedEventUids = [...new Set([
-      ...recurrenceDateUids,
-      ...recurrenceTimeZones.unsupportedUids,
-      ...parsed.unsupportedEvents.map(({ uid }) => uid),
-      ...normalized.failures.flatMap(({ uid }) => uid ?? []),
-    ])];
+    const { unsupportedEventUids } = read;
     const result: FetchEventsResult = {
       events,
       // Zero outside the window: an ICS feed is retained whole, never filtered.
       discardedEventCounts: {
         outsideSyncWindow: 0,
-        unrepresentable: parsed.unrepresentableCount,
+        unrepresentable: read.unrepresentableCount,
       },
-      selfAuthoredEventCount: parsed.selfAuthoredCount,
+      selfAuthoredEventCount: read.selfAuthoredCount,
       syncWindow,
       coverage: {
         futureRange,
@@ -485,10 +503,12 @@ const createIcsSourceFetcher = (config: IcsSourceFetcherConfig): IcsSourceFetche
   return { fetchEvents };
 };
 
-export { applyCalendarTimeZoneToFloatingEventDates, createIcsSourceFetcher };
+export { applyCalendarTimeZoneToFloatingEventDates, createIcsSourceFetcher, readIcsEvents };
 export type {
   FetchIcsSourceEventsOptions,
   IcsSourceEventContext,
   IcsSourceFetcher,
   IcsSourceFetcherConfig,
+  ReadIcsEventsOptions,
+  ReadIcsEventsResult,
 };

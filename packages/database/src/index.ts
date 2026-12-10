@@ -21,6 +21,8 @@ export { readUserAgentFeedbackEnabled } from "./database/user-agent-feedback";
 export type { UserMilestoneDatabase } from "./database/user-milestones";
 export { recordUserSignUpAttribution } from "./database/user-sign-up-attributions";
 export type { UserSignUpAttributionDatabase } from "./database/user-sign-up-attributions";
+export { deleteExpiredMeetingPolls } from "./database/meeting-polls";
+export type { MeetingPollCleanupDatabase } from "./database/meeting-polls";
 export { recordUserSyncRequest } from "./database/user-sync-requests";
 export type { UserSyncRequestDatabase } from "./database/user-sync-requests";
 export {

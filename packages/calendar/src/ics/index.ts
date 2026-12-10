@@ -10,12 +10,15 @@ export { resolveFeedName } from "./utils/feed-name";
 export {
   applyCalendarTimeZoneToFloatingEventDates,
   createIcsSourceFetcher,
+  readIcsEvents,
 } from "./utils/fetch-adapter";
 export type {
   FetchIcsSourceEventsOptions,
   IcsSourceEventContext,
   IcsSourceFetcher,
   IcsSourceFetcherConfig,
+  ReadIcsEventsOptions,
+  ReadIcsEventsResult,
 } from "./utils/fetch-adapter";
 export { interpretFullDayTimedEventsAsAllDay } from "./utils/interpret-full-day-timed-events";
 export { buildZonedIcsDate, formatTzOffset } from "./utils/build-zoned-date";

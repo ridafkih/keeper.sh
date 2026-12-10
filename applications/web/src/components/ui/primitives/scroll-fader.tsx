@@ -1,16 +1,13 @@
-import { useEffect, useRef, useSyncExternalStore, type PropsWithChildren } from "react";
+import { useEffect, useRef, type PropsWithChildren } from "react";
 import { createPortal } from "react-dom";
 import { resolveScrollParent } from "@/lib/scroll-parent";
+import { useMounted } from "@/hooks/use-mounted";
 
 const FADE_DISTANCE_PX = 48;
 const BAND_HEIGHT_PX = 96;
 const BLEED_PX = 16;
 
 const clamp01 = (value: number): number => Math.min(Math.max(value, 0), 1);
-
-const subscribeNever = () => () => {};
-const isClient = () => true;
-const isServer = () => false;
 
 // Offsets ignore transforms, so a page still sliding in through the sidebar transition measures at rest.
 function resolveViewportLeft(element: HTMLElement): number {
@@ -31,7 +28,7 @@ export function ScrollFader({ children }: PropsWithChildren) {
   const anchorRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const bandRef = useRef<HTMLDivElement>(null);
-  const mounted = useSyncExternalStore(subscribeNever, isClient, isServer);
+  const mounted = useMounted();
 
   useEffect(() => {
     let frame = 0;

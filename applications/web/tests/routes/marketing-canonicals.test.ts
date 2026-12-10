@@ -41,6 +41,7 @@ import { Route as AboutRoute } from "../../src/routes/(marketing)/about";
 import { Route as SelfHostingRoute } from "../../src/routes/(marketing)/self-hosting";
 import { Route as IcsGeneratorRoute } from "../../src/routes/(marketing)/tools/ics-generator";
 import { Route as IcsViewerRoute } from "../../src/routes/(marketing)/tools/ics-viewer";
+import { Route as WhenToMeetRoute } from "../../src/routes/(marketing)/tools/when-to-meet/index";
 import { Route as CompareIndexRoute } from "../../src/routes/(marketing)/compare/index";
 import { Route as ChangelogIndexRoute } from "../../src/routes/(marketing)/changelog/index";
 import { Route as DocsIndexRoute } from "../../src/routes/(marketing)/docs/index";
@@ -75,6 +76,7 @@ const indexableRoutes: Record<string, HeadRoute> = {
   "/terms": TermsRoute as unknown as HeadRoute,
   "/tools/ics-generator": IcsGeneratorRoute as unknown as HeadRoute,
   "/tools/ics-viewer": IcsViewerRoute as unknown as HeadRoute,
+  "/tools/when-to-meet": WhenToMeetRoute as unknown as HeadRoute,
 };
 
 function canonicalsOf(route: HeadRoute, params: Record<string, string> = {}): string[] {
