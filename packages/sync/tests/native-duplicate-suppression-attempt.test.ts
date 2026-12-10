@@ -8,6 +8,7 @@ import type {
 
 const DESTINATION_CALENDAR_ID = "destination-1";
 const SOURCE_CALENDAR_ID = "source-1";
+const SAME_ACCOUNT_CALENDAR_ID = "same-account-1";
 const USER_ID = "user-1";
 const SHARED_UID = "invitation-uid@organizer.example";
 const SOLO_UID = "solo-uid@organizer.example";
@@ -39,11 +40,6 @@ const SOLO_EVENT = createSourceEvent({
   summary: "Solo review",
 });
 
-/*
- * The mirror an earlier run wrote for the duplicate, before the destination's own copy of
- * the invitation was ingested. Suppression drops the event, so reconciliation sees the
- * mapping orphaned and retires the mirror.
- */
 const STALE_MIRROR_MAPPING = {
   calendarId: DESTINATION_CALENDAR_ID,
   deleteIdentifier: "delete-identifier-1",
@@ -145,6 +141,12 @@ const DESTINATION_ATTEMPT_ROW = {
 
 const SOURCE_COVERAGE_ROW = { id: SOURCE_CALENDAR_ID, ...INGEST_COVERAGE };
 
+const ACCOUNT_CALENDAR_ROWS = [
+  DESTINATION_CALENDAR_ID,
+  SOURCE_CALENDAR_ID,
+  SAME_ACCOUNT_CALENDAR_ID,
+].map((calendarId) => ({ calendarId, ...INGEST_COVERAGE }));
+
 interface NativeEventStateRow {
   endTime: Date;
   exceptionDates: string | null;
@@ -169,13 +171,6 @@ const NATIVE_DUPLICATE_ROW: NativeEventStateRow = {
   startTimeZone: null,
 };
 
-/*
- * Drizzle hands the stub an opaque condition tree, so the calendar a read narrowed to is
- * recovered the only way the stub can recover it: the id named somewhere inside that tree.
- * A native read pinned to any other calendar finds nothing here, exactly as it would in
- * Postgres — which is what keeps this fixture honest about WHICH calendar's own copies the
- * attempt suppresses against.
- */
 const readNativeRowsFor = (
   nativeRowsByCalendarId: Record<string, NativeEventStateRow[]>,
   condition: unknown,
@@ -202,11 +197,6 @@ const readNativeRowsFor = (
   return walk(condition) ?? [];
 };
 
-/*
- * One stub serves every read the attempt makes, so the columns each query asks for are what
- * tells them apart — including the destination's own event_states read, which is the whole
- * point of driving the attempt rather than the suppression helper on its own.
- */
 const resolveRows = (
   columns: Record<string, unknown>,
   nativeRowsByCalendarId: Record<string, NativeEventStateRow[]>,
@@ -220,6 +210,9 @@ const resolveRows = (
   }
   if ("accountId" in columns) {
     return [DESTINATION_ATTEMPT_ROW];
+  }
+  if ("ingestWindowStart" in columns && "calendarId" in columns) {
+    return ACCOUNT_CALENDAR_ROWS;
   }
   if ("ingestWindowStart" in columns) {
     return [SOURCE_COVERAGE_ROW];
@@ -317,12 +310,6 @@ describe("a destination attempt over a calendar already holding its own copy", (
   });
 });
 
-/*
- * Every source event is by definition a native copy on the calendar it came from, so a read
- * pinned to anything but the destination matches the whole local snapshot: the attempt would
- * push nothing and reconciliation would read every mapping it holds as an orphan, wiping the
- * destination's mirrors. The suppression index is only ever the destination's own copies.
- */
 describe("a destination attempt whose sources hold the only native copies", () => {
   const HELD_BY_SOURCE = { [SOURCE_CALENDAR_ID]: [NATIVE_DUPLICATE_ROW] };
 
@@ -337,5 +324,37 @@ describe("a destination attempt whose sources hold the only native copies", () =
     const attempt = await runAttempt({ nativeRowsByCalendarId: HELD_BY_SOURCE });
 
     expect(attempt.syncEvent["local_events.count"]).toBe(2);
+  });
+});
+
+describe("a destination attempt whose account holds the copy in another calendar", () => {
+  const HELD_BY_SAME_ACCOUNT = { [SAME_ACCOUNT_CALENDAR_ID]: [NATIVE_DUPLICATE_ROW] };
+
+  it("never pushes the mirror the other calendar makes redundant", async () => {
+    const attempt = await runAttempt({ nativeRowsByCalendarId: HELD_BY_SAME_ACCOUNT });
+
+    expect(attempt.pushed).toEqual([SOLO_EVENT.id]);
+    expect(attempt.deleted).toEqual([]);
+    expect(attempt.syncEvent["local_event_states.suppressed_native_duplicate_count"]).toBe(1);
+  });
+
+  it("retires only the mirror an earlier run left on that slot", async () => {
+    const attempt = await runAttempt({
+      existingMappings: [STALE_MIRROR_MAPPING],
+      nativeRowsByCalendarId: HELD_BY_SAME_ACCOUNT,
+    });
+
+    expect(attempt.deleted).toEqual([STALE_MIRROR_MAPPING.deleteIdentifier]);
+    expect(attempt.pushed).toEqual([SOLO_EVENT.id]);
+  });
+
+  it("mirrors the event again once the other calendar no longer holds it", async () => {
+    await runAttempt({ nativeRowsByCalendarId: HELD_BY_SAME_ACCOUNT });
+    pushEventsMock.mockClear();
+
+    const attempt = await runAttempt({ nativeRowsByCalendarId: {} });
+
+    expect(attempt.pushed).toEqual([DUPLICATED_EVENT.id, SOLO_EVENT.id]);
+    expect(attempt.deleted).toEqual([]);
   });
 });

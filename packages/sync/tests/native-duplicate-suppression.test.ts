@@ -14,17 +14,13 @@ import type {
 } from "@keeper.sh/calendar";
 import {
   createDestinationReconciliationWideEventFields,
+  readSameAccountCalendars,
   suppressNativeDuplicates,
 } from "../src/sync-user";
-import type { NativeDuplicateDestination } from "../src/sync-user";
+import type { NativeCopyCalendar } from "../src/sync-user";
 
 const registryMocks = vi.hoisted(() => ({ newlyRegisteredOAuthProviderId: "keeper-oauth-next" }));
 
-/*
- * The provider registry is the only place that knows which providers rotate a sync token, so
- * a provider registered as OAuth after this file was written must arrive already holding the
- * rotation's week of tolerance — not two days it has no ingest cadence to refresh within.
- */
 vi.mock("@keeper.sh/calendar", async (importOriginal) => {
   const original = await importOriginal<Record<string, unknown>>();
   const isOAuthProvider = original.isOAuthProvider as (id: string) => boolean;
@@ -37,6 +33,8 @@ vi.mock("@keeper.sh/calendar", async (importOriginal) => {
 
 const DESTINATION_CALENDAR_ID = "destination-1";
 const SOURCE_CALENDAR_ID = "source-1";
+const SAME_ACCOUNT_CALENDAR_ID = "same-account-1";
+const ACCOUNT_ID = "account-1";
 const SHARED_UID = "invitation-uid@organizer.example";
 
 const WINDOW: SyncWindow = {
@@ -44,7 +42,7 @@ const WINDOW: SyncWindow = {
   timeMin: new Date("2026-01-01T00:00:00.000Z"),
 };
 
-const INGESTED_OVER_WINDOW: NativeDuplicateDestination = {
+const INGESTED_OVER_WINDOW: NativeCopyCalendar = {
   calendarId: DESTINATION_CALENDAR_ID,
   ingestFutureRange: "2_years",
   ingestHistoricRange: "1_month",
@@ -96,13 +94,6 @@ type NativeQueryResult = Promise<NativeEventStateRow[]> & {
   orderBy: () => NativeQueryResult;
 };
 
-/*
- * Drizzle hands the stub an opaque condition tree, so the calendar a read narrowed to is
- * recovered the only way the stub can recover it: the id named somewhere inside that tree.
- * A read pinned to a source calendar finds nothing here, exactly as it would in Postgres —
- * and a source's own copies match its materialized events exactly, so a fake that answered
- * them regardless would suppress the entire local snapshot without failing.
- */
 const readRowsFor = (
   rowsByCalendarId: Record<string, NativeEventStateRow[]>,
   condition: unknown,
@@ -127,6 +118,23 @@ const readRowsFor = (
   };
 
   return walk(condition) ?? [];
+};
+
+const mentions = (condition: unknown, needle: string): boolean => {
+  const visited = new WeakSet<object>();
+
+  const walk = (node: unknown): boolean => {
+    if (node === needle) {
+      return true;
+    }
+    if (typeof node !== "object" || node === null || visited.has(node)) {
+      return false;
+    }
+    visited.add(node);
+    return Object.values(node).some((value) => walk(value));
+  };
+
+  return walk(condition);
 };
 
 const createNativeDatabase = (
@@ -227,6 +235,7 @@ describe("a destination whose native copy already covers a mirrored event", () =
       destination: INGESTED_OVER_WINDOW,
       events: [createLocalEvent({}), SOLO_EVENT],
       localReadWindow: WINDOW,
+      sameAccountCalendars: [],
     });
 
   const readFilteredLocalEvents = () => filterAgainst({
@@ -276,12 +285,6 @@ describe("a destination whose native copy already covers a mirrored event", () =
     expect(fields["local_event_states.suppressed_native_duplicate_count"]).toBe(1);
   });
 
-  /*
-   * The source calendar holds the very rows its events were materialized from, so an index
-   * built over a source would match the whole local snapshot — and an empty snapshot leaves
-   * reconciliation reading every mapping as an orphan. Only the destination's own copies
-   * ever suppress.
-   */
   it("suppresses nothing when only a source calendar holds the native copy", async () => {
     const filtered = await filterAgainst({
       [SOURCE_CALENDAR_ID]: [NATIVE_DUPLICATE_ROW],
@@ -292,11 +295,183 @@ describe("a destination whose native copy already covers a mirrored event", () =
   });
 });
 
-/*
- * A calendar's ingest ranges widen only for the destinations it feeds, so one that is only
- * ever a destination keeps the base month of history while its own sync range — and with it
- * every source feeding it — reaches back a year.
- */
+describe("another calendar on the destination's account that holds the native copy", () => {
+  beforeEach(() => {
+    vi.setSystemTime(new Date("2026-01-01T01:00:00.000Z"));
+  });
+
+  const INGESTED_SAME_ACCOUNT_CALENDAR: NativeCopyCalendar = {
+    ...INGESTED_OVER_WINDOW,
+    calendarId: SAME_ACCOUNT_CALENDAR_ID,
+  };
+
+  const NATIVE_ROW: NativeEventStateRow = {
+    endTime: new Date("2026-01-05T10:00:00.000Z"),
+    exceptionDates: null,
+    id: "native-state-1",
+    isAllDay: false,
+    recurrenceId: null,
+    recurrenceRule: null,
+    sourceEventUid: SHARED_UID,
+    startTime: new Date("2026-01-05T09:00:00.000Z"),
+    startTimeZone: null,
+  };
+
+  const LATER_EVENT = createLocalEvent({
+    endTime: new Date("2026-01-20T10:00:00.000Z"),
+    eventStateId: "source-state-2",
+    id: "source-state-2",
+    startTime: new Date("2026-01-20T09:00:00.000Z"),
+  });
+
+  const filterWith = (
+    sameAccountCalendars: NativeCopyCalendar[],
+    rowsByCalendarId: Record<string, NativeEventStateRow[]>,
+  ) => suppressNativeDuplicates({
+    database: createNativeDatabase(rowsByCalendarId),
+    destination: INGESTED_OVER_WINDOW,
+    events: [createLocalEvent({}), LATER_EVENT],
+    localReadWindow: WINDOW,
+    sameAccountCalendars,
+  });
+
+  it("suppresses the mirror of an event the other calendar already holds", async () => {
+    const filtered = await filterWith(
+      [INGESTED_SAME_ACCOUNT_CALENDAR],
+      { [SAME_ACCOUNT_CALENDAR_ID]: [NATIVE_ROW] },
+    );
+
+    expect(filtered.events).toEqual([LATER_EVENT]);
+    expect(filtered.suppressedCount).toBe(1);
+  });
+
+  it("counts an event once when both calendars hold it", async () => {
+    const filtered = await filterWith(
+      [INGESTED_SAME_ACCOUNT_CALENDAR],
+      { [DESTINATION_CALENDAR_ID]: [NATIVE_ROW], [SAME_ACCOUNT_CALENDAR_ID]: [NATIVE_ROW] },
+    );
+
+    expect(filtered.suppressedCount).toBe(1);
+  });
+
+  it("mirrors the event again once the other calendar no longer holds it", async () => {
+    const filtered = await filterWith([INGESTED_SAME_ACCOUNT_CALENDAR], {});
+
+    expect(filtered.events).toEqual([createLocalEvent({}), LATER_EVENT]);
+    expect(filtered.suppressedCount).toBe(0);
+  });
+
+  it("suppresses nothing from a calendar the attempt was not given", async () => {
+    const filtered = await filterWith([], { [SAME_ACCOUNT_CALENDAR_ID]: [NATIVE_ROW] });
+
+    expect(filtered.suppressedCount).toBe(0);
+  });
+
+  it("suppresses nothing from a calendar that was never ingested", async () => {
+    const filtered = await filterWith(
+      [{
+        ...INGESTED_SAME_ACCOUNT_CALENDAR,
+        ingestWindowEnd: null,
+        ingestWindowRecordedAt: null,
+        ingestWindowStart: null,
+      }],
+      { [SAME_ACCOUNT_CALENDAR_ID]: [NATIVE_ROW] },
+    );
+
+    expect(filtered.suppressedCount).toBe(0);
+  });
+
+  it("suppresses nothing from a calendar whose ingest stopped recording coverage", async () => {
+    const filtered = await filterWith(
+      [{
+        ...INGESTED_SAME_ACCOUNT_CALENDAR,
+        ingestWindowRecordedAt: new Date("2025-12-01T00:00:00.000Z"),
+      }],
+      { [SAME_ACCOUNT_CALENDAR_ID]: [NATIVE_ROW] },
+    );
+
+    expect(filtered.suppressedCount).toBe(0);
+  });
+
+  it("still suppresses from the other calendar when the destination was never ingested", async () => {
+    const filtered = await suppressNativeDuplicates({
+      database: createNativeDatabase({ [SAME_ACCOUNT_CALENDAR_ID]: [NATIVE_ROW] }),
+      destination: {
+        ...INGESTED_OVER_WINDOW,
+        ingestWindowEnd: null,
+        ingestWindowRecordedAt: null,
+        ingestWindowStart: null,
+      },
+      events: [createLocalEvent({})],
+      localReadWindow: WINDOW,
+      sameAccountCalendars: [INGESTED_SAME_ACCOUNT_CALENDAR],
+    });
+
+    expect(filtered.suppressedCount).toBe(1);
+  });
+});
+
+describe("readSameAccountCalendars", () => {
+  const COVERAGE = {
+    ingestFutureRange: "2_years",
+    ingestHistoricRange: "1_month",
+    ingestWindowEnd: WINDOW.timeMax,
+    ingestWindowRecordedAt: new Date("2026-01-01T00:05:00.000Z"),
+    ingestWindowStart: WINDOW.timeMin,
+  };
+
+  const createAccountDatabase = (calendarIds: string[], wheres: unknown[] = []): BunSQLClient => {
+    const chain = {
+      from: () => chain,
+      where: (condition: unknown) => {
+        wheres.push(condition);
+        return Promise.resolve(calendarIds.map((calendarId) => ({ calendarId, ...COVERAGE })));
+      },
+    };
+    return { select: () => chain } as unknown as BunSQLClient;
+  };
+
+  const QUERY = {
+    accountId: ACCOUNT_ID,
+    calendarId: DESTINATION_CALENDAR_ID,
+    provider: "google",
+    sourceCalendarIds: [SOURCE_CALENDAR_ID],
+  };
+
+  it("returns the account's other calendars under the destination's provider", async () => {
+    const calendars = await readSameAccountCalendars(
+      createAccountDatabase([SAME_ACCOUNT_CALENDAR_ID]),
+      QUERY,
+    );
+
+    expect(calendars).toEqual([
+      { calendarId: SAME_ACCOUNT_CALENDAR_ID, provider: "google", ...COVERAGE },
+    ]);
+  });
+
+  it("leaves out the destination and every calendar it mirrors from", async () => {
+    const calendars = await readSameAccountCalendars(
+      createAccountDatabase([
+        DESTINATION_CALENDAR_ID,
+        SOURCE_CALENDAR_ID,
+        SAME_ACCOUNT_CALENDAR_ID,
+      ]),
+      QUERY,
+    );
+
+    expect(calendars.map((calendar) => calendar.calendarId)).toEqual([SAME_ACCOUNT_CALENDAR_ID]);
+  });
+
+  it("reads only the destination's own account", async () => {
+    const wheres: unknown[] = [];
+
+    await readSameAccountCalendars(createAccountDatabase([], wheres), QUERY);
+
+    expect(wheres).toHaveLength(1);
+    expect(mentions(wheres[0], ACCOUNT_ID)).toBe(true);
+  });
+});
+
 describe("a destination whose ingest never reached as far back as its sources", () => {
   beforeEach(() => {
     vi.setSystemTime(new Date("2026-07-01T01:00:00.000Z"));
@@ -307,7 +482,7 @@ describe("a destination whose ingest never reached as far back as its sources", 
     timeMin: new Date("2026-01-01T00:00:00.000Z"),
   };
 
-  const INGESTED_FROM_JUNE: NativeDuplicateDestination = {
+  const INGESTED_FROM_JUNE: NativeCopyCalendar = {
     calendarId: DESTINATION_CALENDAR_ID,
     ingestFutureRange: "2_years",
     ingestHistoricRange: "1_month",
@@ -317,11 +492,6 @@ describe("a destination whose ingest never reached as far back as its sources", 
     provider: "caldav",
   };
 
-  /*
-   * A narrowing ingest window never prunes a recurring master, so the destination still
-   * stores this one at slots its ingest stopped reading months ago — among them the
-   * instance it has since detached and moved, whose override row was never fetched.
-   */
   const STALE_NATIVE_MASTER: NativeEventStateRow = {
     endTime: new Date("2026-01-07T10:00:00.000Z"),
     exceptionDates: null,
@@ -348,12 +518,13 @@ describe("a destination whose ingest never reached as far back as its sources", 
     startTime: new Date("2026-07-08T09:00:00.000Z"),
   });
 
-  const filterAgainstStaleMaster = (destination: NativeDuplicateDestination) =>
+  const filterAgainstStaleMaster = (destination: NativeCopyCalendar) =>
     suppressNativeDuplicates({
       database: createNativeDatabase({ [DESTINATION_CALENDAR_ID]: [STALE_NATIVE_MASTER] }),
       destination,
       events: [UNCOVERED_OCCURRENCE, COVERED_OCCURRENCE],
       localReadWindow: YEAR_LONG_READ_WINDOW,
+      sameAccountCalendars: [],
     });
 
   it("keeps the mirror of a slot its own ingest never verified", async () => {
@@ -363,13 +534,6 @@ describe("a destination whose ingest never reached as far back as its sources", 
     expect(filtered.suppressedCount).toBe(1);
   });
 
-  /*
-   * The clamp bounds the window, not the expansion: a master straddling the coverage's start
-   * is walked from a duration before it, so its first slot lands under the very coverage the
-   * clamp verified. The destination detached that instance and moved it out of its ingest
-   * window months ago, so the override row was never fetched and nothing here contradicts
-   * the master — the leak the clamp exists to close, at its lower edge.
-   */
   const STRADDLING_NATIVE_MASTER: NativeEventStateRow = {
     endTime: new Date("2026-06-01T02:00:00.000Z"),
     exceptionDates: null,
@@ -404,6 +568,7 @@ describe("a destination whose ingest never reached as far back as its sources", 
       destination: INGESTED_FROM_JUNE,
       events: [STRADDLING_OCCURRENCE, COVERED_STRADDLING_OCCURRENCE],
       localReadWindow: YEAR_LONG_READ_WINDOW,
+      sameAccountCalendars: [],
     });
 
     expect(filtered.events).toEqual([STRADDLING_OCCURRENCE]);
@@ -442,16 +607,6 @@ describe("a destination whose ingest never reached as far back as its sources", 
   });
 });
 
-/*
- * An OAuth calendar records coverage only on the full sync its sync-token rotation forces,
- * and a CalDAV one whenever the day-anchored window rolls, so a recorded window that has
- * stopped advancing is a destination whose ingest has stopped landing. Nothing prunes
- * event_states, so its rows outlive the native copies the user has deleted since — and
- * suppressing from them retires the mirror of a meeting that is now on neither calendar.
- * Each provider is held to its own cadence: the week an OAuth rotation is allowed to take
- * is a fortnight of missed day-rolls on the only destinations that store recurring masters,
- * where one frozen row goes on claiming every slot its rule expands to.
- */
 describe("a destination whose ingest has stopped recording coverage", () => {
   const OAUTH_PROVIDER_IDS = getOAuthProviders().map((provider) => provider.id);
   const CALDAV_PROVIDER_IDS = getCalDAVProviders().map((provider) => provider.id);
@@ -459,7 +614,7 @@ describe("a destination whose ingest has stopped recording coverage", () => {
 
   const RECORDED_AT = new Date("2026-01-02T00:00:00.000Z");
 
-  const wedgedSince = (provider: string): NativeDuplicateDestination => ({
+  const wedgedSince = (provider: string): NativeCopyCalendar => ({
     calendarId: DESTINATION_CALENDAR_ID,
     ingestFutureRange: "2_years",
     ingestHistoricRange: "1_month",
@@ -503,6 +658,7 @@ describe("a destination whose ingest has stopped recording coverage", () => {
       destination: wedgedSince(provider),
       events: [INVITED_OCCURRENCE],
       localReadWindow: READ_WINDOW,
+      sameAccountCalendars: [],
     });
   };
 
@@ -568,10 +724,6 @@ describe("a destination whose ingest has stopped recording coverage", () => {
     },
   );
 
-  /*
-   * The week an OAuth rotation may take is thirteen day-rolls a CalDAV ingest has missed, and
-   * its stored masters keep claiming every slot their rules expand to for the whole of it.
-   */
   it.each(CALDAV_PROVIDER_IDS)(
     "keeps mirroring for a %s destination wedged for an OAuth rotation's worth of days",
     async (provider) => {
@@ -582,11 +734,6 @@ describe("a destination whose ingest has stopped recording coverage", () => {
     },
   );
 
-  /*
-   * A hardcoded id list cannot classify a provider registered after it was written, and the
-   * cost of misclassifying one is silent: the destination reads as stale on every steady-state
-   * run, suppresses nothing, and reports the same all-zero count as a healthy one.
-   */
   it("holds a provider the registry newly calls OAuth to the rotation's tolerance", async () => {
     const filtered = await filterAt(registryMocks.newlyRegisteredOAuthProviderId, wedgedFor(13));
 
