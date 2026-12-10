@@ -384,11 +384,6 @@ const resolveSeriesTimeZones = (
   return { expansionTimeZone: timeZone, seriesTimeZone: timeZone };
 };
 
-/*
- * The expansion opens this far before the window so an occurrence already running at its
- * start is still reached. A rule-level DURATION is nominal, so a whole day covers the
- * longest wall-clock span it can name.
- */
 const getRecurrenceWindowLookbackMilliseconds = (
   master: Pick<SyncableEvent, "endTime" | "recurrenceDuration" | "startTime">,
 ): number => {

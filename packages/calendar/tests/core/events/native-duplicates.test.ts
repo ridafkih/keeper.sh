@@ -18,10 +18,6 @@ const WINDOW: SyncWindow = {
   timeMin: new Date("2026-01-01T00:00:00.000Z"),
 };
 
-/*
- * Spans the 8 March 2026 spring-forward transition, on either side of which the same
- * wall time names a different instant.
- */
 const DAYLIGHT_WINDOW: SyncWindow = {
   timeMax: new Date("2026-04-01T00:00:00.000Z"),
   timeMin: new Date("2026-02-01T00:00:00.000Z"),
@@ -68,11 +64,6 @@ type NativeQueryResult = Promise<NativeEventStateRow[]> & {
   orderBy: () => NativeQueryResult;
 };
 
-/*
- * The stub answers event_states alone and offers no innerJoin: joining calendars is what
- * pulls in the destination's own outbound-sync exclusions, which a native copy must never
- * be filtered by. A join attempt fails here instead of silently narrowing the index.
- */
 const createNativeDatabase = (
   rows: NativeEventStateRow[],
   wheres: unknown[] = [],
@@ -137,7 +128,7 @@ const materializeSource = (
 const occurrenceStarts = (events: MaterializedSyncableEvent[]): string[] =>
   events.map((event) => event.startTime.toISOString());
 
-const mentions = (condition: unknown, needle: string): boolean => {
+const mentions = (condition: unknown, needle: Date | string): boolean => {
   const visited = new WeakSet<object>();
 
   const walk = (node: unknown): boolean => {
@@ -191,11 +182,6 @@ describe("a one-off event both calendars were invited to", () => {
     expect(result.suppressedCount).toBe(0);
   });
 
-  /*
-   * Truncated, never rounded: a copy the provider stored past the half second still names
-   * the second the other copy sits in, and rounding it up would land the two on different
-   * keys — the whole second of skew this granularity exists to absorb.
-   */
   it.each([
     { milliseconds: "250", name: "short of the half second" },
     { milliseconds: "750", name: "past the half second" },
@@ -211,10 +197,6 @@ describe("a one-off event both calendars were invited to", () => {
     expect(result.suppressedCount).toBe(1);
   });
 
-  /*
-   * A stored row is the destination's own proof it fetched that copy, whichever side of the
-   * window's start the copy opens on.
-   */
   it("suppresses a copy that was already running when the window opened", async () => {
     const overnight = {
       endTime: new Date("2026-01-01T02:00:00.000Z"),
@@ -367,12 +349,147 @@ describe("a recurring series both calendars were invited to", () => {
   });
 });
 
-/*
- * Both copies expand their own rule, so the index only lines up with the source's
- * occurrences while the native rows carry everything that decides how the destination's
- * expansion runs. Across a daylight transition the zone and the all-day flag each move
- * every later occurrence by an hour, which is a whole-second difference the key sees.
- */
+const toEndTime = (startTime: Date): Date => new Date(startTime.getTime() + 60 * 60 * 1000);
+
+describe("a meeting whose copies carry per-occurrence Outlook identifiers", () => {
+  const GLOBAL_OBJECT_ID_PREFIX = "040000008200E00074C5B7101A82E008";
+  const GLOBAL_OBJECT_ID_REMAINDER = "A0B1C2D3E4F5DA01000000000000000010000000112233445566778899AABBCCDDEEFF00";
+  const SERIES_UID = `${GLOBAL_OBJECT_ID_PREFIX}00000000${GLOBAL_OBJECT_ID_REMAINDER}`;
+  const WEEKLY_STARTS = [
+    new Date("2026-01-05T09:00:00.000Z"),
+    new Date("2026-01-12T09:00:00.000Z"),
+    new Date("2026-01-19T09:00:00.000Z"),
+  ];
+  const MOVED_START = new Date("2026-01-13T15:00:00.000Z");
+
+  const toOccurrenceUid = (originalStart: Date): string => {
+    const year = originalStart.getUTCFullYear().toString(16).padStart(4, "0");
+    const month = (originalStart.getUTCMonth() + 1).toString(16).padStart(2, "0");
+    const day = originalStart.getUTCDate().toString(16).padStart(2, "0");
+    return `${GLOBAL_OBJECT_ID_PREFIX}${year}${month}${day}${GLOBAL_OBJECT_ID_REMAINDER}`.toUpperCase();
+  };
+
+  const createOutlookRows = (starts: Date[] = WEEKLY_STARTS): NativeEventStateRow[] =>
+    starts.map((startTime, position) => createNativeRow({
+      endTime: toEndTime(startTime),
+      id: `native-state-${position}`,
+      sourceEventUid: toOccurrenceUid(WEEKLY_STARTS[position] ?? startTime),
+      startTime,
+    }));
+
+  const createGoogleRows = (starts: Date[] = WEEKLY_STARTS): NativeEventStateRow[] =>
+    starts.map((startTime, position) => createNativeRow({
+      endTime: toEndTime(startTime),
+      id: `native-state-${position}`,
+      sourceEventUid: SERIES_UID,
+      startTime,
+    }));
+
+  const createGoogleOccurrences = (starts: Date[] = WEEKLY_STARTS): MaterializedSyncableEvent[] =>
+    starts.map((startTime, position) => createSourceOccurrence({
+      endTime: toEndTime(startTime),
+      eventStateId: `source-state-${position}`,
+      id: `source-state-${position}`,
+      sourceEventUid: SERIES_UID,
+      startTime,
+    }));
+
+  const createOutlookOccurrences = (starts: Date[] = WEEKLY_STARTS): MaterializedSyncableEvent[] =>
+    starts.map((startTime, position) => createSourceOccurrence({
+      endTime: toEndTime(startTime),
+      eventStateId: `source-state-${position}`,
+      id: `source-state-${position}`,
+      sourceEventUid: toOccurrenceUid(WEEKLY_STARTS[position] ?? startTime),
+      startTime,
+    }));
+
+  it("suppresses a single meeting Outlook and Google both hold", async () => {
+    const index = await buildIndex([createNativeRow({ sourceEventUid: SERIES_UID.toLowerCase() })]);
+
+    const result = filterNativeDuplicateOccurrences(
+      [createSourceOccurrence({ sourceEventUid: SERIES_UID })],
+      index,
+    );
+
+    expect(result.events).toEqual([]);
+    expect(result.suppressedCount).toBe(1);
+  });
+
+  it("suppresses every Google occurrence an Outlook destination holds natively", async () => {
+    const index = await buildIndex(createOutlookRows());
+
+    const result = filterNativeDuplicateOccurrences(createGoogleOccurrences(), index);
+
+    expect(result.events).toEqual([]);
+    expect(result.suppressedCount).toBe(3);
+  });
+
+  it("suppresses every Outlook occurrence a Google destination holds natively", async () => {
+    const index = await buildIndex(createGoogleRows());
+
+    const result = filterNativeDuplicateOccurrences(createOutlookOccurrences(), index);
+
+    expect(result.events).toEqual([]);
+    expect(result.suppressedCount).toBe(3);
+  });
+
+  it("suppresses an exception both copies moved to the same time", async () => {
+    const movedStarts = [WEEKLY_STARTS[0], MOVED_START, WEEKLY_STARTS[2]] as Date[];
+    const index = await buildIndex(createOutlookRows(movedStarts));
+
+    const result = filterNativeDuplicateOccurrences(createGoogleOccurrences(movedStarts), index);
+
+    expect(result.events).toEqual([]);
+    expect(result.suppressedCount).toBe(3);
+  });
+
+  it("pushes the occurrence only the destination moved", async () => {
+    const movedStarts = [WEEKLY_STARTS[0], MOVED_START, WEEKLY_STARTS[2]] as Date[];
+    const index = await buildIndex(createOutlookRows(movedStarts));
+
+    const result = filterNativeDuplicateOccurrences(createGoogleOccurrences(), index);
+
+    expect(occurrenceStarts(result.events)).toEqual(["2026-01-12T09:00:00.000Z"]);
+    expect(result.suppressedCount).toBe(2);
+  });
+
+  it("pushes the occurrence the destination no longer holds", async () => {
+    const remainingStarts = [WEEKLY_STARTS[0], WEEKLY_STARTS[2]] as Date[];
+    const index = await buildIndex([
+      createNativeRow({
+        endTime: toEndTime(remainingStarts[0] as Date),
+        id: "native-state-0",
+        sourceEventUid: toOccurrenceUid(remainingStarts[0] as Date),
+        startTime: remainingStarts[0],
+      }),
+      createNativeRow({
+        endTime: toEndTime(remainingStarts[1] as Date),
+        id: "native-state-2",
+        sourceEventUid: toOccurrenceUid(remainingStarts[1] as Date),
+        startTime: remainingStarts[1],
+      }),
+    ]);
+
+    const result = filterNativeDuplicateOccurrences(createGoogleOccurrences(), index);
+
+    expect(occurrenceStarts(result.events)).toEqual(["2026-01-12T09:00:00.000Z"]);
+    expect(result.suppressedCount).toBe(2);
+  });
+
+  it("pushes an occurrence of another series that shares the same time", async () => {
+    const otherSeriesUid = SERIES_UID.replace("1122", "9988");
+    const index = await buildIndex(createOutlookRows());
+
+    const result = filterNativeDuplicateOccurrences(
+      [createSourceOccurrence({ sourceEventUid: otherSeriesUid })],
+      index,
+    );
+
+    expect(result.events).toHaveLength(1);
+    expect(result.suppressedCount).toBe(0);
+  });
+});
+
 describe("a native series stored in a zone that observes daylight saving", () => {
   it("suppresses the occurrences that hold their wall time across the transition", async () => {
     const zoned = {
@@ -431,10 +548,6 @@ describe("a native series stored in a zone that observes daylight saving", () =>
 });
 
 describe("native data that must never suppress a mirror", () => {
-  /*
-   * A weekly series whose last slot inside the window sits two hours below its end, so a
-   * reference re-anchored forward off that slot lands past the window entirely.
-   */
   const UPPER_EDGE_SERIES = {
     endTime: new Date("2026-01-03T23:00:00.000Z"),
     startTime: new Date("2026-01-03T22:00:00.000Z"),
@@ -550,11 +663,6 @@ describe("native data that must never suppress a mirror", () => {
     expect(result.suppressedCount).toBe(0);
   });
 
-  /*
-   * A provider that rounds or re-anchors RECURRENCE-ID leaves an override whose slot the
-   * master's expansion never names, so the moved instance is emitted at its new time while
-   * the original slot stays in the expansion — the phantom the destination has vacated.
-   */
   it.each([
     {
       name: "rounded to a different sub-second value",
@@ -584,12 +692,6 @@ describe("native data that must never suppress a mirror", () => {
     expect(result.suppressedCount).toBe(0);
   });
 
-  /*
-   * A reference landing inside the interval below the first slot the index admits is still
-   * within reach of it: nothing separates a provider that rounded this one off the slot the
-   * window opens over from one that re-anchored it off the admitted slot above, and taking
-   * the second guess would leave the index claiming an instant the destination has vacated.
-   */
   it("withholds a series whose unplaceable override sits just below the first admitted slot", async () => {
     const overnight = {
       endTime: new Date("2026-01-01T01:00:00.000Z"),
@@ -617,12 +719,6 @@ describe("native data that must never suppress a mirror", () => {
     expect(result.suppressedCount).toBe(0);
   });
 
-  /*
-   * The index admits no slot below the window's start, so a reference that lands a whole
-   * interval below the first one it does admit can have vacated none of them: whichever slot
-   * the destination detached there is one nothing in the index claims, and withholding the
-   * series would cost every in-window occurrence it answers for.
-   */
   it("keeps indexing a series whose unplaceable override sits below every slot it admits", async () => {
     const overnight = {
       endTime: new Date("2026-01-01T02:00:00.000Z"),
@@ -649,11 +745,6 @@ describe("native data that must never suppress a mirror", () => {
     expect(result.suppressedCount).toBe(4);
   });
 
-  /*
-   * The same mis-anchoring at the window's upper edge, where it costs the most: the slot the
-   * reference was meant to vacate stays below timeMax and is therefore indexed, so the copy
-   * the destination declined or moved is the very occurrence suppression would hide.
-   */
   it.each([
     {
       name: "declined date re-anchored past the window's end",
@@ -698,11 +789,6 @@ describe("native data that must never suppress a mirror", () => {
     expect(result.suppressedCount).toBe(0);
   });
 
-  /*
-   * The occurrence the window stops short of is still one the rule produces, so a date
-   * declining it is placed rather than mis-anchored, and every slot the window does cover
-   * keeps answering for the destination.
-   */
   it("keeps indexing a series whose declined date lands on the first slot past the window", async () => {
     const closing = {
       endTime: new Date("2026-01-30T10:00:00.000Z"),
@@ -728,11 +814,6 @@ describe("native data that must never suppress a mirror", () => {
     expect(result.suppressedCount).toBe(2);
   });
 
-  /*
-   * The mirror image of the floor: the slot that date is an hour off is one the window falls
-   * short of, so the index never claimed it, and no slot the index does claim sits within a
-   * day of where the date landed.
-   */
   it("keeps indexing a series whose declined date sits an hour off the slot past the window", async () => {
     const closing = {
       endTime: new Date("2026-01-30T10:00:00.000Z"),
@@ -755,14 +836,6 @@ describe("native data that must never suppress a mirror", () => {
     expect(result.suppressedCount).toBe(2);
   });
 
-  /*
-   * A declined date a whole interval out lands past where the masters are expanded, so the
-   * slot it names is one the expansion cannot show — but the stretch a re-anchored reference
-   * could have reached still covers it, since that stretch opens an interval past the last
-   * slot. Only the expansion's own ceiling separates the two: beyond it a date is taken as
-   * declining an occurrence the window falls short of, never as a reference mis-anchored off
-   * a slot inside it, because no indexed slot sits within a day of where this one landed.
-   */
   it("keeps indexing a series whose declined date lands an interval past the window", async () => {
     const index = await buildIndex([createNativeRow({
       exceptionDates: JSON.stringify([{ date: new Date("2026-02-02T09:00:00.000Z") }]),
@@ -786,14 +859,6 @@ describe("native data that must never suppress a mirror", () => {
     expect(result.suppressedCount).toBe(4);
   });
 
-  /*
-   * The window's start is the destination's verified coverage, and the expansion opens a
-   * duration before it. A slot the rule produces in that band is an inference no row backs:
-   * an instance the destination detached and moved clear of its own ingest window was never
-   * written to event_states, so nothing contradicts the master still naming the slot it
-   * vacated — and unlike a mis-anchored reference, an absent row leaves no claim to withhold
-   * the series on. Only slots the window itself covers can answer for the destination.
-   */
   it("never indexes a slot the expansion reaches below the window", async () => {
     const overnight = {
       endTime: new Date("2026-01-01T02:00:00.000Z"),
@@ -890,11 +955,6 @@ describe("native data that must never suppress a mirror", () => {
     expect(result.suppressedCount).toBe(0);
   });
 
-  /*
-   * A withheld series is the whole cost of the row that caused it: the destination holds
-   * hundreds of native series, and one provider-mangled row must not stop the index from
-   * answering for any of the others.
-   */
   it.each([
     {
       name: "stored as two masters",
@@ -969,11 +1029,6 @@ describe("native data that must never suppress a mirror", () => {
     expect(result.suppressedCount).toBe(3);
   });
 
-  /*
-   * The lookback a mis-anchored reference is measured against belongs to its own series. A
-   * longer series sharing the calendar reaches further back for its own sake, but it adds no
-   * stretch in which this one's expansion has a slot to be displaced from.
-   */
   it("measures an unplaceable reference against its own series' lookback", async () => {
     const overnight = {
       endTime: new Date("2026-01-03T02:00:00.000Z"),
@@ -1023,11 +1078,6 @@ describe("native data that must never suppress a mirror", () => {
     expect(result.suppressedCount).toBe(4);
   });
 
-  /*
-   * A rule shortened by COUNT or UNTIL leaves the declined dates of the occurrences it no
-   * longer reaches behind it. One naming a position the rule never produces cannot be the
-   * twin of a slot that is indexed, so the series keeps answering for the slots it holds.
-   */
   it("keeps indexing a series whose declined date sits past the last slot its rule produces", async () => {
     const shortened = { count: 2, frequency: "WEEKLY" } as const;
     const index = await buildIndex([createNativeRow({
@@ -1137,6 +1187,19 @@ describe("the native event_states read", () => {
 
     expect(wheres).toHaveLength(1);
     expect(mentions(wheres[0], DESTINATION_CALENDAR_ID)).toBe(true);
+  });
+
+  it("bounds the read by both ends of the window", async () => {
+    const wheres: unknown[] = [];
+
+    await getNativeOccurrenceIndex(
+      createNativeDatabase([], wheres),
+      DESTINATION_CALENDAR_ID,
+      WINDOW,
+    );
+
+    expect(mentions(wheres[0], WINDOW.timeMin)).toBe(true);
+    expect(mentions(wheres[0], WINDOW.timeMax)).toBe(true);
   });
 
   it("never applies the destination's own outbound sync exclusions", async () => {
