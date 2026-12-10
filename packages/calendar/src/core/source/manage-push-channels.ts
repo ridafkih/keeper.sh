@@ -1,5 +1,6 @@
 import { allSettledWithConcurrency } from "../utils/concurrency";
 import { buildCalendarBackoffState } from "../utils/calendar-backoff";
+import { readProviderThrottle } from "../utils/provider-throttle";
 import { hashPushSecret } from "./push-secret";
 import {
   isPushChannelGoneError,
@@ -18,7 +19,6 @@ import type {
   SourcePushRegistrar,
   StoredPushChannel,
 } from "./push-channel";
-import type { Plan } from "@keeper.sh/data-schemas";
 import type { calendarPushChannelsTable } from "@keeper.sh/database/schema";
 
 type NewPushChannel = typeof calendarPushChannelsTable.$inferInsert;
@@ -50,7 +50,6 @@ interface ManagePushChannelsDependencies {
   readChannel: (channelId: string) => Promise<StoredPushChannel | null>;
   recordError: (error: unknown, slug: string) => void;
   releaseLock: (key: string) => Promise<void>;
-  resolvePlan: (userId: string) => Promise<Plan>;
   resolveRegistrar: (provider: string) => SourcePushRegistrar | null;
   selectChannels: () => Promise<StoredPushChannel[]>;
   selectEligibleCalendars: () => Promise<EligibleSourceCalendar[]>;
@@ -61,12 +60,10 @@ interface ManagePushChannelsDependencies {
 
 const PUSH_PLAN_SKIP_REASONS = [
   "existing-channel",
-  "free-plan",
   "missing-external-calendar-id",
   "missing-provider-account-id",
   "needs-reauthentication",
   "not-pull",
-  "plan-unresolved",
   "unsupported-provider",
 ] as const satisfies readonly PushPlanSkipReason[];
 
@@ -77,7 +74,6 @@ interface ManageCounters {
   failed: number;
   lockContention: number;
   orphanSuspected: number;
-  planErrors: number;
   registered: number;
   renewed: number;
   skipped: Record<PushPlanSkipReason, number>;
@@ -85,12 +81,10 @@ interface ManageCounters {
 
 const createSkipCounters = (): Record<PushPlanSkipReason, number> => ({
   "existing-channel": 0,
-  "free-plan": 0,
   "missing-external-calendar-id": 0,
   "missing-provider-account-id": 0,
   "needs-reauthentication": 0,
   "not-pull": 0,
-  "plan-unresolved": 0,
   "unsupported-provider": 0,
 });
 
@@ -111,7 +105,6 @@ const createCounters = (): ManageCounters => ({
   failed: 0,
   lockContention: 0,
   orphanSuspected: 0,
-  planErrors: 0,
   registered: 0,
   renewed: 0,
   skipped: createSkipCounters(),
@@ -190,11 +183,23 @@ const buildActivationUpdates = (
   ...(secretHash !== null && { secretHash }),
 });
 
+const THROTTLED_RETRY_FALLBACK_MS = 60_000;
+
 const applyBackoff = async (
   channel: StoredPushChannel,
   dependencies: ManagePushChannelsDependencies,
   finalState: string,
+  error: unknown,
 ): Promise<void> => {
+  const throttle = readProviderThrottle(error);
+  if (throttle) {
+    const retryAfterMs = throttle.retryAfterMs ?? THROTTLED_RETRY_FALLBACK_MS;
+    await dependencies.updateChannel(channel.id, {
+      nextAttemptAt: new Date(dependencies.now().getTime() + retryAfterMs),
+      state: finalState,
+    });
+    return;
+  }
   const backoff = buildCalendarBackoffState(channel.failureCount, dependencies.now());
   await dependencies.updateChannel(channel.id, {
     failureCount: backoff.failureCount,
@@ -282,7 +287,7 @@ const runRegisterAction = async (
     counters.registered += 1;
   } catch (error) {
     dependencies.recordError(error, "webhook-registration-failed");
-    await applyBackoff(channel, dependencies, "registering");
+    await applyBackoff(channel, dependencies, "registering", error);
     counters.failed += 1;
   }
 };
@@ -381,7 +386,7 @@ const runRenewAction = async (
 
   if (attempt.kind === "failed") {
     dependencies.recordError(attempt.error, "webhook-renewal-failed");
-    await applyBackoff(channel, dependencies, "degraded");
+    await applyBackoff(channel, dependencies, "degraded", attempt.error);
     counters.failed += 1;
     return;
   }
@@ -434,12 +439,12 @@ const runDeregisterAction = async (
     counters.deregistered += 1;
   } catch (error) {
     dependencies.recordError(error, "webhook-deregistration-failed");
-    if (channel.failureCount + 1 >= MAX_DEREGISTER_ATTEMPTS) {
+    if (!readProviderThrottle(error) && channel.failureCount + 1 >= MAX_DEREGISTER_ATTEMPTS) {
       await dependencies.updateChannel(channel.id, { state: "failed" });
       counters.failed += 1;
       return;
     }
-    await applyBackoff(channel, dependencies, channel.state);
+    await applyBackoff(channel, dependencies, channel.state, error);
   }
 };
 
@@ -675,18 +680,13 @@ const runManagePushChannels = async (
 
     observeInventory(calendars, channels, dependencies);
 
-    const actions = await planPushChannelActions({
+    const actions = planPushChannelActions({
       calendars,
       channels,
       now: dependencies.now(),
       onCalendarSkipped: (_calendar, reason) => {
         counters.skipped[reason] = (counters.skipped[reason] ?? 0) + 1;
       },
-      onPlanError: (_userId, error) => {
-        counters.planErrors += 1;
-        dependencies.recordError(error, "webhook-plan-unresolvable");
-      },
-      resolvePlan: dependencies.resolvePlan,
       webhookPublicUrl: dependencies.webhookPublicUrl,
     });
 
@@ -711,7 +711,6 @@ const runManagePushChannels = async (
       "push_channel.failed_count": counters.failed,
       "push_channel.lock_contention": counters.lockContention,
       "push_channel.orphan_suspected": counters.orphanSuspected,
-      "push_channel.plan_error_count": counters.planErrors,
       "push_channel.registered_count": counters.registered,
       "push_channel.renewed_count": counters.renewed,
       ...toSkipFields(counters.skipped),

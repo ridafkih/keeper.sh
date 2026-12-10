@@ -17,7 +17,8 @@ vi.mock("../../../src/env", () => ({
   default: { ENCRYPTION_KEY: "test-key" },
 }));
 
-vi.mock("tsdav", () => ({
+vi.mock("tsdav", async (importOriginal) => ({
+  ...await importOriginal<object>(),
   createDAVClient: vi.fn(() => ({
     createCalendarObject: createCalendarObjectMock,
     deleteCalendarObject: vi.fn(),
@@ -85,7 +86,7 @@ describe("updating an event to a range that covers no interval", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     updateCalendarObjectMock.mockReset();
-    updateCalendarObjectMock.mockResolvedValue({});
+    updateCalendarObjectMock.mockResolvedValue(new Response(null, { status: 204 }));
     fetchCalendarObjectsMock.mockReset();
     fetchCalendarObjectsMock.mockResolvedValue([{ data: EXISTING_ICS, url: "url" }]);
   });
@@ -109,7 +110,7 @@ describe("updating an event to a range that covers no interval", () => {
     })));
     vi.stubGlobal("fetch", fetchMock);
 
-    const result = await updateOutlookEvent("token", "uid", INVERTED);
+    const result = await updateOutlookEvent("token", { sourceEventId: null, sourceEventUid: "uid" }, INVERTED);
     const { end, start } = readPatchRange(fetchMock);
 
     expect(result.success).toBe(true);

@@ -29,21 +29,31 @@ export const formatTimeUntil = (date: Date): string => {
   return `${prefix}${days}d${suffix}`;
 };
 
-export const isEventPast = (endTime: Date): boolean =>
-  endTime.getTime() < Date.now();
+export const isEventPast = (endTime: Date, nowMs = Date.now()): boolean =>
+  endTime.getTime() < nowMs;
 
 const resolvePeriod = (hours: number): string => {
   if (hours >= 12) return "PM";
   return "AM";
 };
 
-export const formatTime = (date: Date): string => {
+export const formatClock = (date: Date): string => {
   const hours = date.getHours();
   const minutes = date.getMinutes();
-  const period = resolvePeriod(hours);
   const displayHours = hours % 12 || 12;
 
-  return `${displayHours}:${minutes.toString().padStart(2, "0")} ${period}`;
+  return `${displayHours}:${minutes.toString().padStart(2, "0")}`;
+};
+
+export const formatTime = (date: Date): string =>
+  `${formatClock(date)} ${resolvePeriod(date.getHours())}`;
+
+// The start's period is dropped when both ends share it, e.g. "9:00 – 10:00 AM".
+export const formatTimeRange = (start: Date, end: Date): string => {
+  const samePeriod = resolvePeriod(start.getHours()) === resolvePeriod(end.getHours());
+  const startLabel = samePeriod ? formatClock(start) : formatTime(start);
+
+  return `${startLabel} – ${formatTime(end)}`;
 };
 
 export const formatDate = (date: string | Date): string =>

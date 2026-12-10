@@ -93,7 +93,9 @@ vi.mock("@keeper.sh/calendar", async (importOriginal) => {
       diagnostics: EVENT_READ_DIAGNOSTICS,
       events: sourceEventsMock(),
     }),
-    getMappedSourceCalendarIds: () => Promise.resolve([SOURCE_CALENDAR_ID]),
+    getEffectiveSourcesForDestination: () => Promise.resolve([
+      { sourceCalendarId: SOURCE_CALENDAR_ID, viaCalendarIds: [] },
+    ]),
     withSourceIngestLocks: (
       database: unknown,
       _ids: string[],
@@ -254,6 +256,7 @@ const runAttempt = async (fixture: AttemptFixture) => {
     destinationCalendarId: DESTINATION_CALENDAR_ID,
     oauthConfig: {} as never,
     plan: "pro" as never,
+    recordFirstSyncs: () => Promise.resolve([]),
     redis: {} as never,
   }, { onSyncEvent: (event) => syncEvents.push(event) });
 

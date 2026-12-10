@@ -9,6 +9,14 @@ export default defineConfig({
     },
   },
   test: {
+    env: {
+      COMMIT_SHA: "test",
+      ENV: "production",
+      VERSION: "test",
+    },
+    deps: {
+      interopDefault: false,
+    },
     globals: true,
     /*
      * Several suites here shell out to a real `bun` subprocess or build a

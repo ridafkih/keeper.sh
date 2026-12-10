@@ -3,7 +3,7 @@ import Calendar from "lucide-react/dist/esm/icons/calendar";
 import LinkIcon from "lucide-react/dist/esm/icons/link";
 import { BackButton } from "@/components/ui/primitives/back-button";
 import { ANALYTICS_EVENTS } from "@/lib/analytics";
-import { PremiumFeatureGate } from "@/components/ui/primitives/upgrade-hint";
+import { PremiumGate } from "@/components/ui/primitives/menu-hint";
 import { useEntitlements, canAddMore } from "@/hooks/use-entitlements";
 import {
   NavigationMenu,
@@ -24,14 +24,14 @@ function ConnectPage() {
   return (
     <div className="flex flex-col gap-1.5">
       <BackButton />
-      <PremiumFeatureGate locked={atLimit} hint="Account limit reached.">
+      <PremiumGate limit="accounts" locked={atLimit} hint="Account limit reached.">
         <NavigationMenu>
           <div data-visitors-event={ANALYTICS_EVENTS.calendar_connect_started} data-visitors-provider="ical">
             <NavigationMenuLinkItem to="/dashboard/connect/ical-link" disabled={atLimit}>
               <NavigationMenuItemIcon>
                 <LinkIcon size={15} />
               </NavigationMenuItemIcon>
-              <NavigationMenuItemLabel>Subscribe to ICS Calendar Feed</NavigationMenuItemLabel>
+              <NavigationMenuItemLabel>Subscribe with a calendar link</NavigationMenuItemLabel>
               <NavigationMenuItemTrailing />
             </NavigationMenuLinkItem>
           </div>
@@ -51,7 +51,7 @@ function ConnectPage() {
               <NavigationMenuItemIcon>
                 <img src="/integrations/icon-outlook.svg" alt="" width={15} height={15} />
               </NavigationMenuItemIcon>
-              <NavigationMenuItemLabel>Connect Outlook</NavigationMenuItemLabel>
+              <NavigationMenuItemLabel>Connect Outlook or Microsoft 365</NavigationMenuItemLabel>
               <NavigationMenuItemTrailing />
             </NavigationMenuLinkItem>
           </div>
@@ -61,15 +61,6 @@ function ConnectPage() {
                 <img src="/integrations/icon-icloud.svg" alt="" width={15} height={15} />
               </NavigationMenuItemIcon>
               <NavigationMenuItemLabel>Connect iCloud</NavigationMenuItemLabel>
-              <NavigationMenuItemTrailing />
-            </NavigationMenuLinkItem>
-          </div>
-          <div data-visitors-event={ANALYTICS_EVENTS.calendar_connect_started} data-visitors-provider="microsoft">
-            <NavigationMenuLinkItem to="/dashboard/connect/microsoft" disabled={atLimit}>
-              <NavigationMenuItemIcon>
-                <img src="/integrations/icon-microsoft-365.svg" alt="" width={15} height={15} />
-              </NavigationMenuItemIcon>
-              <NavigationMenuItemLabel>Connect Microsoft 365</NavigationMenuItemLabel>
               <NavigationMenuItemTrailing />
             </NavigationMenuLinkItem>
           </div>
@@ -89,12 +80,12 @@ function ConnectPage() {
               <NavigationMenuItemIcon>
                 <Calendar size={15} />
               </NavigationMenuItemIcon>
-              <NavigationMenuItemLabel>Connect CalDAV Server</NavigationMenuItemLabel>
+              <NavigationMenuItemLabel>Connect a CalDAV server</NavigationMenuItemLabel>
               <NavigationMenuItemTrailing />
             </NavigationMenuLinkItem>
           </div>
         </NavigationMenu>
-      </PremiumFeatureGate>
+      </PremiumGate>
     </div>
   );
 }

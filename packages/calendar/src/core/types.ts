@@ -5,7 +5,7 @@ import type { RefreshLockStore } from "./oauth/refresh-coordinator";
 
 type AuthType = "oauth" | "caldav" | "none";
 type EventAvailability = "busy" | "free" | "oof" | "workingElsewhere";
-type SourceEventType = "default" | "focusTime" | "outOfOffice" | "workingLocation";
+type SourceEventType = "default" | "focusTime" | "outOfOffice" | "tentative" | "workingLocation";
 
 interface SourcePreferenceOption {
   id: string;
@@ -63,6 +63,7 @@ interface SyncableEvent {
   description?: string;
   location?: string;
   isPrivate?: boolean;
+  remindersDisabled?: boolean;
   calendarId: string;
   calendarName: string | null;
   calendarUrl: string | null;
@@ -85,9 +86,25 @@ interface PushResult {
   echo?: PushEchoComparison;
   error?: string;
   errorType?: string;
+  reason?: string;
   statusCode?: number;
   shouldContinue?: boolean;
   conflictResolved?: boolean;
+  stored?: StoredMirrorState;
+  writeAccessDenied?: boolean;
+}
+
+/*
+ * What a destination actually kept for a mirror it was just sent, read from its own
+ * response. Destinations rewrite fields they will not store as sent (a location filled
+ * in, a description cut short, an availability they cannot represent), so a mirror is
+ * judged against this rather than against what Keeper meant to write.
+ */
+interface StoredMirrorState {
+  availability?: EventAvailability;
+  contentHash?: string;
+  endTime?: Date;
+  startTime?: Date;
 }
 
 interface PushEchoValueLengths {
@@ -123,8 +140,10 @@ interface DeleteResult {
   success: boolean;
   error?: string;
   errorType?: string;
+  reason?: string;
   statusCode?: number;
   shouldContinue?: boolean;
+  writeAccessDenied?: boolean;
 }
 
 interface ProviderThrottleMetrics {
@@ -231,6 +250,7 @@ export type {
   MaterializedSyncableEvent,
   ProviderThrottleMetrics,
   PushEchoComparison,
+  StoredMirrorState,
   PushEchoDivergedLengths,
   PushEchoFieldDivergence,
   PushEchoUncomparableReason,

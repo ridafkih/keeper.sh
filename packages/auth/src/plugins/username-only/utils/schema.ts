@@ -4,7 +4,8 @@ export const schema: BetterAuthPlugin["schema"] = {
   user: {
     fields: {
       username: {
-        required: true,
+        input: false,
+        required: false,
         type: "string",
         unique: true,
       },

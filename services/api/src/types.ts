@@ -5,6 +5,7 @@ type KeeperDatabase = BunSQLDatabase;
 
 interface KeeperEventRangeInput {
   from: Date | string;
+  timeZone?: string;
   to: Date | string;
 }
 
@@ -26,6 +27,7 @@ interface KeeperSource {
   accountIdentifier: string;
   needsReauthentication: boolean;
   includeInIcalFeed: boolean;
+  excludeEventName: boolean;
   unavailableSince: Date | null;
   disabled: boolean;
   providerMissingSince: string | null;
@@ -40,6 +42,8 @@ interface KeeperEvent {
   eventStateId: string | null;
   startTime: string;
   endTime: string;
+  /** Whole-day event: `startTime`/`endTime` are the UTC-midnight day bounds. */
+  isAllDay: boolean;
   title: string | null;
   description: string | null;
   location: string | null;
@@ -160,7 +164,7 @@ interface KeeperApi {
   listSources: (userId: string) => Promise<KeeperSource[]>;
   getEventsInRange: (userId: string, range: KeeperEventRangeInput, filters?: KeeperEventFilters) => Promise<KeeperEvent[]>;
   getEvent: (userId: string, eventId: string) => Promise<KeeperEvent | null>;
-  getEventCount: (userId: string, options?: { from: Date; to: Date }) => Promise<number>;
+  getEventCount: (userId: string, options?: { from: Date; to: Date; timeZone?: string }) => Promise<number>;
   findFreeTime: (
     userId: string,
     range: KeeperEventRangeInput,

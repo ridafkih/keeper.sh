@@ -5,6 +5,8 @@ export interface BlogPostMetadata {
   blurb: string;
   createdAt: string;
   description: string;
+  homepage?: boolean;
+  homepagePin?: boolean;
   image?: string;
   slug?: string;
   tags: string[];
@@ -17,9 +19,16 @@ export interface BlogPostFaqEntry {
   question: string;
 }
 
+export interface ContentImage {
+  height: number;
+  src: string;
+  width: number;
+}
+
 export interface BlogPost {
   content: string;
   faq: BlogPostFaqEntry[];
+  images: ContentImage[];
   metadata: BlogPostMetadata;
   slug: string;
 }

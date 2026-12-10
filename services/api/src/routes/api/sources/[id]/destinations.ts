@@ -1,13 +1,16 @@
 import { calendarsTable } from "@keeper.sh/database/schema";
 import { and, eq } from "drizzle-orm";
 import { withAuth, withWideEvent } from "@/utils/middleware";
+import type { AuthenticatedRouteCallback } from "@/utils/middleware";
 import { database } from "@/context";
 import {
   getDestinationsForSource,
-  setDestinationsForSource,
+  changeDestinationsForSource,
 } from "@/utils/source-destination-mappings";
+import { readCustomizedDestinationIds } from "@/utils/mapping-sync-rules";
 import {
   handleGetSourceDestinationsRoute,
+  handlePatchSourceDestinationsRoute,
   handlePutSourceDestinationsRoute,
 } from "./mapping-routes";
 
@@ -16,6 +19,8 @@ const GET = withWideEvent(
     handleGetSourceDestinationsRoute(
       { params, userId },
       {
+        getCustomizedDestinationIds: (userIdToRead, sourceCalendarId) =>
+          readCustomizedDestinationIds(database, userIdToRead, sourceCalendarId),
         getDestinationsForSource,
         sourceExists: async (userIdToCheck, sourceCalendarId) => {
           const [source] = await database
@@ -36,14 +41,24 @@ const GET = withWideEvent(
   ),
 );
 
-const PUT = withWideEvent(
+const putSourceDestinations: AuthenticatedRouteCallback = async ({ request, params, userId }) => {
+  const payload = await request.json();
+  return handlePutSourceDestinationsRoute(
+    { body: payload, params, userId },
+    { changeDestinationsForSource },
+  );
+};
+
+const PUT = withWideEvent(withAuth(putSourceDestinations));
+
+const PATCH = withWideEvent(
   withAuth(async ({ request, params, userId }) => {
     const payload = await request.json();
-    return handlePutSourceDestinationsRoute(
+    return handlePatchSourceDestinationsRoute(
       { body: payload, params, userId },
-      { setDestinationsForSource },
+      { changeDestinationsForSource },
     );
   }),
 );
 
-export { GET, PUT };
+export { GET, PATCH, PUT, putSourceDestinations };

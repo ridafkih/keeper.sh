@@ -1,13 +1,14 @@
 import {
   materializeRecurrenceEvents,
-  overlapsRepresentableTimeWindow,
   parseStoredRecurrenceForMaterialization,
   REPRESENTABLE_RANGE_SLACK_MS,
+  resolveIsAllDayEvent,
   resolveRepresentableTimeRange,
 } from "@keeper.sh/calendar";
 import type { MaterializedSyncableEvent, SyncableEvent } from "@keeper.sh/calendar";
 
 import type { KeeperEvent, KeeperEventFilters } from "@/types";
+import { overlapsViewerReadWindow } from "./viewer-read-window";
 
 const API_OCCURRENCE_PREFIX = "occurrence";
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -58,6 +59,7 @@ interface KeeperEventProjection {
   endTime: Date;
   eventStateId: string | null;
   id: string;
+  isAllDay: boolean;
   location: string | null;
   startTime: Date;
   title: string | null;
@@ -169,25 +171,31 @@ const toSyncedProjection = (
     description: occurrence.description ?? null,
     eventStateId,
     id,
+    isAllDay: resolveIsAllDayEvent(occurrence),
     location: occurrence.location ?? null,
     title: occurrence.summary || null,
     ...resolveRepresentableTimeRange(occurrence),
   };
 };
 
-const toUserProjection = (row: UserEventRow): KeeperEventProjection => ({
-  calendarId: row.calendarId,
-  description: row.description,
-  eventStateId: null,
-  id: row.id,
-  location: row.location,
-  title: row.title,
-  ...resolveRepresentableTimeRange({
+const toUserProjection = (row: UserEventRow): KeeperEventProjection => {
+  const timeRange = {
     endTime: row.endTime,
     startTime: row.startTime,
     ...(row.isAllDay !== null && { isAllDay: row.isAllDay }),
-  }),
-});
+  };
+
+  return {
+    calendarId: row.calendarId,
+    description: row.description,
+    eventStateId: null,
+    id: row.id,
+    isAllDay: resolveIsAllDayEvent(timeRange),
+    location: row.location,
+    title: row.title,
+    ...resolveRepresentableTimeRange(timeRange),
+  };
+};
 
 const isIncludedByFilters = (
   occurrence: MaterializedSyncableEvent,
@@ -216,6 +224,7 @@ const materializeSyncedEvents = (
   sourceMap: Map<string, SourceInfo>,
   windowStart: Date,
   windowEnd: Date,
+  timeZone?: string,
 ): MaterializedSyncableEvent[] => {
   const events = rows.flatMap((row) => {
     const source = sourceMap.get(row.calendarId);
@@ -233,7 +242,7 @@ const materializeSyncedEvents = (
   });
 
   return occurrences.filter((occurrence) =>
-    overlapsRepresentableTimeWindow(occurrence, windowStart, exclusiveWindowEnd));
+    overlapsViewerReadWindow(occurrence, windowStart, exclusiveWindowEnd, timeZone));
 };
 
 const projectSyncedEvents = (
@@ -242,8 +251,9 @@ const projectSyncedEvents = (
   windowStart: Date,
   windowEnd: Date,
   filters?: KeeperEventFilters,
+  timeZone?: string,
 ): KeeperEventProjection[] =>
-  materializeSyncedEvents(rows, sourceMap, windowStart, windowEnd)
+  materializeSyncedEvents(rows, sourceMap, windowStart, windowEnd, timeZone)
     .filter((occurrence) => isIncludedByFilters(occurrence, filters))
     .map((occurrence) => toSyncedProjection(occurrence));
 
@@ -259,6 +269,7 @@ const toKeeperEvent = (
   endTime: event.endTime.toISOString(),
   eventStateId: event.eventStateId,
   id: event.id,
+  isAllDay: event.isAllDay,
   location: event.location,
   startTime: event.startTime.toISOString(),
   title: event.title,

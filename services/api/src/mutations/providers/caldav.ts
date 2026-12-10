@@ -1,13 +1,14 @@
 import { convertIcsCalendar, generateIcsCalendar, generateIcsEvent } from "ts-ics";
-import type { IcsCalendar, IcsEvent } from "ts-ics";
+import type { IcsCalendar, IcsEvent, IcsTimezone } from "ts-ics";
 import ICAL from "ical.js";
-import { HTTP_STATUS, KEEPER_USER_EVENT_SUFFIX } from "@keeper.sh/constants";
+import { KEEPER_USER_EVENT_SUFFIX } from "@keeper.sh/constants";
 import { decryptPassword } from "@keeper.sh/database";
 import { createSafeFetch } from "@keeper.sh/calendar/safe-fetch";
 import { materializeRecurrenceEvents } from "@keeper.sh/calendar";
 import type { SyncableEvent } from "@keeper.sh/calendar";
+import { assertSuccessfulResponse } from "@keeper.sh/calendar/caldav";
 import { createDigestAwareFetch, resolveAuthMethod } from "@keeper.sh/calendar/digest-fetch";
-import { buildZonedIcsDate, parseIcsEvents } from "@keeper.sh/calendar/ics";
+import { buildVtimezone, buildZonedIcsDate, parseIcsEvents } from "@keeper.sh/calendar/ics";
 import { createDAVClient } from "tsdav";
 import { safeFetchOptions } from "@/utils/safe-fetch-options";
 import type { EventInput, EventUpdateInput, EventActionResult, RsvpStatus } from "@/types";
@@ -82,11 +83,29 @@ const buildIcsEvent = (uid: string, input: EventInput): IcsEvent => {
   return event;
 };
 
-const buildIcsCalendar = (events: IcsEvent[]): IcsCalendar => ({
-  events,
-  prodId: "-//Keeper//Keeper Calendar//EN",
-  version: "2.0",
-});
+const resolveEventTimezones = (events: IcsEvent[]): IcsTimezone[] => {
+  const timezones = new Map<string, IcsTimezone>();
+  for (const { start } of events) {
+    const zone = start?.local?.timezone;
+    if (zone && !timezones.has(zone)) {
+      const timezone = buildVtimezone(zone, start.date);
+      if (timezone) {
+        timezones.set(zone, timezone);
+      }
+    }
+  }
+  return [...timezones.values()];
+};
+
+const buildIcsCalendar = (events: IcsEvent[]): IcsCalendar => {
+  const timezones = resolveEventTimezones(events);
+  return {
+    events,
+    prodId: "-//Keeper//Keeper Calendar//EN",
+    version: "2.0",
+    ...(timezones.length > 0 && { timezones }),
+  };
+};
 
 interface CalDAVEventResult {
   sourceEventUid: string;
@@ -109,17 +128,36 @@ const createCalDAVEvent = async (
     const event = buildIcsEvent(uid, input);
     const icsString = generateIcsCalendar(buildIcsCalendar([event]));
 
-    await client.createCalendarObject({
-      calendar: { url: credentials.calendarUrl },
+    const response = await client.createCalendarObject({
+      calendar: { url: ensureTrailingSlash(credentials.calendarUrl) },
       filename: `${uid}.ics`,
       iCalString: icsString,
     });
+    await assertSuccessfulResponse(response, "create");
 
     return { success: true, sourceEventUid: uid };
   } catch (error) {
     return { success: false, error: extractErrorMessage(error, "CalDAV create failed.") };
   }
 };
+
+const buildUidFilter = (sourceEventUid: string) => [
+  {
+    "comp-filter": {
+      _attributes: { name: "VCALENDAR" },
+      "comp-filter": {
+        _attributes: { name: "VEVENT" },
+        "prop-filter": {
+          _attributes: { name: "UID" },
+          "text-match": {
+            _attributes: { collation: "i;octet" },
+            _text: sourceEventUid,
+          },
+        },
+      },
+    },
+  },
+];
 
 const fetchCalendarObject = async (
   client: Awaited<ReturnType<typeof createDAVClient>>,
@@ -129,17 +167,26 @@ const fetchCalendarObject = async (
   const objectUrl = `${ensureTrailingSlash(calendarUrl)}${sourceEventUid}.ics`;
 
   try {
-    const objects = await client.fetchCalendarObjects({
+    const [object] = await client.fetchCalendarObjects({
       calendar: { url: calendarUrl },
       objectUrls: [objectUrl],
     });
 
-    const [object] = objects;
     if (object?.data) {
       return { url: object.url, data: object.data };
     }
   } catch {
     // Object may not exist at that URL
+  }
+
+  // Objects Keeper.sh did not create live at a server-assigned href, so find them by UID.
+  const [object] = await client.fetchCalendarObjects({
+    calendar: { url: calendarUrl },
+    filters: buildUidFilter(sourceEventUid),
+  });
+
+  if (object?.data) {
+    return { url: object.url, data: object.data };
   }
 
   return null;
@@ -224,12 +271,13 @@ const updateCalDAVEvent = async (
     const updatedCalendar = buildIcsCalendar([updatedEvent]);
     const icsString = generateIcsCalendar(updatedCalendar);
 
-    await client.updateCalendarObject({
+    const response = await client.updateCalendarObject({
       calendarObject: {
         url: existing.url,
         data: icsString,
       },
     });
+    await assertSuccessfulResponse(response, "update");
 
     return { success: true };
   } catch (error) {
@@ -243,22 +291,16 @@ const deleteCalDAVEvent = async (
 ): Promise<EventActionResult> => {
   try {
     const client = await getClient(credentials);
-    const objectUrl = `${ensureTrailingSlash(credentials.calendarUrl)}${sourceEventUid}.ics`;
+    const existing = await fetchCalendarObject(client, credentials.calendarUrl, sourceEventUid);
 
-    try {
-      await client.deleteCalendarObject({
-        calendarObject: { url: objectUrl },
-      });
-    } catch (error) {
-      if (error instanceof Error && "status" in error) {
-        const { status } = error;
-        if (status !== HTTP_STATUS.NOT_FOUND) {
-          throw error;
-        }
-      }
-
-      throw error;
+    if (!existing) {
+      return { success: false, error: "Event not found on CalDAV server." };
     }
+
+    const response = await client.deleteCalendarObject({
+      calendarObject: { url: existing.url },
+    });
+    await assertSuccessfulResponse(response, "delete");
 
     return { success: true };
   } catch (error) {
@@ -448,12 +490,13 @@ const rsvpCalDAVEvent = async (
     }
     const icsString = icalCalendar.toString();
 
-    await client.updateCalendarObject({
+    const response = await client.updateCalendarObject({
       calendarObject: {
         url: existing.url,
         data: icsString,
       },
     });
+    await assertSuccessfulResponse(response, "update");
 
     return { success: true };
   } catch (error) {

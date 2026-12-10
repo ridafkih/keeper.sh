@@ -1,5 +1,6 @@
 import type { MaybePromise } from "bun";
-import { isKeeperMcpEnabledAuth } from "@keeper.sh/auth";
+import { isKeeperMcpEnabledAuth, resolveMissingMcpScope } from "@keeper.sh/auth";
+import { loggedPathFor } from "@keeper.sh/otelemetry/tracing";
 import { ErrorResponse } from "./responses";
 import { apiTokensTable } from "@keeper.sh/database/schema";
 import { isApiToken, hashApiToken } from "./api-tokens";
@@ -9,6 +10,7 @@ import { auth, database, premiumService, redis } from "@/context";
 import { checkAndIncrementApiUsage } from "./api-rate-limit";
 import { context, widelog } from "./logging";
 import { labelFailure } from "./error-labelling";
+import { isFailedResponse } from "./response-outcome";
 
 const MS_PER_DAY = 86_400_000;
 
@@ -31,6 +33,13 @@ const resolveOutcome = (statusCode: number): "success" | "error" => {
     return "error";
   }
   return "success";
+};
+
+const resolveResponseOutcome = (response: Response): "success" | "error" => {
+  if (isFailedResponse(response)) {
+    return "error";
+  }
+  return resolveOutcome(response.status);
 };
 
 const fetchUserPlan = async (userId: string): Promise<"free" | "pro" | null> => {
@@ -96,12 +105,13 @@ const withWideEvent =
     context(async () => {
       const url = new URL(request.url);
       const requestId = request.headers.get("x-request-id") ?? crypto.randomUUID();
-      const operationPath = routePattern ?? url.pathname;
+      const loggedPath = loggedPathFor(url.pathname);
+      const operationPath = routePattern ?? loggedPath;
       widelog.set("operation.name", `${request.method} ${operationPath}`);
       widelog.set("operation.type", "http");
       widelog.set("request.id", requestId);
       widelog.set("http.method", request.method);
-      widelog.set("http.path", url.pathname);
+      widelog.set("http.path", loggedPath);
 
       const userAgent = request.headers.get("user-agent");
       if (userAgent) {
@@ -112,7 +122,7 @@ const withWideEvent =
         return await widelog.time.measure("duration_ms", async () => {
           const response = await handler({ params, request });
           widelog.set("status_code", response.status);
-          widelog.set("outcome", resolveOutcome(response.status));
+          widelog.set("outcome", resolveResponseOutcome(response));
           return response;
         });
       } catch (error) {
@@ -217,6 +227,19 @@ const withV1Auth =
           return ErrorResponse.unauthorized().toResponse();
         }
 
+        widelog.set("auth.mcp_token_version", mcpSession.tokenVersion);
+
+        const missingScope = resolveMissingMcpScope({
+          method: request.method,
+          scopes: mcpSession.scopes,
+          tokenVersion: mcpSession.tokenVersion,
+        });
+
+        if (missingScope) {
+          widelog.set("auth.missing_scope", missingScope);
+          return ErrorResponse.forbidden(`This token is missing the ${missingScope} scope.`).toResponse();
+        }
+
         const { plan } = await enrichWithUserContext(mcpSession.userId);
         const rateLimitResponse = await enforceApiRateLimit(mcpSession.userId, plan);
         if (rateLimitResponse) {
@@ -238,4 +261,4 @@ const withV1Auth =
   };
 
 export { resolveOutcome, withAuth, withV1Auth, withWideEvent };
-export type { RouteHandler };
+export type { AuthenticatedRouteCallback, RouteHandler };

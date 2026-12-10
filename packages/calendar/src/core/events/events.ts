@@ -1,8 +1,6 @@
-import {
-  calendarsTable,
-  eventStatesTable,
-  sourceDestinationMappingsTable,
-} from "@keeper.sh/database/schema";
+import { calendarsTable, eventStatesTable } from "@keeper.sh/database/schema";
+import { resolveSyncRules } from "@keeper.sh/data-schemas";
+import type { SyncRuleOverrides, SyncRules } from "@keeper.sh/data-schemas";
 import { and, asc, eq, gte, inArray, isNotNull, or } from "drizzle-orm";
 import type { BunSQLClient } from "../database-client";
 import type {
@@ -12,6 +10,10 @@ import type {
   SyncableEvent,
 } from "../types";
 import type { SyncWindow } from "../sync/sync-range";
+import {
+  getDestinationSourceChain,
+  getEffectiveSourcesForDestination,
+} from "../sync/effective-sources";
 import { parseStoredRecurrenceForMaterialization } from "./stored-recurrence";
 import { materializeRecurrenceEvents } from "./recurrence-materializer";
 import { isEmptyTimeRange, isInvertedTimeRange, resolveTimeRangeEnd } from "./time-range";
@@ -99,7 +101,12 @@ const parseSourceEventType = (
   value: string | null,
   availability: string | null,
 ): SourceEventType => {
-  if (value === "focusTime" || value === "outOfOffice" || value === "workingLocation") {
+  if (
+    value === "focusTime"
+    || value === "outOfOffice"
+    || value === "tentative"
+    || value === "workingLocation"
+  ) {
     return value;
   }
 
@@ -114,14 +121,48 @@ const parseSourceEventType = (
   return "default";
 };
 
-const shouldExcludeSyncEvent = (event: {
+const isExcludedAvailability = (
+  excludeAvailabilities: string[],
+  sourceEventType: SourceEventType,
+  availability: string | null,
+): boolean => {
+  const resolved = parseAvailability(availability) ?? "busy";
+  if (sourceEventType !== "tentative") {
+    return excludeAvailabilities.includes(resolved);
+  }
+  if (excludeAvailabilities.includes("tentative")) {
+    return true;
+  }
+  return resolved === "free" && excludeAvailabilities.includes("free");
+};
+
+const lowercaseKeywords = (keywords: string[]): string[] =>
+  keywords.map((keyword) => keyword.toLowerCase());
+
+const titleContainsKeyword = (title: string | null, lowercasedKeywords: string[]): boolean => {
+  if (!title || lowercasedKeywords.length === 0) {
+    return false;
+  }
+  const normalizedTitle = title.toLowerCase();
+  return lowercasedKeywords.some((keyword) => normalizedTitle.includes(keyword));
+};
+
+interface SyncExclusionInput {
   excludeAllDayEvents: boolean;
+  excludeAvailabilities: string[];
   excludeFocusTime: boolean;
   excludeOutOfOffice: boolean;
+  excludeTitleKeywords: string[];
   availability: string | null;
   isAllDay: boolean | null;
   sourceEventType: string | null;
-}): boolean => {
+  title: string | null;
+}
+
+const matchesSyncExclusion = (
+  event: Omit<SyncExclusionInput, "excludeTitleKeywords">,
+  lowercasedTitleKeywords: string[],
+): boolean => {
   const sourceEventType = parseSourceEventType(event.sourceEventType, event.availability);
 
   if (sourceEventType === "workingLocation") {
@@ -136,9 +177,19 @@ const shouldExcludeSyncEvent = (event: {
   if (event.excludeOutOfOffice && sourceEventType === "outOfOffice") {
     return true;
   }
+  if (isExcludedAvailability(event.excludeAvailabilities, sourceEventType, event.availability)) {
+    return true;
+  }
+  if (titleContainsKeyword(event.title, lowercasedTitleKeywords)) {
+    return true;
+  }
 
   return false;
 };
+
+const shouldExcludeSyncEvent = (event: SyncExclusionInput): boolean =>
+  matchesSyncExclusion(event, lowercaseKeywords(event.excludeTitleKeywords));
+
 const TEMPLATE_TOKEN_PATTERN = /\{\{(\w+)\}\}/g;
 const DEFAULT_EVENT_NAME = "Busy";
 const DEFAULT_EVENT_NAME_TEMPLATE = "{{calendar_name}}";
@@ -154,22 +205,227 @@ const resolveEventNameTemplate = (
   return resolved || variables.calendar_name || DEFAULT_EVENT_NAME;
 };
 
-const getMappedSourceCalendarIds = async (
+interface EffectiveSyncRules extends SyncRules {
+  lowercasedTitleKeywords: string[];
+}
+
+interface InheritedRuleHop {
+  calendarName: string;
+  rules: EffectiveSyncRules;
+}
+
+interface SourceRulePath {
+  inheritedHops: InheritedRuleHop[];
+  overrides: SyncRuleOverrides | null;
+}
+
+type SourceRulePathsBySourceCalendar = Map<string, SourceRulePath>;
+
+const DIRECT_SOURCE_RULE_PATH: SourceRulePath = { inheritedHops: [], overrides: null };
+
+const toEffectiveSyncRules = (rules: SyncRules): EffectiveSyncRules => ({
+  ...rules,
+  lowercasedTitleKeywords: lowercaseKeywords(rules.excludeTitleKeywords),
+});
+
+const createMappingKey = (sourceCalendarId: string, destinationCalendarId: string): string =>
+  `${sourceCalendarId}:${destinationCalendarId}`;
+
+interface ViaCalendar {
+  name: string;
+  rules: SyncRules;
+}
+
+const getViaCalendars = async (
+  database: BunSQLClient,
+  calendarIds: string[],
+): Promise<Map<string, ViaCalendar>> => {
+  if (calendarIds.length === EMPTY_SOURCES_COUNT) {
+    return new Map();
+  }
+
+  const calendars = await database
+    .select({
+      customEventName: calendarsTable.customEventName,
+      disableEventReminders: calendarsTable.disableEventReminders,
+      excludeAllDayEvents: calendarsTable.excludeAllDayEvents,
+      excludeAvailabilities: calendarsTable.excludeAvailabilities,
+      excludeEventDescription: calendarsTable.excludeEventDescription,
+      excludeEventLocation: calendarsTable.excludeEventLocation,
+      excludeEventName: calendarsTable.excludeEventName,
+      excludeFocusTime: calendarsTable.excludeFocusTime,
+      excludeOutOfOffice: calendarsTable.excludeOutOfOffice,
+      excludeTitleKeywords: calendarsTable.excludeTitleKeywords,
+      id: calendarsTable.id,
+      markEventsAsPrivate: calendarsTable.markEventsAsPrivate,
+      name: calendarsTable.name,
+    })
+    .from(calendarsTable)
+    .where(inArray(calendarsTable.id, calendarIds));
+
+  return new Map(calendars.map(({ id, name, ...rules }) => [id, { name, rules }]));
+};
+
+const getSourceRulePathsForDestination = async (
   database: BunSQLClient,
   destinationCalendarId: string,
-): Promise<string[]> => {
-  const mappings = await database
-    .select({ sourceCalendarId: sourceDestinationMappingsTable.sourceCalendarId })
-    .from(sourceDestinationMappingsTable)
-    .where(eq(sourceDestinationMappingsTable.destinationCalendarId, destinationCalendarId));
+): Promise<SourceRulePathsBySourceCalendar> => {
+  const { mappings, sources } = await getDestinationSourceChain(database, destinationCalendarId);
+  const mappingsByKey = new Map(mappings.map((mapping) => [
+    createMappingKey(mapping.sourceCalendarId, mapping.destinationCalendarId),
+    mapping,
+  ]));
+  const viaCalendars = await getViaCalendars(
+    database,
+    [...new Set(sources.flatMap((source) => source.viaCalendarIds))],
+  );
 
-  return mappings.map((mapping) => mapping.sourceCalendarId);
+  return new Map(sources.map((source) => {
+    const hopCalendarIds = [...source.viaCalendarIds, destinationCalendarId];
+    const [firstHopCalendarId = destinationCalendarId] = hopCalendarIds;
+    const inheritedHops = source.viaCalendarIds.flatMap((viaCalendarId, index) => {
+      const viaCalendar = viaCalendars.get(viaCalendarId);
+      const nextCalendarId = hopCalendarIds[index + 1];
+      if (!viaCalendar || !nextCalendarId) {
+        return [];
+      }
+      return [{
+        calendarName: viaCalendar.name,
+        rules: toEffectiveSyncRules(resolveSyncRules(
+          viaCalendar.rules,
+          mappingsByKey.get(createMappingKey(viaCalendarId, nextCalendarId)),
+        )),
+      }];
+    });
+    return [source.sourceCalendarId, {
+      inheritedHops,
+      overrides: mappingsByKey.get(
+        createMappingKey(source.sourceCalendarId, firstHopCalendarId),
+      ) ?? null,
+    }];
+  }));
+};
+
+const createSourceRulesResolver = (rulePaths: SourceRulePathsBySourceCalendar) => {
+  const rulesByCalendar = new Map<string, EffectiveSyncRules>();
+
+  return (calendarId: string, sourceRules: SyncRules): EffectiveSyncRules => {
+    const cached = rulesByCalendar.get(calendarId);
+    if (cached) {
+      return cached;
+    }
+    const effective = toEffectiveSyncRules(
+      resolveSyncRules(sourceRules, rulePaths.get(calendarId)?.overrides),
+    );
+    rulesByCalendar.set(calendarId, effective);
+    return effective;
+  };
+};
+
+interface EventPresentation {
+  description: string | undefined;
+  isPrivate: true | undefined;
+  location: string | undefined;
+  remindersDisabled: true | undefined;
+  summary: string;
+}
+
+interface PresentedEvent {
+  availability: string | null;
+  description: string | null;
+  isAllDay: boolean | null;
+  location: string | null;
+  sourceEventType: string | null;
+  title: string | null;
+}
+
+const presentEvent = (
+  event: PresentedEvent,
+  calendarName: string,
+  rules: EffectiveSyncRules,
+): EventPresentation | null => {
+  if (matchesSyncExclusion(
+    {
+      availability: event.availability,
+      excludeAllDayEvents: rules.excludeAllDayEvents,
+      excludeAvailabilities: rules.excludeAvailabilities,
+      excludeFocusTime: rules.excludeFocusTime,
+      excludeOutOfOffice: rules.excludeOutOfOffice,
+      isAllDay: event.isAllDay,
+      sourceEventType: event.sourceEventType,
+      title: event.title,
+    },
+    rules.lowercasedTitleKeywords,
+  )) {
+    return null;
+  }
+
+  const eventName = event.title ?? DEFAULT_EVENT_NAME;
+  let summary = eventName;
+  if (rules.excludeEventName) {
+    summary = resolveEventNameTemplate(rules.customEventName || DEFAULT_EVENT_NAME_TEMPLATE, {
+      calendar_name: calendarName,
+      event_name: eventName,
+    });
+  }
+
+  return {
+    description: excludeOrAbsent(rules.excludeEventDescription, event.description),
+    isPrivate: trueOrAbsent(rules.markEventsAsPrivate),
+    location: excludeOrAbsent(rules.excludeEventLocation, event.location),
+    remindersDisabled: trueOrAbsent(rules.disableEventReminders),
+    summary,
+  };
+};
+
+const presentEventThroughHops = (
+  event: PresentedEvent,
+  presentation: EventPresentation,
+  hops: InheritedRuleHop[],
+): EventPresentation | null => {
+  let current: EventPresentation | null = presentation;
+  for (const hop of hops) {
+    if (!current) {
+      return null;
+    }
+    const shown: EventPresentation | null = presentEvent(
+      {
+        ...event,
+        description: current.description ?? null,
+        location: current.location ?? null,
+        title: current.summary,
+      },
+      hop.calendarName,
+      hop.rules,
+    );
+    current = shown && {
+      ...shown,
+      isPrivate: current.isPrivate ?? shown.isPrivate,
+      remindersDisabled: current.remindersDisabled ?? shown.remindersDisabled,
+    };
+  }
+  return current;
+};
+
+interface DestinationEventReadOptions {
+  destinationCalendarId?: string;
+}
+
+const readSourceRulePaths = (
+  database: BunSQLClient,
+  options: DestinationEventReadOptions,
+): Promise<SourceRulePathsBySourceCalendar> => {
+  if (!options.destinationCalendarId) {
+    return Promise.resolve(new Map());
+  }
+  return getSourceRulePathsForDestination(database, options.destinationCalendarId);
 };
 
 const getEventsForCalendarsWithDiagnostics = async (
   database: BunSQLClient,
   calendarIds: string[],
   syncWindow: SyncWindow,
+  options: DestinationEventReadOptions = {},
 ): Promise<DestinationEventReadResult> => {
   if (calendarIds.length === EMPTY_SOURCES_COUNT) {
     return {
@@ -178,6 +434,9 @@ const getEventsForCalendarsWithDiagnostics = async (
     };
   }
 
+  const rulePaths = await readSourceRulePaths(database, options);
+  const resolveSourceRules = createSourceRulesResolver(rulePaths);
+
   const results = await database
     .select({
       calendarId: eventStatesTable.calendarId,
@@ -185,12 +444,15 @@ const getEventsForCalendarsWithDiagnostics = async (
       calendarUrl: calendarsTable.url,
       customEventName: calendarsTable.customEventName,
       excludeAllDayEvents: calendarsTable.excludeAllDayEvents,
+      excludeAvailabilities: calendarsTable.excludeAvailabilities,
       excludeEventDescription: calendarsTable.excludeEventDescription,
       excludeEventLocation: calendarsTable.excludeEventLocation,
       excludeEventName: calendarsTable.excludeEventName,
       excludeFocusTime: calendarsTable.excludeFocusTime,
       excludeOutOfOffice: calendarsTable.excludeOutOfOffice,
+      excludeTitleKeywords: calendarsTable.excludeTitleKeywords,
       markEventsAsPrivate: calendarsTable.markEventsAsPrivate,
+      disableEventReminders: calendarsTable.disableEventReminders,
       availability: eventStatesTable.availability,
       description: eventStatesTable.description,
       endTime: eventStatesTable.endTime,
@@ -223,6 +485,7 @@ const getEventsForCalendarsWithDiagnostics = async (
     .orderBy(asc(eventStatesTable.startTime));
 
   const syncableEvents: SyncableEvent[] = [];
+  const excludedOverrides: Pick<SyncableEvent, "calendarId" | "recurrenceId" | "sourceEventUid">[] = [];
   let excludedBySyncPolicyCount = 0;
   let missingSourceEventUidCount = 0;
   let outsideReconciliationWindowCount = 0;
@@ -232,8 +495,23 @@ const getEventsForCalendarsWithDiagnostics = async (
       missingSourceEventUidCount += 1;
       continue;
     }
-    if (shouldExcludeSyncEvent(result)) {
+    const rulePath = rulePaths.get(result.calendarId) ?? DIRECT_SOURCE_RULE_PATH;
+    const sourcePresentation = presentEvent(
+      result,
+      result.calendarName,
+      resolveSourceRules(result.calendarId, result),
+    );
+    const presentation = sourcePresentation
+      && presentEventThroughHops(result, sourcePresentation, rulePath.inheritedHops);
+    if (!presentation) {
       excludedBySyncPolicyCount += 1;
+      if (result.recurrenceId) {
+        excludedOverrides.push({
+          calendarId: result.calendarId,
+          recurrenceId: result.recurrenceId,
+          sourceEventUid: result.sourceEventUid,
+        });
+      }
       continue;
     }
 
@@ -253,35 +531,24 @@ const getEventsForCalendarsWithDiagnostics = async (
       continue;
     }
 
-    const eventName = result.title ?? DEFAULT_EVENT_NAME;
-    const {calendarName} = result;
-    const template = result.customEventName || DEFAULT_EVENT_NAME_TEMPLATE;
-
-    let summary = eventName;
-    if (result.excludeEventName) {
-      summary = resolveEventNameTemplate(template, {
-        calendar_name: calendarName,
-        event_name: eventName,
-      });
-    }
-
     syncableEvents.push({
       calendarId: result.calendarId,
       calendarName: result.calendarName,
       calendarUrl: result.calendarUrl,
       availability: parseAvailability(result.availability),
-      description: excludeOrAbsent(result.excludeEventDescription, result.description),
+      description: presentation.description,
       endTime: result.endTime,
       eventStateId: result.id,
       id: result.id,
       isAllDay: orAbsentBoolean(result.isAllDay),
-      isPrivate: trueOrAbsent(result.markEventsAsPrivate),
-      location: excludeOrAbsent(result.excludeEventLocation, result.location),
+      isPrivate: presentation.isPrivate,
+      remindersDisabled: presentation.remindersDisabled,
+      location: presentation.location,
       ...recurrence,
       sourceEventUid: result.sourceEventUid,
       startTime: result.startTime,
       startTimeZone: orAbsent(result.startTimeZone),
-      summary,
+      summary: presentation.summary,
     });
   }
 
@@ -300,6 +567,7 @@ const getEventsForCalendarsWithDiagnostics = async (
       overBudgetSourceEventUids.push(error.sourceEventUid);
       overBudgetSourceEventStateIds.push(error.eventStateId ?? error.eventId);
     },
+    suppressedOverrides: excludedOverrides,
   });
 
   const emptyTimeRangeCount = events.filter((event) => isEmptyTimeRange(event)).length;
@@ -336,20 +604,27 @@ const getEventsForDestination = async (
   destinationCalendarId: string,
   syncWindow: SyncWindow,
 ): Promise<MaterializedSyncableEvent[]> => {
-  const sourceCalendarIds = await getMappedSourceCalendarIds(database, destinationCalendarId);
+  const sources = await getEffectiveSourcesForDestination(database, destinationCalendarId);
+  const sourceCalendarIds = sources.map((source) => source.sourceCalendarId);
 
   if (sourceCalendarIds.length === EMPTY_SOURCES_COUNT) {
     return [];
   }
 
-  return getEventsForCalendars(database, sourceCalendarIds, syncWindow);
+  const result = await getEventsForCalendarsWithDiagnostics(
+    database,
+    sourceCalendarIds,
+    syncWindow,
+    { destinationCalendarId },
+  );
+  return result.events;
 };
 
 export {
+  isEventAvailability,
   getEventsForCalendars,
   getEventsForCalendarsWithDiagnostics,
   getEventsForDestination,
-  getMappedSourceCalendarIds,
   isEventInDestinationReconciliationWindow,
   shouldExcludeSyncEvent,
 };

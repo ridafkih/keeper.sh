@@ -5,6 +5,15 @@ const proxyableMethods = type("'GET' | 'POST' | 'PUT' | 'DELETE' | 'HEAD' | 'OPT
 type ProxyableMethods = typeof proxyableMethods.infer;
 
 const planSchema = type("'free' | 'pro'");
+
+const icsFeedFailureReasonSchema = type(
+  "'auth-required' | 'not-found' | 'not-calendar' | 'too-large' | 'unreachable'",
+);
+const oauthConnectFailureReasonSchema = type(
+  "'access-declined' | 'admin-approval-required' | 'expired' | 'no-mailbox' | 'unknown'",
+);
+type IcsFeedFailureReason = typeof icsFeedFailureReasonSchema.infer;
+type OAuthConnectFailureReason = typeof oauthConnectFailureReasonSchema.infer;
 type Plan = typeof planSchema.infer;
 
 const SYNC_RANGE_DEFINITIONS = [
@@ -42,6 +51,50 @@ const syncRangeSchema = type.enumerated(
 );
 type SyncRange = typeof syncRangeSchema.infer;
 
+const EXCLUDABLE_AVAILABILITY_DEFINITIONS = [
+  { label: "Busy", value: "busy" },
+  { label: "Free", value: "free" },
+  { label: "Tentative", providers: ["outlook", "ics"], value: "tentative" },
+] as const;
+
+const excludableAvailabilitySchema = type.enumerated(
+  ...EXCLUDABLE_AVAILABILITY_DEFINITIONS.map(({ value }) => value),
+);
+type ExcludableAvailability = typeof excludableAvailabilitySchema.infer;
+type ExcludableAvailabilityDefinition = (typeof EXCLUDABLE_AVAILABILITY_DEFINITIONS)[number];
+
+const getExcludableAvailabilities = (
+  provider: string,
+): readonly ExcludableAvailabilityDefinition[] =>
+  EXCLUDABLE_AVAILABILITY_DEFINITIONS.filter(
+    (definition) =>
+      !("providers" in definition) || definition.providers.some((id) => id === provider),
+  );
+
+const canExcludeAvailability = (provider: string, availability: string): boolean =>
+  getExcludableAvailabilities(provider).some(({ value }) => value === availability);
+
+const MAX_EXCLUDE_TITLE_KEYWORDS = 50;
+const MAX_EXCLUDE_TITLE_KEYWORD_LENGTH = 100;
+
+const normalizeTitleKeywords = (keywords: readonly string[]): string[] => {
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const keyword of keywords) {
+    const trimmed = keyword.trim().slice(0, MAX_EXCLUDE_TITLE_KEYWORD_LENGTH).trim();
+    const key = trimmed.toLowerCase();
+    if (trimmed && !seen.has(key)) {
+      seen.add(key);
+      normalized.push(trimmed);
+    }
+  }
+  return normalized.slice(0, MAX_EXCLUDE_TITLE_KEYWORDS);
+};
+
+const excludeTitleKeywordsSchema = type(`0 < string <= ${MAX_EXCLUDE_TITLE_KEYWORD_LENGTH}`)
+  .array()
+  .atMostLength(MAX_EXCLUDE_TITLE_KEYWORDS);
+
 const billingPeriodSchema = type("'monthly' | 'yearly'");
 type BillingPeriod = typeof billingPeriodSchema.infer;
 
@@ -54,7 +107,7 @@ const feedbackRequestSchema = type({
 type FeedbackRequest = typeof feedbackRequestSchema.infer;
 
 const createSourceSchema = type({
-  name: "string",
+  "name?": "string",
   url: "string",
   "+": "reject",
 });
@@ -71,6 +124,10 @@ const googleEventSchema = type({
   "id?": "string",
   "location?": "string",
   "recurrence?": "string[]",
+  "reminders?": {
+    "overrides?": type({ method: "string", minutes: "number" }).array(),
+    useDefault: "boolean",
+  },
   "start?": { "date?": "string", "dateTime?": "string", "timeZone?": "string" },
   "status?": "'confirmed' | 'tentative' | 'cancelled'",
   "summary?": "string",
@@ -187,6 +244,7 @@ const outlookEventSchema = type({
   "id?": "string",
   "isAllDay?": "boolean",
   "isCancelled?": "boolean",
+  "isReminderOn?": "boolean",
   "lastModifiedDateTime?": "string",
   "location?": { "displayName?": "string" },
   "originalEndTimeZone?": "string",
@@ -233,9 +291,20 @@ const microsoftApiErrorSchema = type({
 });
 type MicrosoftApiError = typeof microsoftApiErrorSchema.infer;
 
+const microsoftGraphBatchResponseSchema = type({
+  responses: type({
+    "body?": "unknown",
+    "headers?": "Record<string, string>",
+    id: "string",
+    status: "number",
+  }).array(),
+});
+type MicrosoftGraphBatchResponse = typeof microsoftGraphBatchResponseSchema.infer;
+
 const authSocialProvidersSchema = type({
   google: "boolean",
   microsoft: "boolean",
+  "oidc?": "boolean",
   "+": "reject",
 });
 type AuthSocialProviders = typeof authSocialProvidersSchema.infer;
@@ -243,6 +312,8 @@ type AuthSocialProviders = typeof authSocialProvidersSchema.infer;
 const authCapabilitiesSchema = type({
   commercialMode: "boolean",
   credentialMode: "'email' | 'username'",
+  "disableLocalAuth?": "boolean",
+  "oidcProviderName?": "string",
   requiresEmailVerification: "boolean",
   socialProviders: authSocialProvidersSchema,
   supportsChangePassword: "boolean",
@@ -286,6 +357,7 @@ const syncAggregateSchema = type({
   syncEventsProcessed: "number",
   syncEventsRemaining: "number",
   syncEventsTotal: "number",
+  "syncSecondsRemaining?": "number",
   syncing: "boolean",
   "lastSyncedAt?": "string | null",
 });
@@ -379,17 +451,22 @@ const createOAuthSourceSchema = type({
 });
 type CreateOAuthSource = typeof createOAuthSourceSchema.infer;
 
-const createCalDAVSourceSchema = type({
-  authMethod: "'basic' | 'digest'",
+const caldavCalendarSelectionSchema = type({
   calendarUrl: "string",
   name: "string",
+  "+": "reject",
+});
+
+const importCalDAVCalendarsSchema = type({
+  authMethod: "'basic' | 'digest'",
+  calendars: caldavCalendarSelectionSchema.array().atLeastLength(1),
   password: "string",
   provider: "'caldav' | 'fastmail' | 'icloud'",
   serverUrl: "string",
   username: "string",
   "+": "reject",
 });
-type CreateCalDAVSource = typeof createCalDAVSourceSchema.infer;
+type ImportCalDAVCalendars = typeof importCalDAVCalendarsSchema.infer;
 
 const caldavDiscoverSourceSchema = type({
   password: "string",
@@ -483,6 +560,103 @@ const applySourceSyncDefaults = <TValues extends object>(
   ...values,
 });
 
+const SYNC_RULE_FIELDS = [
+  "customEventName",
+  "disableEventReminders",
+  "excludeAllDayEvents",
+  "excludeAvailabilities",
+  "excludeEventDescription",
+  "excludeEventLocation",
+  "excludeEventName",
+  "excludeFocusTime",
+  "excludeOutOfOffice",
+  "excludeTitleKeywords",
+  "markEventsAsPrivate",
+] as const;
+type SyncRuleField = (typeof SYNC_RULE_FIELDS)[number];
+
+interface SyncRules<TAvailability extends string = string> {
+  customEventName: string;
+  disableEventReminders: boolean;
+  excludeAllDayEvents: boolean;
+  excludeAvailabilities: TAvailability[];
+  excludeEventDescription: boolean;
+  excludeEventLocation: boolean;
+  excludeEventName: boolean;
+  excludeFocusTime: boolean;
+  excludeOutOfOffice: boolean;
+  excludeTitleKeywords: string[];
+  markEventsAsPrivate: boolean;
+}
+
+type SyncRuleOverrides<TAvailability extends string = string> = {
+  [Field in SyncRuleField]: SyncRules<TAvailability>[Field] | null;
+};
+
+const NO_SYNC_RULE_OVERRIDES: Readonly<SyncRuleOverrides<never>> = Object.freeze({
+  customEventName: null,
+  disableEventReminders: null,
+  excludeAllDayEvents: null,
+  excludeAvailabilities: null,
+  excludeEventDescription: null,
+  excludeEventLocation: null,
+  excludeEventName: null,
+  excludeFocusTime: null,
+  excludeOutOfOffice: null,
+  excludeTitleKeywords: null,
+  markEventsAsPrivate: null,
+});
+
+const resolveSyncRules = <TAvailability extends string>(
+  source: SyncRules<TAvailability>,
+  overrides: Readonly<SyncRuleOverrides<TAvailability>> | null | undefined,
+): SyncRules<TAvailability> => {
+  const applied = overrides ?? NO_SYNC_RULE_OVERRIDES;
+  return {
+    customEventName: applied.customEventName ?? source.customEventName,
+    disableEventReminders: applied.disableEventReminders ?? source.disableEventReminders,
+    excludeAllDayEvents: applied.excludeAllDayEvents ?? source.excludeAllDayEvents,
+    excludeAvailabilities: applied.excludeAvailabilities ?? source.excludeAvailabilities,
+    excludeEventDescription: applied.excludeEventDescription ?? source.excludeEventDescription,
+    excludeEventLocation: applied.excludeEventLocation ?? source.excludeEventLocation,
+    excludeEventName: applied.excludeEventName ?? source.excludeEventName,
+    excludeFocusTime: applied.excludeFocusTime ?? source.excludeFocusTime,
+    excludeOutOfOffice: applied.excludeOutOfOffice ?? source.excludeOutOfOffice,
+    excludeTitleKeywords: applied.excludeTitleKeywords ?? source.excludeTitleKeywords,
+    markEventsAsPrivate: applied.markEventsAsPrivate ?? source.markEventsAsPrivate,
+  };
+};
+
+const listOverriddenSyncRuleFields = (
+  overrides: Readonly<SyncRuleOverrides> | null | undefined,
+): SyncRuleField[] => {
+  if (!overrides) {
+    return [];
+  }
+  return SYNC_RULE_FIELDS.filter((field) => overrides[field] !== null);
+};
+
+const hasSyncRuleOverrides = (
+  overrides: Readonly<SyncRuleOverrides> | null | undefined,
+): boolean => listOverriddenSyncRuleFields(overrides).length > 0;
+
+const syncRuleOverridesPatchSchema = type({
+  "customEventName?": "string | null",
+  "disableEventReminders?": "boolean | null",
+  "excludeAllDayEvents?": "boolean | null",
+  "excludeAvailabilities?": excludableAvailabilitySchema.array().or("null"),
+  "excludeEventDescription?": "boolean | null",
+  "excludeEventLocation?": "boolean | null",
+  "excludeEventName?": "boolean | null",
+  "excludeFocusTime?": "boolean | null",
+  "excludeOutOfOffice?": "boolean | null",
+  "excludeTitleKeywords?": excludeTitleKeywordsSchema.or("null"),
+  "includeUpstreamSources?": "boolean",
+  "markEventsAsPrivate?": "boolean | null",
+  "+": "reject",
+});
+type SyncRuleOverridesPatch = typeof syncRuleOverridesPatchSchema.infer;
+
 const apiErrorBodySchema = type({ error: "string | null" });
 type ApiErrorBody = typeof apiErrorBodySchema.infer;
 
@@ -525,15 +699,31 @@ const googleWatchHeadersSchema = type({
 type GoogleWatchHeaders = typeof googleWatchHeadersSchema.infer;
 
 export {
+  icsFeedFailureReasonSchema,
+  oauthConnectFailureReasonSchema,
   DEFAULT_FEED_NAME,
   DEFAULT_FEED_SETTINGS,
   DEFAULT_SOURCE_SYNC_RULES,
+  NO_SYNC_RULE_OVERRIDES,
+  SYNC_RULE_FIELDS,
+  hasSyncRuleOverrides,
+  listOverriddenSyncRuleFields,
+  resolveSyncRules,
+  syncRuleOverridesPatchSchema,
   apiErrorBodySchema,
   applySourceSyncDefaults,
   readApiErrorMessage,
   DEFAULT_FUTURE_SYNC_RANGE,
   DEFAULT_HISTORIC_SYNC_RANGE,
   SYNC_RANGE_DEFINITIONS,
+  EXCLUDABLE_AVAILABILITY_DEFINITIONS,
+  MAX_EXCLUDE_TITLE_KEYWORDS,
+  MAX_EXCLUDE_TITLE_KEYWORD_LENGTH,
+  canExcludeAvailability,
+  excludableAvailabilitySchema,
+  excludeTitleKeywordsSchema,
+  getExcludableAvailabilities,
+  normalizeTitleKeywords,
   proxyableMethods,
   planSchema,
   syncRangeSchema,
@@ -557,6 +747,7 @@ export {
   outlookCalendarViewEventSchema,
   outlookCalendarViewListSchema,
   microsoftApiErrorSchema,
+  microsoftGraphBatchResponseSchema,
   authSocialProvidersSchema,
   authCapabilitiesSchema,
   socketMessageSchema,
@@ -573,7 +764,7 @@ export {
   googleCalendarListEntrySchema,
   googleCalendarListResponseSchema,
   createOAuthSourceSchema,
-  createCalDAVSourceSchema,
+  importCalDAVCalendarsSchema,
   caldavDiscoverSourceSchema,
   oauthCalendarSourceSchema,
   updateOAuthSourceDestinationsSchema,
@@ -590,9 +781,12 @@ export {
 };
 
 export type {
+  IcsFeedFailureReason,
+  OAuthConnectFailureReason,
   ProxyableMethods,
   Plan,
   SyncRange,
+  ExcludableAvailability,
   BillingPeriod,
   FeedbackRequest,
   CreateSource,
@@ -611,6 +805,7 @@ export type {
   OutlookCalendarViewEvent,
   OutlookCalendarViewList,
   MicrosoftApiError,
+  MicrosoftGraphBatchResponse,
   AuthSocialProviders,
   AuthCapabilities,
   SocketMessage,
@@ -627,7 +822,7 @@ export type {
   GoogleCalendarListEntry,
   GoogleCalendarListResponse,
   CreateOAuthSource,
-  CreateCalDAVSource,
+  ImportCalDAVCalendars,
   CalDAVDiscoverSource,
   OAuthCalendarSource,
   UpdateOAuthSourceDestinations,
@@ -639,4 +834,44 @@ export type {
   GraphNotification,
   GraphNotificationCollection,
   PushChannelStateValue,
+  SyncRuleField,
+  SyncRuleOverrides,
+  SyncRuleOverridesPatch,
+  SyncRules,
 };
+
+export {
+  AGENT_FEEDBACK_CATEGORIES,
+  AGENT_FEEDBACK_DEPLOYMENTS,
+  AGENT_FEEDBACK_SEVERITIES,
+  AGENT_FEEDBACK_TOOL_NAME_PATTERN,
+  AGENT_FEEDBACK_USER_AGENT_PREFIX,
+  DEFAULT_AGENT_FEEDBACK_SEVERITY,
+  MAX_AGENT_FEEDBACK_BODY_BYTES,
+  MAX_AGENT_FEEDBACK_MESSAGE_LENGTH,
+  MAX_AGENT_INTENT_LENGTH,
+  agentFeedbackRequestSchema,
+} from "./agent-feedback";
+export type {
+  AgentFeedbackCategory,
+  AgentFeedbackDeployment,
+  AgentFeedbackRequest,
+  AgentFeedbackSeverity,
+} from "./agent-feedback";
+export {
+  MAX_LANDING_PATH_LENGTH,
+  MAX_REFERRER_ORIGIN_LENGTH,
+  MAX_UTM_VALUE_LENGTH,
+  SIGN_UP_ATTRIBUTION_FIELDS,
+  parseSignUpAttribution,
+} from "./sign-up-attribution";
+export type { SignUpAttribution } from "./sign-up-attribution";
+export { BILLING_LIMIT_TYPES, FUNNEL_EVENT_PATH, ONBOARDING_FUNNEL_STEPS } from "./funnel-events";
+export type {
+  BillingLimitShownEvent,
+  BillingLimitType,
+  BillingUpgradeViewedEvent,
+  FunnelEvent,
+  OnboardingFunnelStep,
+  OnboardingStepViewedEvent,
+} from "./funnel-events";

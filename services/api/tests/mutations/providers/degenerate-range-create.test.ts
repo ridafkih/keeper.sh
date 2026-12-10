@@ -12,7 +12,8 @@ vi.mock("../../../src/env", () => ({
   default: { ENCRYPTION_KEY: "test-key" },
 }));
 
-vi.mock("tsdav", () => ({
+vi.mock("tsdav", async (importOriginal) => ({
+  ...await importOriginal<object>(),
   createDAVClient: vi.fn(() => ({
     createCalendarObject: createCalendarObjectMock,
     deleteCalendarObject: vi.fn(),
@@ -111,7 +112,7 @@ describe("creating an event whose range covers no interval", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     createCalendarObjectMock.mockReset();
-    createCalendarObjectMock.mockResolvedValue({});
+    createCalendarObjectMock.mockResolvedValue(new Response(null, { status: 201 }));
   });
 
   for (const shape of SHAPES) {

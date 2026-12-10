@@ -1,5 +1,7 @@
-import { RecurrenceMaterializationLimitError } from "@keeper.sh/calendar";
+import { readProviderThrottle, RecurrenceMaterializationLimitError, RequestTimeoutError } from "@keeper.sh/calendar";
+import { isGoogleWriteAccessDeniedError } from "@keeper.sh/calendar/google";
 import { isDatabaseError } from "@keeper.sh/database";
+import { DESTINATION_BACKOFF_FAILURE_SHARE } from "@keeper.sh/constants";
 
 /**
  * Patterns that indicate a destination calendar is fundamentally
@@ -30,6 +32,10 @@ const isBackoffEligibleError = (error: unknown): boolean => {
     return false;
   }
 
+  if (error instanceof RequestTimeoutError) {
+    return true;
+  }
+
   const message = getErrorMessage(error);
 
   for (const pattern of BACKOFF_ERROR_PATTERNS) {
@@ -47,38 +53,69 @@ interface DestinationOperationCounts {
   conflictsResolved: number;
   removed: number;
   removeFailed: number;
+  throttled?: number;
+  writeAccessDenied: boolean;
 }
+
+/*
+ * An operation the provider throttled was never judged by the destination, so it is
+ * neither a failure nor a success: Graph asks callers to wait and retry, not to treat
+ * the resource as broken (https://learn.microsoft.com/graph/throttling).
+ */
+const countFailedOperations = (result: DestinationOperationCounts): number =>
+  Math.max(0, result.addFailed + result.removeFailed - (result.throttled ?? 0));
 
 const hasNoSuccessfulOperations = (result: DestinationOperationCounts): boolean =>
   result.added === 0
   && result.removed === 0
   && result.conflictsResolved === 0
-  && result.addFailed + result.removeFailed > 0;
+  && countFailedOperations(result) > 0;
 
 const hasAttemptedOperations = (result: DestinationOperationCounts): boolean =>
   result.added
   + result.removed
   + result.conflictsResolved
-  + result.addFailed
-  + result.removeFailed > 0;
+  + countFailedOperations(result) > 0;
 
-type DestinationAttemptVerdict = "failed" | "inconclusive" | "succeeded";
+type DestinationAttemptVerdict = "failed" | "inconclusive" | "not_writable" | "succeeded";
+
+const resolveFailureShare = (result: DestinationOperationCounts): number => {
+  const failed = countFailedOperations(result);
+  const attempted = failed + result.added + result.removed + result.conflictsResolved;
+  if (attempted === 0) {
+    return 0;
+  }
+  return failed / attempted;
+};
+
+const isMostlyFailing = (result: DestinationOperationCounts, failureShare: number): boolean =>
+  resolveFailureShare(result) >= failureShare;
 
 // Escalating an unattempted run punishes a healthy destination; clearing lets a broken one oscillate between failureCount 1 and 0 forever.
 const resolveDestinationAttemptVerdict = (
   result: DestinationOperationCounts,
   superseded: boolean,
+  failureShare: number = DESTINATION_BACKOFF_FAILURE_SHARE,
 ): DestinationAttemptVerdict => {
-  if (superseded && !hasAttemptedOperations(result)) {
+  if (!hasAttemptedOperations(result) && (superseded || (result.throttled ?? 0) > 0)) {
     return "inconclusive";
   }
-  if (hasNoSuccessfulOperations(result)) {
-    return "failed";
+  if (!hasNoSuccessfulOperations(result) && !isMostlyFailing(result, failureShare)) {
+    return "succeeded";
   }
-  return "succeeded";
+  if (result.writeAccessDenied && hasNoSuccessfulOperations(result)) {
+    return "not_writable";
+  }
+  return "failed";
 };
 
 const resolveThrownDestinationVerdict = (error: unknown): DestinationAttemptVerdict => {
+  if (isGoogleWriteAccessDeniedError(error)) {
+    return "not_writable";
+  }
+  if (readProviderThrottle(error)) {
+    return "inconclusive";
+  }
   if (isBackoffEligibleError(error)) {
     return "failed";
   }

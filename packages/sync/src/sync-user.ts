@@ -5,23 +5,28 @@ import {
   getNativeOccurrenceIndex,
   getEventMappingsForDestination,
   createDatabaseFlush,
+  createAdaptiveCalDAVAccountLimiter,
   createGoogleUserRateLimiter,
+  createOutlookAccountRequestLimiter,
   createRedisRateLimiter,
+  getCalDAVAccountThrottlePolicy,
+  withGoogleProjectBudget,
   buildCalendarBackoffState,
   RESET_CALENDAR_BACKOFF_STATE,
   createSyncWindow,
-  getMappedSourceCalendarIds,
+  getEffectiveSourcesForDestination,
   OAUTH_SYNC_TOKEN_REFRESH_MS,
   withSourceIngestLocks,
   getConfigurableSyncWindow,
   intersectSyncWindows,
   isOAuthProvider,
   overlapsTimeWindow,
+  setCalendarWriteAccess,
 } from "@keeper.sh/calendar";
 import { MS_PER_DAY, OUTLOOK_REQUESTS_PER_MINUTE } from "@keeper.sh/constants";
 import { syncRangeSchema } from "@keeper.sh/data-schemas";
 import type { Plan } from "@keeper.sh/data-schemas";
-import type { RedisRateLimiter } from "@keeper.sh/calendar";
+import type { RedisLeaseClient, RedisRateLimiter } from "@keeper.sh/calendar";
 import type { SafeFetchOptions } from "@keeper.sh/calendar/safe-fetch";
 import type {
   BunSQLClient,
@@ -36,11 +41,7 @@ import type {
   SyncProgressUpdate,
   SyncWindow,
 } from "@keeper.sh/calendar";
-import {
-  calendarAccountsTable,
-  calendarsTable,
-  sourceDestinationMappingsTable,
-} from "@keeper.sh/database/schema";
+import { calendarAccountsTable, calendarsTable } from "@keeper.sh/database/schema";
 import { withDatabasePoolWindow } from "@keeper.sh/database";
 import type { DatabasePoolWindow } from "@keeper.sh/database";
 import { and, arrayContains, eq, inArray, isNull } from "drizzle-orm";
@@ -52,7 +53,9 @@ import {
   resolveThrownDestinationVerdict,
 } from "./destination-errors";
 import type { DestinationAttemptVerdict } from "./destination-errors";
+import { countEventsBySource, describeFirstSync } from "./first-sync-report";
 import { resolveSyncProvider } from "./resolve-provider";
+import { withPushPace } from "./push-pace";
 import type { OAuthConfig } from "./resolve-provider";
 import {
   createMappingMutationLockId,
@@ -68,10 +71,20 @@ import type { SyncLockHandle } from "./sync-lock";
 const createProviderRateLimiter = (
   redis: Redis,
   userId: string,
+  accountId: string,
   provider: string,
+  googleProjectRequestsPerMinute?: number,
 ): RedisRateLimiter | undefined => {
+  const caldavThrottlePolicy = getCalDAVAccountThrottlePolicy(provider);
+  if (caldavThrottlePolicy) {
+    return createAdaptiveCalDAVAccountLimiter(redis, accountId, caldavThrottlePolicy);
+  }
   if (provider === "google") {
-    return createGoogleUserRateLimiter(redis, userId, "push");
+    return withGoogleProjectBudget(
+      redis,
+      createGoogleUserRateLimiter(redis, userId, "push"),
+      googleProjectRequestsPerMinute,
+    );
   }
   if (provider !== "outlook") {
     return;
@@ -79,6 +92,24 @@ const createProviderRateLimiter = (
   return createRedisRateLimiter(redis, `ratelimit:${userId}:outlook`, {
     requestsPerMinute: OUTLOOK_REQUESTS_PER_MINUTE,
   });
+};
+
+const toRedisLeaseClient = (redis: Redis): RedisLeaseClient => ({
+  del: (...keys: string[]): Promise<number> => redis.del(...keys),
+  set: (key: string, value: string, ...options: string[]): Promise<string | null> =>
+    redis.call("set", key, value, ...options) as Promise<string | null>,
+});
+
+// Import holds permits from the same per-mailbox budget, so writes and reads never stack past Graph's limit.
+const createMailboxLimiter = (
+  redis: Redis,
+  accountId: string,
+  provider: string,
+): RedisRateLimiter | undefined => {
+  if (provider !== "outlook") {
+    return;
+  }
+  return createOutlookAccountRequestLimiter(toRedisLeaseClient(redis), accountId);
 };
 
 const resetDestinationBackoff = async (
@@ -134,8 +165,10 @@ interface SyncConfig {
   database: BunSQLDatabase;
   redis: Redis;
   encryptionKey?: string;
+  googleProjectRequestsPerMinute?: number;
   oauthConfig: OAuthConfig;
   plan: Plan;
+  recordFirstSyncs: (destinationCalendarId: string, sourceCalendarIds: string[]) => Promise<string[]>;
   refreshLockStore?: RefreshLockStore | null;
   safeFetchOptions?: SafeFetchOptions;
   deadlineMs?: number;
@@ -670,6 +703,8 @@ interface CalendarSyncCompletion {
   accountId: string;
   calendarId: string;
   userId: string;
+  firstSync: Record<string, number | string>;
+  firstSyncedSourceCalendarIds: string[];
   added: number;
   addFailed: number;
   removed: number;
@@ -677,6 +712,7 @@ interface CalendarSyncCompletion {
   conflictsResolved: number;
   errors: string[];
   durationMs: number;
+  pushRemoved: boolean;
   syncEvent?: Record<string, unknown>;
 }
 
@@ -688,6 +724,7 @@ interface CalendarSyncFailure {
   error: unknown;
   durationMs: number;
   backoffApplied: boolean;
+  pushRemoved: boolean;
   syncEvent?: Record<string, unknown>;
 }
 
@@ -832,6 +869,8 @@ const applyDestinationAttemptVerdict = async (
   }
   if (verdict === "failed") {
     await escalateDestinationBackoff(database, destination);
+  } else if (verdict === "not_writable") {
+    await setCalendarWriteAccess(database, destination.calendarId, false);
   } else if (verdict === "succeeded") {
     await resetDestinationBackoffIfNeeded(database, destination);
   }
@@ -866,21 +905,43 @@ const recordDestinationAttemptFailure = async (
     error,
     durationMs,
     backoffApplied: stillOwned && verdict === "failed",
+    pushRemoved: stillOwned && verdict === "not_writable",
     ...(syncEvent && { syncEvent }),
   });
   return [getErrorMessage(error)];
 };
 
-const countMappedSources = async (
+const recordCompletedFirstSyncs = (options: {
+  destinationCalendarId: string;
+  recordFirstSyncs: SyncConfig["recordFirstSyncs"];
+  superseded: boolean;
+  verdict: DestinationAttemptVerdict;
+  verifiedSourceCalendarIds: string[];
+}): Promise<string[]> => {
+  if (options.superseded || options.verdict !== "succeeded") {
+    return Promise.resolve([]);
+  }
+  return options.recordFirstSyncs(options.destinationCalendarId, options.verifiedSourceCalendarIds);
+};
+
+const resolveRejectedFirstSyncSources = (
+  verdict: DestinationAttemptVerdict,
+  existingMappings: EventMapping[],
+  verifiedSourceCalendarIds: string[],
+): string[] => {
+  const refused = verdict === "failed" || verdict === "not_writable";
+  if (!refused || existingMappings.length > 0) {
+    return [];
+  }
+  return verifiedSourceCalendarIds;
+};
+
+const getEffectiveSourceCalendarIds = async (
   database: Pick<BunSQLDatabase, "select">,
   destinationCalendarId: string,
-): Promise<number> => {
-  const mappings = await database
-    .select({ sourceCalendarId: sourceDestinationMappingsTable.sourceCalendarId })
-    .from(sourceDestinationMappingsTable)
-    .where(eq(sourceDestinationMappingsTable.destinationCalendarId, destinationCalendarId));
-
-  return mappings.length;
+): Promise<string[]> => {
+  const sources = await getEffectiveSourcesForDestination(database, destinationCalendarId);
+  return sources.map((source) => source.sourceCalendarId);
 };
 
 const syncDestinationsForUser = async (
@@ -904,7 +965,11 @@ const syncDestinationsForUser = async (
       ),
     );
 
-  const mappedSourceCount = await countMappedSources(database, config.destinationCalendarId);
+  const mappedSourceCalendarIds = await getEffectiveSourceCalendarIds(
+    database,
+    config.destinationCalendarId,
+  );
+  const mappedSourceCount = mappedSourceCalendarIds.length;
 
   const reportSkip = (calendarId: string, reason: DestinationSkipReason): void => {
     callbacks?.onCalendarSkipped?.({ calendarId, mappedSourceCount, reason });
@@ -971,7 +1036,14 @@ const syncDestinationsForUser = async (
           encryptionKey: config.encryptionKey,
           refreshLockStore: config.refreshLockStore,
           safeFetchOptions: config.safeFetchOptions,
-          rateLimiter: createProviderRateLimiter(redis, userId, destination.provider),
+          rateLimiter: createProviderRateLimiter(
+            redis,
+            userId,
+            destination.accountId,
+            destination.provider,
+            config.googleProjectRequestsPerMinute,
+          ),
+          mailboxLimiter: createMailboxLimiter(redis, destination.accountId, destination.provider),
           signal: config.abortSignal,
         }));
         const syncProvider = providerResolve.value;
@@ -984,7 +1056,7 @@ const syncDestinationsForUser = async (
         const providerRef = syncProvider;
 
         const sourceAuthorityStartedAt = performance.now();
-        const sourceCalendarIds = await getMappedSourceCalendarIds(
+        const sourceCalendarIds = await getEffectiveSourceCalendarIds(
           database,
           destination.calendarId,
         );
@@ -1047,7 +1119,7 @@ const syncDestinationsForUser = async (
                 database,
                 sourceCalendarIds,
                 async (lockedDatabase) => {
-                  sourceCalendarIdsAtLocalRead = await getMappedSourceCalendarIds(
+                  sourceCalendarIdsAtLocalRead = await getEffectiveSourceCalendarIds(
                     lockedDatabase,
                     destination.calendarId,
                   );
@@ -1095,6 +1167,7 @@ const syncDestinationsForUser = async (
                       lockedDatabase,
                       [...authoritativeSourceWindows.keys()],
                       localReadWindow,
+                      { destinationCalendarId: destination.calendarId },
                     );
                     eventReadDiagnostics = eventRead.diagnostics;
                     if (eventRead.events.length > 0) {
@@ -1147,7 +1220,7 @@ const syncDestinationsForUser = async (
           readState: () => Promise.resolve(reconciliationState),
           isCurrent: isAttemptCurrent,
           flush: createDatabaseFlush(database),
-          onProgress: callbacks?.onProgress,
+          onProgress: withPushPace(destination.provider, callbacks?.onProgress),
           onSyncEvent: (event) => {
             const enrichedEvent = {
               ...event,
@@ -1181,11 +1254,44 @@ const syncDestinationsForUser = async (
           }),
         });
 
+        const verdict = resolveDestinationAttemptVerdict(result, calendarAttempt.superseded);
+        const verifiedSourceCalendarIds = [...authoritativeSourceWindows.keys()];
+        const firstSyncedSourceCalendarIds = await recordCompletedFirstSyncs({
+          destinationCalendarId: destination.calendarId,
+          recordFirstSyncs: config.recordFirstSyncs,
+          superseded: calendarAttempt.superseded,
+          verdict,
+          verifiedSourceCalendarIds,
+        });
+
+        const firstSync = describeFirstSync({
+          awaitingSourceCalendarIds: sourceCalendarIdsAtLocalRead
+            .filter((sourceCalendarId) => !authoritativeSourceWindows.has(sourceCalendarId)),
+          completedSourceCalendarIds: firstSyncedSourceCalendarIds,
+          eventsAdded: result.added,
+          eventsAddFailed: result.addFailed,
+          rejectedSourceCalendarIds: resolveRejectedFirstSyncSources(
+            verdict,
+            reconciliationState.existingMappings,
+            verifiedSourceCalendarIds,
+          ),
+          sourceEventCounts: countEventsBySource(reconciliationState.localEvents),
+        });
+
+        const stillOwned = await applyDestinationAttemptVerdict({
+          database,
+          destination,
+          handle,
+          verdict,
+        });
+
         callbacks?.onCalendarComplete?.({
           provider: destination.provider,
           accountId: destination.accountId,
           calendarId: destination.calendarId,
           userId: destination.userId,
+          firstSync,
+          firstSyncedSourceCalendarIds,
           added: result.added,
           addFailed: result.addFailed,
           removed: result.removed,
@@ -1193,15 +1299,10 @@ const syncDestinationsForUser = async (
           conflictsResolved: result.conflictsResolved,
           errors: result.errors,
           durationMs: extractNumericField(calendarAttempt.syncEvent, "duration_ms"),
+          pushRemoved: stillOwned && verdict === "not_writable",
           ...(calendarAttempt.syncEvent && { syncEvent: calendarAttempt.syncEvent }),
         });
 
-        const stillOwned = await applyDestinationAttemptVerdict({
-          database,
-          destination,
-          handle,
-          verdict: resolveDestinationAttemptVerdict(result, calendarAttempt.superseded),
-        });
         if (!stillOwned) {
           return;
         }

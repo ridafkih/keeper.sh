@@ -1,4 +1,5 @@
 import { isThrottleStatus, parseRetryAfterMs } from "../../../core/utils/retry-after";
+import { ProviderThrottledError } from "../../../core/utils/provider-throttle";
 
 const OUTLOOK_MAX_THROTTLE_RETRIES = 5;
 
@@ -6,15 +7,10 @@ const OUTLOOK_MAX_THROTTLE_RETRIES = 5;
  * Graph reports mailbox throttling as 429 and, for MailboxConcurrency, as 503 with a
  * Retry-After header. Both are transient and the same occurrence succeeds on a retry.
  */
-class OutlookThrottledError extends Error {
-  public readonly status: number;
-  public readonly retryAfterMs: number | null;
-
+class OutlookThrottledError extends ProviderThrottledError {
   constructor(status: number, retryAfterMs: number | null, message: string) {
-    super(message);
+    super(status, retryAfterMs, message);
     this.name = "OutlookThrottledError";
-    this.status = status;
-    this.retryAfterMs = retryAfterMs;
   }
 }
 

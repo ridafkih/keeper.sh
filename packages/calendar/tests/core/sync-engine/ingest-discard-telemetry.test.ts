@@ -4,7 +4,6 @@ import type { IngestWideEventFields, IngestionChanges } from "../../../src/core/
 import type { StoredSourceEventState } from "../../../src/core/source/stored-event-state";
 import { createGoogleSourceFetcher } from "../../../src/providers/google/source/fetch-adapter";
 import { createCalDAVSourceFetcher } from "../../../src/providers/caldav/source/fetch-adapter";
-import { CalDAVUnreadableResourceError } from "../../../src/providers/caldav/shared/ics";
 import { createSourceIngestionPlan } from "../../../src/core/sync/sync-range";
 
 const NOW = new Date("2026-06-15T00:00:00.000Z");
@@ -14,17 +13,20 @@ const CALENDAR_ID = "calendar-id";
 const davMocks = vi.hoisted(() => ({
   calendarQuery: vi.fn(),
   fetchCalendarObjects: vi.fn(),
-  fetchCalendars: vi.fn(),
+  listCalendars: vi.fn(),
 }));
 
-vi.mock("tsdav", () => ({
-  DAVNamespaceShort: { DAV: "d" },
-  createDAVClient: () => Promise.resolve({
-    calendarQuery: davMocks.calendarQuery,
-    fetchCalendarObjects: davMocks.fetchCalendarObjects,
-    fetchCalendars: davMocks.fetchCalendars,
-  }),
-}));
+vi.mock("tsdav", async () => {
+  const { answerDiscoveryPropfind } = await import("../../providers/caldav/discovery-propfind");
+  return {
+    DAVNamespaceShort: { DAV: "d" },
+    createDAVClient: () => Promise.resolve({
+      calendarQuery: davMocks.calendarQuery,
+      fetchCalendarObjects: davMocks.fetchCalendarObjects,
+      propfind: answerDiscoveryPropfind(() => davMocks.listCalendars()),
+    }),
+  };
+});
 
 const storedEvent = (
   overrides: Partial<StoredSourceEventState> & Pick<StoredSourceEventState, "id">,
@@ -382,29 +384,24 @@ const createCalDAVFetcher = () => createCalDAVSourceFetcher({
 describe("CalDAV discards", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    davMocks.fetchCalendars.mockResolvedValue([]);
+    davMocks.listCalendars.mockResolvedValue([]);
   });
 
-  it("fails the run instead of deleting the stored event of an unreadable resource", async () => {
+  it("keeps the stored event of an unreadable resource and reports it as withheld", async () => {
     answerWith([
       icsFor("readable@example.com", "20260620T090000Z", "20260620T100000Z"),
       TRUNCATED_ICS,
     ]);
     const fetcher = createCalDAVFetcher();
 
-    const failure = await runIngest("caldav-calendar", () => fetcher.fetchEvents(), [
+    const run = await runIngest("caldav-calendar", () => fetcher.fetchEvents(), [
       storedEvent({ id: "state-readable", sourceEventUid: "readable@example.com" }),
       storedEvent({ id: "state-truncated", sourceEventUid: "truncated@example.com" }),
-    ]).then(
-      () => null,
-      (error: unknown) => error,
-    );
+    ]);
 
-    expect(failure).toBeInstanceOf(CalDAVUnreadableResourceError);
-    if (failure instanceof CalDAVUnreadableResourceError) {
-      expect(failure.skippedResourceCount).toBe(1);
-      expect(failure.skippedResourceReasons.join("; ")).toContain("END:VEVENT");
-    }
+    expect(run.changes.flatMap(({ deletes }) => deletes)).not.toContain("state-truncated");
+    expect(run.wideEvents.at(-1)?.["source_events.skipped_resources"]).toBe(1);
+    expect(run.wideEvents.at(-1)?.["source_events.withheld_count"]).toBe(1);
   });
 
   it("counts a stored event dropped for falling outside the sync window", async () => {

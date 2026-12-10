@@ -9,6 +9,14 @@ export default defineConfig({
     },
   },
   test: {
+    env: {
+      COMMIT_SHA: "test",
+      ENV: "test",
+      VERSION: "test",
+    },
+    deps: {
+      interopDefault: false,
+    },
     globals: true,
     /*
      * Suites here boot an in-process PGlite and apply their schema in a setup

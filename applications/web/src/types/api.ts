@@ -1,4 +1,9 @@
-import type { SyncRange } from "@keeper.sh/data-schemas";
+import type {
+  ExcludableAvailability,
+  SyncRange,
+  SyncRuleOverrides,
+  SyncRules,
+} from "@keeper.sh/data-schemas";
 
 export interface CalendarAccount {
   id: string;
@@ -14,6 +19,9 @@ export interface CalendarAccount {
   calendarCount: number;
   calendarsRefreshedAt: string | null;
   createdAt: string;
+  /** Present only on the account detail payload, and only for CalDAV accounts. */
+  caldavServerUrl?: string | null;
+  caldavUsername?: string | null;
 }
 
 export interface CalendarSource {
@@ -31,6 +39,7 @@ export interface CalendarSource {
   accountIdentifier: string | null;
   needsReauthentication: boolean;
   includeInIcalFeed: boolean;
+  excludeEventName: boolean;
   unavailableSince: string | null;
   disabled: boolean;
   providerMissingSince: string | null;
@@ -49,11 +58,13 @@ export interface CalendarDetail {
   calendarUrl: string | null;
   customEventName: string;
   excludeAllDayEvents: boolean;
+  excludeAvailabilities: ExcludableAvailability[];
   excludeEventDescription: boolean;
   excludeEventLocation: boolean;
   excludeEventName: boolean;
   excludeFocusTime: boolean;
   excludeOutOfOffice: boolean;
+  excludeTitleKeywords: string[];
   treatFullDayTimedEventsAsAllDay: boolean;
   syncFutureRange: SyncRange;
   syncHistoricRange: SyncRange;
@@ -61,6 +72,7 @@ export interface CalendarDetail {
   ingestFailureCount: number;
   ingestLastFailureAt: string | null;
   markEventsAsPrivate: boolean;
+  disableEventReminders: boolean;
   providerMissingSince: string | null;
   destinationIds: string[];
   sourceIds: string[];
@@ -69,11 +81,40 @@ export interface CalendarDetail {
   updatedAt: string;
 }
 
+export interface SourceDestinations {
+  destinationIds: string[];
+  customizedDestinationIds: string[];
+}
+
+export interface InheritedSource {
+  sourceCalendarId: string;
+  viaCalendarIds: string[];
+}
+
+export interface DestinationSources {
+  sourceIds: string[];
+  inheritedSources: InheritedSource[];
+}
+
+export interface MappingSyncRules {
+  sourceCalendarId: string;
+  destinationCalendarId: string;
+  includeUpstreamSources: boolean;
+  overrides: SyncRuleOverrides<ExcludableAvailability>;
+  sourceRules: SyncRules<ExcludableAvailability>;
+  effectiveRules: SyncRules<ExcludableAvailability>;
+}
+
 export interface ApiEvent {
   id: string;
   eventStateId: string | null;
+  title: string | null;
+  description: string | null;
+  location: string | null;
   startTime: string;
   endTime: string;
+  /** Whole-day event: `startTime`/`endTime` are the UTC-midnight day bounds. */
+  isAllDay: boolean;
   calendarId: string;
   calendarName: string;
   calendarProvider: string;
@@ -83,4 +124,5 @@ export interface ApiEvent {
 export interface ApiEventSummary {
   id: string;
   startTime: string;
+  isAllDay: boolean;
 }

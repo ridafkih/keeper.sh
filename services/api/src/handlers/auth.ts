@@ -1,103 +1,40 @@
-import { hasOAuthProviderApi } from "@keeper.sh/auth";
+import { hasOAuthProviderApi, routeOidcCallbackRequest } from "@keeper.sh/auth";
+import { loggedPathFor } from "@keeper.sh/otelemetry/tracing";
 import { auth, authCapabilities, env } from "@/context";
 import { prepareOAuthTokenRequest } from "./auth-oauth-resource";
 import { context, widelog } from "@/utils/logging";
 import { resolveOutcome } from "@/utils/middleware";
 import { labelFailure } from "@/utils/error-labelling";
+import { readAuthErrorDetail } from "@/utils/auth-error-detail";
+import {
+  describeCheckoutCreation,
+  isCheckoutCreation,
+  readCheckoutCreation,
+} from "@/utils/billing-funnel";
+import type { CheckoutCreation } from "@/utils/billing-funnel";
+import { createSessionCookies } from "@/utils/session-cookies";
+import type { SessionCookies } from "@/utils/session-cookies";
 
-const COMPANION_COOKIE_NAME = "keeper.has_session";
-const COMPANION_COOKIE_SET = `${COMPANION_COOKIE_NAME}=1; Path=/; SameSite=Lax`;
-const COMPANION_COOKIE_CLEAR = `${COMPANION_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax`;
+let sessionCookies: Promise<SessionCookies> | null = null;
 
-const isNullSession = (body: unknown): body is null | { session: null } => {
-  if (body === null) {
-    return true;
-  }
-  if (typeof body !== "object") {
-    return false;
-  }
-  if (!("session" in body)) {
-    return false;
-  }
-  return body.session === null;
+const resolveSessionCookies = (): Promise<SessionCookies> => {
+  sessionCookies ??= auth.$context.then(({ authCookies }) => createSessionCookies(authCookies));
+  return sessionCookies;
 };
 
-const clearSessionCookies = (response: Response): Response => {
-  const headers = new Headers(response.headers);
-  const expiredCookie = "Path=/; Max-Age=0; HttpOnly; SameSite=Lax";
-  headers.append("Set-Cookie", `better-auth.session_token=; ${expiredCookie}`);
-  headers.append("Set-Cookie", `better-auth.session_data=; ${expiredCookie}`);
-  headers.append("Set-Cookie", COMPANION_COOKIE_CLEAR);
-  return new Response(response.body, {
-    headers,
-    status: response.status,
-    statusText: response.statusText,
-  });
-};
-
-const hasSessionTokenSet = (response: Response): boolean => {
-  const cookies = response.headers.getSetCookie();
-  return cookies.some(
-    (cookie) => cookie.includes("better-auth.session_token=") && !cookie.includes("Max-Age=0"),
-  );
-};
-
-const hasSessionTokenCleared = (response: Response): boolean => {
-  const cookies = response.headers.getSetCookie();
-  return cookies.some(
-    (cookie) => cookie.includes("better-auth.session_token=") && cookie.includes("Max-Age=0"),
-  );
-};
-
-const withCompanionCookie = (response: Response, cookie: string): Response => {
-  const headers = new Headers(response.headers);
-  headers.append("Set-Cookie", cookie);
-  return new Response(response.body, {
-    headers,
-    status: response.status,
-    statusText: response.statusText,
-  });
-};
-
-const processAuthResponse = async (pathname: string, response: Response): Promise<Response> => {
-  if (hasSessionTokenSet(response)) {
-    return withCompanionCookie(response, COMPANION_COOKIE_SET);
-  }
-
-  if (hasSessionTokenCleared(response)) {
-    return withCompanionCookie(response, COMPANION_COOKIE_CLEAR);
-  }
-
-  if (pathname !== "/api/auth/get-session") {
-    return response;
-  }
-
-  const body = await response.clone().json();
-
-  if (!isNullSession(body)) {
-    return response;
-  }
-
-  return clearSessionCookies(response);
-};
-
-const isUnauthenticatedRequest = (request: Request): boolean => {
+const isUnauthenticatedRequest = (request: Request, cookies: SessionCookies): boolean => {
   const authorization = request.headers.get("authorization");
   if (authorization && authorization.trim().length > 0) {
     return false;
   }
 
-  const cookie = request.headers.get("cookie");
-  if (cookie && cookie.includes("better-auth.session_token=")) {
-    return false;
-  }
-
-  return true;
+  return !cookies.hasSessionToken(request);
 };
 
 const prepareUnauthenticatedRegisterRequest = async (
   pathname: string,
   request: Request,
+  cookies: SessionCookies,
 ): Promise<Request> => {
   if (pathname !== "/api/auth/oauth2/register") {
     return request;
@@ -107,7 +44,7 @@ const prepareUnauthenticatedRegisterRequest = async (
     return request;
   }
 
-  if (!isUnauthenticatedRequest(request)) {
+  if (!isUnauthenticatedRequest(request, cookies)) {
     return request;
   }
 
@@ -150,32 +87,73 @@ const processAuth = async (pathname: string, request: Request): Promise<Response
     }
   }
 
-  const preparedRequest = await prepareUnauthenticatedRegisterRequest(pathname, request);
+  const cookies = await resolveSessionCookies();
+  const preparedRequest = await prepareUnauthenticatedRegisterRequest(pathname, request, cookies);
   const preparedTokenRequest = await prepareOAuthTokenRequest({
     mcpPublicUrl: env.MCP_PUBLIC_URL,
     pathname,
     request: preparedRequest,
   });
 
-  const response = await auth.handler(preparedTokenRequest.request);
-  return processAuthResponse(pathname, response);
+  const response = await auth.handler(routeOidcCallbackRequest(preparedTokenRequest.request));
+  return cookies.finalizeAuthResponse(pathname, request, response);
+};
+
+const recordAuthErrorDetail = async (response: Response): Promise<void> => {
+  const detail = await readAuthErrorDetail(response);
+  if (!detail) {
+    return;
+  }
+  if (detail.code) {
+    widelog.set("auth.error_code", detail.code);
+  }
+  if (detail.description) {
+    widelog.set("auth.error_description", detail.description);
+  }
+};
+
+const readRequestJson = async (request: Request): Promise<unknown> => {
+  try {
+    return await request.clone().json();
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return null;
+    }
+    throw error;
+  }
+};
+
+const readCheckoutCreationOf = async (
+  pathname: string,
+  request: Request,
+): Promise<CheckoutCreation | null> => {
+  if (!isCheckoutCreation(pathname, request.method)) {
+    return null;
+  }
+  return readCheckoutCreation(await readRequestJson(request));
 };
 
 const handleAuthRequest = (pathname: string, request: Request): Promise<Response> =>
   context(async () => {
     const requestId = request.headers.get("x-request-id") ?? crypto.randomUUID();
+    const loggedPath = loggedPathFor(pathname);
 
-    widelog.set("operation.name", `${request.method} ${pathname}`);
+    widelog.set("operation.name", `${request.method} ${loggedPath}`);
     widelog.set("operation.type", "auth");
     widelog.set("request.id", requestId);
     widelog.set("http.method", request.method);
-    widelog.set("http.path", pathname);
+    widelog.set("http.path", loggedPath);
 
     try {
       return await widelog.time.measure("duration_ms", async () => {
+        const checkoutCreation = await readCheckoutCreationOf(pathname, request);
         const response = await processAuth(pathname, request);
         widelog.set("status_code", response.status);
+        if (checkoutCreation) {
+          widelog.setFields(describeCheckoutCreation(checkoutCreation, response.status));
+        }
         widelog.set("outcome", resolveOutcome(response.status));
+        await recordAuthErrorDetail(response);
         return response;
       });
     } catch (error) {

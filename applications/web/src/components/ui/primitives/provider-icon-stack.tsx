@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { AnimatePresence, LazyMotion } from "motion/react";
 import { loadMotionFeatures } from "@/lib/motion-features";
 import * as m from "motion/react-m";
@@ -8,11 +9,13 @@ interface ProviderIconStackProps {
   providers: { provider?: string; calendarType?: string }[];
   max?: number;
   animate?: boolean;
+  /** Sits inside the stack's own absolute box, so it tracks the icons rather than the flex row. */
+  leading?: ReactNode;
 }
 
 function ProviderIconStackItem({ provider, calendarType }: { provider?: string; calendarType?: string }) {
   return (
-    <div className="size-6 rounded-full bg-background-elevated border border-border-elevated flex items-center justify-center">
+    <div className="size-6 rounded-full bg-background border border-interactive-border flex items-center justify-center">
       <ProviderIcon provider={provider} calendarType={calendarType} size={12} />
     </div>
   );
@@ -26,14 +29,15 @@ function resolveInitial(animate: boolean) {
   return false as const;
 }
 
-function ProviderIconStack({ providers, max = 4, animate = false }: ProviderIconStackProps) {
+function ProviderIconStack({ providers, max = 4, animate = false, leading }: ProviderIconStackProps) {
   const visible = providers.slice(0, max);
   const overflow = providers.length - max;
   const initial = resolveInitial(animate);
 
   return (
     <LazyMotion features={loadMotionFeatures}>
-      <div className="absolute flex items-center justify-end overflow-visible pr-1">
+      <div className="absolute flex items-center justify-end gap-2 overflow-visible pr-1">
+        {leading}
         <div className="flex items-center">
           <AnimatePresence mode="sync">
             {visible.map((entry, index) => (
@@ -57,7 +61,7 @@ function ProviderIconStack({ providers, max = 4, animate = false }: ProviderIcon
                 exit={HIDDEN}
                 className="max-w-3 flex justify-start"
             >
-              <div className="size-6 min-w-6 grid place-items-center bg-background-elevated border border-border-elevated rounded-full">
+              <div className="size-6 min-w-6 grid place-items-center bg-background border border-interactive-border rounded-full">
                   <Text size="xs" tone="muted" className="tabular-nums text-[0.625rem]">+{overflow}</Text>
                 </div>
               </m.div>

@@ -3,16 +3,19 @@ import ipaddr from "ipaddr.js";
 import { getDomain } from "tldts";
 import { RequestTimeoutError, buildTimeoutSignal } from "../core/utils/fetch-with-timeout";
 import type { TimeoutSignal } from "../core/utils/fetch-with-timeout";
+import { DEFAULT_MAX_RESPONSE_BYTES, limitResponseBody, ResponseTooLargeError } from "./bounded-response";
 
 const ALLOWED_PROTOCOLS = new Set(["http:", "https:"]);
 const MAX_REDIRECTS = 10;
 const REDIRECT_STATUS_CODES = new Set([301, 302, 303, 307, 308]);
 const STALE_SOCKET_ERROR_CODE = "ECONNRESET";
+const NO_ROUTE_ERROR_CODE = "ENETUNREACH";
 const SITE_BOUNDARY_OPTIONS = { allowPrivateDomains: true };
 
 interface SafeFetchOptions {
   blockPrivateResolution?: boolean;
   allowedPrivateHosts?: Set<string>;
+  maxResponseBytes?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
 }
@@ -26,6 +29,9 @@ class UrlSafetyError extends Error {
 
 type SafeFetch = (input: string | Request | URL, init?: RequestInit) => Promise<Response>;
 
+const GLOBAL_UNICAST_IPV6 = ipaddr.parseCIDR("2000::/3");
+const IPV6_DOCUMENTATION = ipaddr.parseCIDR("3fff::/20");
+
 const normalizeToIPv4 = (parsed: ipaddr.IPv4 | ipaddr.IPv6): ipaddr.IPv4 | ipaddr.IPv6 => {
   if (parsed.kind() === "ipv6" && "isIPv4MappedAddress" in parsed && parsed.isIPv4MappedAddress()) {
     return parsed.toIPv4Address();
@@ -33,17 +39,23 @@ const normalizeToIPv4 = (parsed: ipaddr.IPv4 | ipaddr.IPv6): ipaddr.IPv4 | ipadd
   return parsed;
 };
 
-const isUnicastAddress = (address: string): boolean => {
+const isGloballyRoutableAddress = (address: string): boolean => {
   try {
     const parsed = normalizeToIPv4(ipaddr.parse(address));
-    return parsed.range() === "unicast";
+    if (parsed.kind() === "ipv4") {
+      return parsed.range() === "unicast";
+    }
+    if (parsed.range() !== "unicast" || parsed.match(IPV6_DOCUMENTATION)) {
+      return false;
+    }
+    return parsed.match(GLOBAL_UNICAST_IPV6);
   } catch {
     return false;
   }
 };
 
-const assertUnicastAddress = (address: string, message: string): void => {
-  if (!isUnicastAddress(address)) {
+const assertGloballyRoutableAddress = (address: string, message: string): void => {
+  if (!isGloballyRoutableAddress(address)) {
     throw new UrlSafetyError(message);
   }
 };
@@ -128,14 +140,14 @@ const resolveConnection = async (url: string, options?: SafeFetchOptions): Promi
   const hostname = stripBrackets(parsed.hostname);
 
   if (ipaddr.isValid(hostname)) {
-    assertUnicastAddress(hostname, "The provided URL points to a private or reserved network address.");
+    assertGloballyRoutableAddress(hostname, "The provided URL points to a private or reserved network address.");
     return null;
   }
 
   const addresses = await resolveAllAddresses(hostname);
 
   for (const address of addresses) {
-    assertUnicastAddress(address, "The provided URL resolves to a private or reserved network address.");
+    assertGloballyRoutableAddress(address, "The provided URL resolves to a private or reserved network address.");
   }
 
   return buildPinnedConnection(parsed, addresses);
@@ -284,6 +296,22 @@ const markWithheldCredentials = (response: Response, redirectedTo: string): Resp
 const getWithheldCredentials = (response: Response): WithheldCredentials | null =>
   (Reflect.get(response, WITHHELD_CREDENTIALS) as WithheldCredentials | undefined) ?? null;
 
+const limitResponse = (
+  response: Response,
+  options: SafeFetchOptions | undefined,
+  transfer: AbortController,
+): Response => {
+  const limited = limitResponseBody(response, {
+    maxBytes: options?.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
+    stopTransfer: (reason) => transfer.abort(reason),
+  });
+  const withheld = getWithheldCredentials(response);
+  if (!withheld || limited === response) {
+    return limited;
+  }
+  return markWithheldCredentials(limited, withheld.redirectedTo);
+};
+
 const isStaleSocketError = (error: unknown): boolean => error instanceof Error && "code" in error && error.code === STALE_SOCKET_ERROR_CODE;
 
 const isReplayableBody = (body: RequestInit["body"]): boolean => !body || typeof body === "string" || body instanceof URLSearchParams || body instanceof Blob || body instanceof ArrayBuffer || ArrayBuffer.isView(body);
@@ -341,13 +369,23 @@ const isTransportFailure = (error: unknown): boolean => {
   return "code" in error && typeof error.code === "string";
 };
 
+const hasNoRouteToNetwork = (error: unknown): boolean =>
+  error instanceof Error && "code" in error && error.code === NO_ROUTE_ERROR_CODE;
+
+const failureToReport = (earlier: unknown, latest: unknown): unknown => {
+  if (earlier !== null && hasNoRouteToNetwork(latest)) {
+    return earlier;
+  }
+  return latest;
+};
+
 const fetchPinned = async (
   input: string | Request | URL,
   init: BunFetchRequestInit,
   headers: Record<string, string>,
   connection: PinnedConnection,
 ): Promise<Response> => {
-  let lastError: unknown = new UrlSafetyError("The provided URL could not be resolved to any IP address.");
+  let failure: unknown = null;
 
   for (const url of connection.urls) {
     const request = buildPinnedRequest(input, init, headers, connection, url);
@@ -357,11 +395,11 @@ const fetchPinned = async (
       if (!isTransportFailure(error) || !isReplayableRequest(input, init)) {
         throw error;
       }
-      lastError = error;
+      failure = failureToReport(failure, error);
     }
   }
 
-  throw lastError;
+  throw failure ?? new UrlSafetyError("The provided URL could not be resolved to any IP address.");
 };
 
 const performFetch = (
@@ -452,8 +490,9 @@ const resolveExternalSignal = (
   input: string | Request | URL,
   init: RequestInit | undefined,
   options: SafeFetchOptions | undefined,
+  transfer: AbortController,
 ): AbortSignal | null => {
-  const signals: AbortSignal[] = [];
+  const signals: AbortSignal[] = [transfer.signal];
   if (options?.signal) {
     signals.push(options.signal);
   }
@@ -480,7 +519,8 @@ const createSafeFetch = (options?: SafeFetchOptions): SafeFetch => async (input,
 
     const callerWantsManual = init?.redirect === "manual";
 
-    const externalSignal = resolveExternalSignal(input, init, options);
+    const transfer = new AbortController();
+    const externalSignal = resolveExternalSignal(input, init, options, transfer);
     const timeout = resolveTimeoutSignal(options, externalSignal);
     const signal = resolveRequestSignal(timeout, externalSignal);
     const headers = mergeHeaderRecord(input, init);
@@ -489,15 +529,19 @@ const createSafeFetch = (options?: SafeFetchOptions): SafeFetch => async (input,
       const response = await performFetch(input, { ...init, redirect: "manual", signal }, headers, connection);
 
       if (!isRedirect(response)) {
-        return response;
+        return limitResponse(response, options, transfer);
       }
 
       if (callerWantsManual) {
         assertManualRedirectKeepsCredentials(url, response);
-        return response;
+        return limitResponse(response, options, transfer);
       }
 
-      return await followRedirects(url, response, init, headers, options, signal);
+      return limitResponse(
+        await followRedirects(url, response, init, headers, options, signal),
+        options,
+        transfer,
+      );
     } catch (error) {
       if (timeout?.isTimeout() && options?.timeoutMs) {
         throw new RequestTimeoutError(options.timeoutMs);
@@ -506,5 +550,12 @@ const createSafeFetch = (options?: SafeFetchOptions): SafeFetch => async (input,
     }
   };
 
-export { createSafeFetch, getWithheldCredentials, UrlSafetyError, validateUrlSafety };
+export {
+  createSafeFetch,
+  DEFAULT_MAX_RESPONSE_BYTES,
+  getWithheldCredentials,
+  ResponseTooLargeError,
+  UrlSafetyError,
+  validateUrlSafety,
+};
 export type { SafeFetchOptions, WithheldCredentials };

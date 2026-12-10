@@ -15,6 +15,7 @@ import {
   parseStoredSourceEventStatesRecoveringInvalid,
   type StoredSourceEventState,
 } from "../source/stored-event-state";
+import { loggedIdentifierFor } from "../telemetry/logged-identifier";
 import { recordSegment } from "../telemetry/segments";
 
 type IngestWideEventFields = Record<string, boolean | number | string>;
@@ -45,6 +46,9 @@ const summarizeWideEventList = (
   Math.max(values.length - WIDE_EVENT_LIST_LIMIT, 0),
 );
 
+const summarizeLoggedIdentifiers = (values: ReadonlySet<string>): string =>
+  summarizeWideEventList([...values].map((value) => loggedIdentifierFor(value)));
+
 interface DiscardedSourceEventCounts {
   outsideSyncWindow: number;
   unrepresentable: number;
@@ -64,6 +68,7 @@ interface FetchEventsResult {
   skippedResourceCount?: number;
   skippedResourceReasons?: string[];
   unsupportedEventUids?: string[];
+  withheldEventUids?: string[];
   syncWindow?: SyncWindow;
   coverage?: {
     futureRange: SyncRange;
@@ -237,8 +242,13 @@ const ingestSource = async (options: IngestSourceOptions): Promise<IngestionResu
     if (unsupportedEventUids.size > 0) {
       sourceEvents = sourceEvents.filter(({ uid }) => !unsupportedEventUids.has(uid));
       wideEvent["source_events.unsupported_count"] = unsupportedEventUids.size;
-      wideEvent["source_events.unsupported_uids"] =
-        summarizeWideEventList([...unsupportedEventUids]);
+      wideEvent["source_events.unsupported_uid_hashes"] =
+        summarizeLoggedIdentifiers(unsupportedEventUids);
+    }
+    const withheldEventUids = new Set(fetchResult.withheldEventUids);
+    if (withheldEventUids.size > 0) {
+      wideEvent["source_events.withheld_count"] = withheldEventUids.size;
+      wideEvent["source_events.withheld_uid_hashes"] = summarizeLoggedIdentifiers(withheldEventUids);
     }
     if (sourceEvents.some((event) => event.recurrenceRule)) {
       const recurrenceWindow = fetchResult.syncWindow;
@@ -258,7 +268,7 @@ const ingestSource = async (options: IngestSourceOptions): Promise<IngestionResu
         const overBudgetUids = new Set(overBudget.map(({ uid }) => uid));
         sourceEvents = sourceEvents.filter(({ uid }) => !overBudgetUids.has(uid));
         wideEvent["recurrence.over_budget_count"] = overBudget.length;
-        wideEvent["recurrence.over_budget_uids"] = summarizeWideEventList([...overBudgetUids]);
+        wideEvent["recurrence.over_budget_uid_hashes"] = summarizeLoggedIdentifiers(overBudgetUids);
       }
     }
 
@@ -336,6 +346,11 @@ const ingestSource = async (options: IngestSourceOptions): Promise<IngestionResu
           parseResult.failures,
           fetchResult.events,
         );
+        const withheldStateIds = new Set(
+          [...existingEvents, ...parseResult.failures.map(({ event }) => event)]
+            .filter(({ sourceEventUid }) => sourceEventUid !== null && withheldEventUids.has(sourceEventUid))
+            .map(({ id }) => id),
+        );
         return {
           eventsToAdd: additions,
           eventStateIdsToRemove: [...new Set([
@@ -358,7 +373,7 @@ const ingestSource = async (options: IngestSourceOptions): Promise<IngestionResu
                 isDeltaSync,
               },
             ),
-          ])],
+          ])].filter((id) => !withheldStateIds.has(id)),
         };
       });
 
@@ -434,7 +449,7 @@ const ingestSource = async (options: IngestSourceOptions): Promise<IngestionResu
         wideEvent["recurrence.event_state_id"] = error.eventStateId;
       }
       wideEvent["recurrence.limit"] = error.limit;
-      wideEvent["recurrence.source_event_uid"] = error.sourceEventUid;
+      wideEvent["recurrence.source_event_uid_hash"] = loggedIdentifierFor(error.sourceEventUid);
     }
 
     throw error;
