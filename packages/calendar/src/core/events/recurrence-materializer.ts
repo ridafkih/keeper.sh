@@ -384,6 +384,19 @@ const resolveSeriesTimeZones = (
   return { expansionTimeZone: timeZone, seriesTimeZone: timeZone };
 };
 
+const getRecurrenceWindowLookbackMilliseconds = (
+  master: Pick<SyncableEvent, "endTime" | "recurrenceDuration" | "startTime">,
+): number => {
+  if (master.recurrenceDuration) {
+    return Math.max(
+      getIcsDurationNominalMilliseconds(master.recurrenceDuration) + MS_PER_DAY,
+      0,
+    );
+  }
+
+  return Math.max(master.endTime.getTime() - master.startTime.getTime(), 0);
+};
+
 const materializeMaster = (
   master: SyncableEvent,
   overriddenSlots: Set<number>,
@@ -399,13 +412,8 @@ const materializeMaster = (
   );
   const recurrenceStart = toRecurrenceWallTime(master.startTime, timeZone);
   const recurrenceEnd = toRecurrenceWallTime(window.end, timeZone);
-  let durationForWindowLookback = master.endTime.getTime() - master.startTime.getTime();
-  if (master.recurrenceDuration) {
-    durationForWindowLookback = getIcsDurationNominalMilliseconds(master.recurrenceDuration)
-      + MS_PER_DAY;
-  }
   const recurrenceWindowStart = toRecurrenceWallTime(
-    new Date(window.start.getTime() - Math.max(durationForWindowLookback, 0)),
+    new Date(window.start.getTime() - getRecurrenceWindowLookbackMilliseconds(master)),
     timeZone,
   );
   if (isSeriesExhaustedBeforeWindow(master.recurrenceRule, recurrenceWindowStart, timeZone)) {
@@ -591,6 +599,7 @@ const findSourceEventsExceedingRecurrenceBudget = (
 
 export {
   findSourceEventsExceedingRecurrenceBudget,
+  getRecurrenceWindowLookbackMilliseconds,
   materializeRecurrenceEvents,
   RecurrenceMaterializationLimitError,
 };

@@ -9,16 +9,20 @@ import {
   createGoogleUserRateLimiter,
   withGoogleProjectBudget,
   createRedisRateLimiter,
+  createAdaptiveCalDAVAccountLimiter,
   createCalDAVAccountRateLimiter,
   createHostRateLimiter,
   createOutlookAccountSemaphore,
   createOutlookRequestLimiter,
   isCalDAVProvider,
+  readProviderThrottle,
   isHostedCalDAVProvider,
   getCalDAVAccountRequestsPerMinute,
+  getCalDAVAccountThrottlePolicy,
   ensureValidToken,
   REDIS_UNAVAILABLE_SLUG,
   isRedisUnavailableError,
+  isResponseTooLargeError,
   isTimeoutError,
   buildReauthenticationDemandFields,
   resolveReauthenticationDemandAction,
@@ -28,6 +32,7 @@ import {
   measureRedisCommand,
   measureSegment,
   recordSegment,
+  getEffectiveDestinationRangesForSource,
 } from "@keeper.sh/calendar";
 import {
   INGEST_SOURCE_TIMEOUT_MS,
@@ -60,9 +65,12 @@ import {
   caldavCredentialsTable,
   eventStatesTable,
   oauthCredentialsTable,
-  sourceDestinationMappingsTable,
 } from "@keeper.sh/database/schema";
 import { and, arrayContains, asc, count, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import {
+  DESTINATION_EXCLUDES_TENTATIVE,
+  requiresTentativeIngestion,
+} from "./tentative-ingestion";
 import { context, widelog } from "@/utils/logging";
 import { pendingFirstSyncMappingCount, recordPendingFirstSyncs } from "@/utils/first-sync-fields";
 import {
@@ -247,6 +255,9 @@ const resolveIngestErrorSlug = (error: unknown): string => {
   if (error instanceof CalDAVUnreadableResourceError) {
     recordSkippedResources(error.skippedResourceCount, error.skippedResourceReasons);
     return "provider-partial-response";
+  }
+  if (isResponseTooLargeError(error)) {
+    return "provider-response-too-large";
   }
   if (!isTimeoutError(error)) {
     return "provider-api-error";
@@ -656,6 +667,10 @@ const resolveRateLimiter = (
 
   if (isCalDAVProvider(provider)) {
     if (isHostedCalDAVProvider(provider) && source.accountId) {
+      const throttlePolicy = getCalDAVAccountThrottlePolicy(provider);
+      if (throttlePolicy) {
+        return createAdaptiveCalDAVAccountLimiter(refreshLockRedis, source.accountId, throttlePolicy);
+      }
       return createCalDAVAccountRateLimiter(
         refreshLockRedis,
         source.accountId,
@@ -683,22 +698,11 @@ const getRequiredSourceRanges = async (
   lane: IngestLane,
   sourceCalendarId: string,
 ): Promise<RequiredSourceRanges> => {
-  const mappings = await measureDatabaseRead(lane.pooledQueryGate,() => database
-    .select({
-      syncFutureRange: calendarsTable.syncFutureRange,
-      syncHistoricRange: calendarsTable.syncHistoricRange,
-    })
-    .from(sourceDestinationMappingsTable)
-    .innerJoin(
-      calendarsTable,
-      eq(sourceDestinationMappingsTable.destinationCalendarId, calendarsTable.id),
-    )
-    .where(and(
-      eq(sourceDestinationMappingsTable.sourceCalendarId, sourceCalendarId),
-      eq(calendarsTable.disabled, false),
-      arrayContains(calendarsTable.capabilities, ["push"]),
-    )));
-  return createRequiredSourceRanges(mappings);
+  const destinationRanges = await measureDatabaseRead(
+    lane.pooledQueryGate,
+    () => getEffectiveDestinationRangesForSource(database, sourceCalendarId),
+  );
+  return createRequiredSourceRanges(destinationRanges);
 };
 
 const hasSourceAuthorityChanged = (
@@ -1020,6 +1024,10 @@ const resolveRejectedOutcome = (reason: unknown): IngestOutcome => {
   if (isIngestBaselineMovedError(reason)) {
     return { kind: "baseline-moved" };
   }
+  const throttle = readProviderThrottle(reason);
+  if (throttle) {
+    return { kind: "throttled", retryAfterMs: throttle.retryAfterMs };
+  }
   return { backoff: resolveBackoffDecision(reason), kind: "failed" };
 };
 
@@ -1217,9 +1225,6 @@ const ingestOAuthSources = async (
           widelog.set("provider.account_id", source.accountId);
           widelog.set("provider.calendar_id", source.calendarId);
           recordPendingFirstSyncs(source.pendingFirstSyncMappingCount);
-          if (source.externalCalendarId) {
-            widelog.set("provider.external_calendar_id", source.externalCalendarId);
-          }
 
           try {
             const run = await widelog.time.measure("duration_ms", () =>
@@ -1229,6 +1234,7 @@ const ingestOAuthSources = async (
                     accountId: calendarAccountsTable.id,
                     accessToken: oauthCredentialsTable.accessToken,
                     excludeAvailabilities: calendarsTable.excludeAvailabilities,
+                    excludesTentativeForADestination: DESTINATION_EXCLUDES_TENTATIVE,
                     expiresAt: oauthCredentialsTable.expiresAt,
                     externalCalendarId: calendarsTable.externalCalendarId,
                     failureCount: calendarsTable.ingestFailureCount,
@@ -1307,7 +1313,7 @@ const ingestOAuthSources = async (
                 const fetcher = resolveOAuthFetcher(currentSource.provider, {
                   accessToken: tokenState.accessToken,
                   calendarId: source.calendarId,
-                  excludesTentative: currentSource.excludeAvailabilities.includes("tentative"),
+                  excludesTentative: requiresTentativeIngestion(currentSource),
                   externalCalendarId: currentSource.externalCalendarId,
                   syncToken: ingestionState.syncToken,
                   rateLimiter,
@@ -1535,6 +1541,7 @@ const ingestCalDAVSources = async (
                   onBeforeRequest: async () => {
                     await rateLimiter?.acquire(1, signal);
                   },
+                  ...(rateLimiter?.reportThrottle && { onThrottle: rateLimiter.reportThrottle }),
                   serverUrl: currentSource.serverUrl,
                   username: currentSource.username,
                   password: decryptPassword(currentSource.encryptedPassword, encryptionKey),

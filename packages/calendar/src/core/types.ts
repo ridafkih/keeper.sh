@@ -86,10 +86,25 @@ interface PushResult {
   echo?: PushEchoComparison;
   error?: string;
   errorType?: string;
+  reason?: string;
   statusCode?: number;
   shouldContinue?: boolean;
   conflictResolved?: boolean;
+  stored?: StoredMirrorState;
   writeAccessDenied?: boolean;
+}
+
+/*
+ * What a destination actually kept for a mirror it was just sent, read from its own
+ * response. Destinations rewrite fields they will not store as sent (a location filled
+ * in, a description cut short, an availability they cannot represent), so a mirror is
+ * judged against this rather than against what Keeper meant to write.
+ */
+interface StoredMirrorState {
+  availability?: EventAvailability;
+  contentHash?: string;
+  endTime?: Date;
+  startTime?: Date;
 }
 
 interface PushEchoValueLengths {
@@ -125,6 +140,7 @@ interface DeleteResult {
   success: boolean;
   error?: string;
   errorType?: string;
+  reason?: string;
   statusCode?: number;
   shouldContinue?: boolean;
   writeAccessDenied?: boolean;
@@ -234,6 +250,7 @@ export type {
   MaterializedSyncableEvent,
   ProviderThrottleMetrics,
   PushEchoComparison,
+  StoredMirrorState,
   PushEchoDivergedLengths,
   PushEchoFieldDivergence,
   PushEchoUncomparableReason,

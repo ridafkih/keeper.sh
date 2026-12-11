@@ -8,6 +8,7 @@ import {
   buildCalendarObjectFilters,
   CALDAV_MULTIGET_BATCH_SIZE,
   isCalendarObjectPath,
+  MAX_CALDAV_RESPONSE_BYTES,
 } from "./api";
 import { createDigestAwareFetch } from "./digest-fetch";
 import { runInRequestScope } from "./response-status-scope";
@@ -21,8 +22,10 @@ import type { SafeFetchOptions, WithheldCredentials } from "../../../utils/safe-
 import type { CalDAVClientConfig, CalendarInfo } from "../types";
 import { measureProviderRequest } from "../../../core/telemetry/segments";
 import { fetchMultiGetBatch } from "./multiget";
+import { readResponsePrecondition } from "./precondition";
 
 const MISSING_HREF_SAMPLE_SIZE = 5;
+const CALDAV_ERROR_BODY_SAMPLE_BYTES = 4096;
 
 const CALENDAR_DISCOVERY_PROPS = {
   "c:calendar-description": {},
@@ -85,14 +88,28 @@ class CalDAVIncompleteMultiGetError extends Error {
 
 type CalDAVWriteOperation = "create" | "delete" | "update";
 
+const describeHttpFailure = (
+  response: Response,
+  operation: CalDAVWriteOperation,
+  precondition: string | null,
+): string => {
+  const summary = `CalDAV ${operation} failed: ${response.status} ${response.statusText}`.trim();
+  if (!precondition) {
+    return summary;
+  }
+  return `${summary} (${precondition})`;
+};
+
 class CalDAVHttpError extends Error {
   readonly operation: CalDAVWriteOperation;
+  readonly precondition: string | null;
   readonly status: number;
 
-  constructor(response: Response, operation: CalDAVWriteOperation) {
-    super(`CalDAV ${operation} failed: ${response.status} ${response.statusText}`.trim());
+  constructor(response: Response, operation: CalDAVWriteOperation, precondition: string | null = null) {
+    super(describeHttpFailure(response, operation, precondition));
     this.name = "CalDAVHttpError";
     this.operation = operation;
+    this.precondition = precondition;
     this.status = response.status;
   }
 }
@@ -120,8 +137,8 @@ class CalDAVWithheldCredentialsError extends Error {
 }
 
 class CalDAVCreateConflictError extends CalDAVHttpError {
-  constructor(response: Response) {
-    super(response, "create");
+  constructor(response: Response, precondition: string | null = null) {
+    super(response, "create", precondition);
     this.name = "CalDAVCreateConflictError";
   }
 }
@@ -134,10 +151,14 @@ const assertSuccessfulResponse = async (
   response: Response,
   operation: CalDAVWriteOperation,
 ): Promise<void> => {
-  await releaseResponseBody(response);
   if (!response.ok) {
-    throw new CalDAVHttpError(response, operation);
+    throw new CalDAVHttpError(
+      response,
+      operation,
+      await readResponsePrecondition(response, CALDAV_ERROR_BODY_SAMPLE_BYTES),
+    );
   }
+  await releaseResponseBody(response);
 };
 
 type DAVClientInstance = Awaited<ReturnType<typeof createDAVClient>>;
@@ -217,16 +238,22 @@ const bindRequestToAccount = (input: string | Request | URL, serverUrl: string):
 const toCalendarObjectPath = (href: string, calendarUrl: string): string =>
   new URL(href, calendarUrl).pathname;
 
-const isCalendarObjectUrlOf = (calendarUrl: string) => (url: string): boolean =>
-  isCalendarObjectPath(toCalendarObjectPath(url, calendarUrl));
+const isCalendarObjectUrlOf = (calendarUrl: string) => {
+  const collectionPath = new URL(calendarUrl).pathname;
+  return (url: string): boolean =>
+    isCalendarObjectPath(toCalendarObjectPath(url, calendarUrl), collectionPath);
+};
 
-const toCalendarObjectPaths = (responses: { href?: string }[], calendarUrl: string): string[] => [
-  ...new Set(
-    responses
-      .map(({ href }) => toCalendarObjectPath(href ?? "", calendarUrl))
-      .filter((path) => isCalendarObjectPath(path)),
-  ),
-];
+const toCalendarObjectPaths = (responses: { href?: string }[], calendarUrl: string): string[] => {
+  const collectionPath = new URL(calendarUrl).pathname;
+  return [
+    ...new Set(
+      responses
+        .map(({ href }) => toCalendarObjectPath(href ?? "", calendarUrl))
+        .filter((path) => isCalendarObjectPath(path, collectionPath)),
+    ),
+  ];
+};
 
 class CalDAVClient {
   private client: DAVClientInstance | null = null;
@@ -249,14 +276,17 @@ class CalDAVClient {
 
   private async getClient(): Promise<DAVClientInstance> {
     if (!this.client) {
-      const safeFetch = createSafeFetch(this.safeFetchOptions);
+      const safeFetch = createSafeFetch({
+        maxResponseBytes: MAX_CALDAV_RESPONSE_BYTES,
+        ...this.safeFetchOptions,
+      });
       const chargedFetch: typeof safeFetch = (input, init) => fetchHonouringRetryAfter(
         async (attempt) => {
           await this.chargeRequest();
           return safeFetch(attempt, init);
         },
         input,
-        { signal: init?.signal, sleep: sleepWithSignal },
+        { onThrottle: this.config.onThrottle, signal: init?.signal, sleep: sleepWithSignal },
       );
       const { fetch: digestAwareFetch, getResolvedMethod } = createDigestAwareFetch({
         credentials: this.config.credentials,
@@ -360,8 +390,10 @@ class CalDAVClient {
     });
 
     if (response.status === 412) {
-      await releaseResponseBody(response);
-      throw new CalDAVCreateConflictError(response);
+      throw new CalDAVCreateConflictError(
+        response,
+        await readResponsePrecondition(response, CALDAV_ERROR_BODY_SAMPLE_BYTES),
+      );
     }
     await assertSuccessfulResponse(response, "create");
   }
@@ -380,11 +412,12 @@ class CalDAVClient {
   async updateCalendarObjectByUrl(params: {
     objectUrl: string;
     iCalString: string;
+    etag?: string;
   }): Promise<void> {
     const client = await this.getClient();
 
     const response = await client.updateCalendarObject({
-      calendarObject: { data: params.iCalString, url: params.objectUrl },
+      calendarObject: { data: params.iCalString, etag: params.etag, url: params.objectUrl },
     });
 
     await assertSuccessfulResponse(response, "update");
@@ -542,6 +575,7 @@ const createCalDAVClient = (config: CalDAVClientConfig, safeFetchOptions?: SafeF
   new CalDAVClient(config, safeFetchOptions);
 
 export {
+  assertSuccessfulResponse,
   CalDAVAuthenticationError,
   CalDAVClient,
   CalDAVCreateConflictError,

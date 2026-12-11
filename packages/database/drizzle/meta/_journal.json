@@ -806,6 +806,41 @@
       "when": 1794806674136,
       "tag": "0114_pending_registration_reclaims",
       "breakpoints": true
+    },
+    {
+      "idx": 115,
+      "version": "7",
+      "when": 1795018008769,
+      "tag": "0115_mapping_sync_rule_overrides",
+      "breakpoints": true
+    },
+    {
+      "idx": 116,
+      "version": "7",
+      "when": 1795027974451,
+      "tag": "0116_mapping_upstream_sources",
+      "breakpoints": true
+    },
+    {
+      "idx": 117,
+      "version": "7",
+      "when": 1795402877289,
+      "tag": "0117_mapping_remote_availability",
+      "breakpoints": true
+    },
+    {
+      "idx": 118,
+      "version": "7",
+      "when": 1796154475878,
+      "tag": "0118_mapping_remote_echo",
+      "breakpoints": true
+    },
+    {
+      "idx": 119,
+      "version": "7",
+      "when": 1796264320000,
+      "tag": "0119_drop_cascading_event_state_foreign_keys",
+      "breakpoints": true
     }
   ]
 }

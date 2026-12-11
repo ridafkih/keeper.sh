@@ -123,6 +123,26 @@ describe("seoMeta", () => {
     expect(meta[0]).toEqual({ title: "Keeper.sh pricing: free plan and $9 a month Pro" });
   });
 
+  it("skips the brand suffix when the title already names Keeper.sh", () => {
+    const meta = seoMeta({
+      title: "OneCal alternative: Keeper.sh vs OneCal",
+      description: "A comparison.",
+      path: "/compare/onecal-alternative",
+    });
+
+    expect(meta[0]).toEqual({ title: "OneCal alternative: Keeper.sh vs OneCal" });
+  });
+
+  it("adds the brand suffix when the title does not name Keeper.sh", () => {
+    const meta = seoMeta({
+      title: "Self-hosted calendar servers compared",
+      description: "A comparison.",
+      path: "/blog/open-source-calendar-sync",
+    });
+
+    expect(meta[0]).toEqual({ title: "Self-hosted calendar servers compared · Keeper.sh" });
+  });
+
   it("keeps the declared image dimensions at 1200x630", () => {
     const meta = seoMeta({
       title: "Pricing",

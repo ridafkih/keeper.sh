@@ -1,4 +1,5 @@
 import { MICROSOFT_GRAPH_API } from "../shared/api";
+import { isThrottleStatus, OutlookThrottledError, parseRetryAfterMs } from "../shared/throttle";
 import {
   clampToProviderLifetime,
   GRAPH_SUBSCRIPTION_MAX_LIFETIME_MS,
@@ -13,6 +14,7 @@ import type {
 } from "../../../core/source/push-channel";
 
 const GRAPH_CHANGE_TYPES = "created,updated,deleted";
+const MAX_REPORTED_RETRY_AFTER_MS = 60 * 60 * 1000;
 const CONFLICT_STATUS = 409;
 const NOT_FOUND_STATUS = 404;
 const GONE_STATUS = 410;
@@ -56,6 +58,13 @@ const readSubscriptionResponse = async (
   response: Response,
   operation: string,
 ): Promise<GraphSubscriptionResponse> => {
+  if (isThrottleStatus(response.status)) {
+    throw new OutlookThrottledError(
+      response.status,
+      parseRetryAfterMs(response.headers.get("Retry-After"), MAX_REPORTED_RETRY_AFTER_MS),
+      `Microsoft Graph ${operation} was throttled with status ${response.status}`,
+    );
+  }
   if (!response.ok) {
     throw new GraphSubscriptionError(
       `Microsoft Graph ${operation} failed with status ${response.status}`,

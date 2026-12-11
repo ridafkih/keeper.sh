@@ -1,11 +1,14 @@
-FROM oven/bun:1 AS base
+FROM oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d AS base
 WORKDIR /app
 
 FROM base AS source
 COPY . .
 
 FROM base AS prune
-RUN bun install --global turbo
+COPY --from=source /app/bun.lock ./bun.lock
+RUN version="$(sed -n 's/^ *"turbo": \["turbo@\([^"]*\)".*/\1/p' bun.lock)" \
+  && test -n "$version" \
+  && bun install --global "turbo@$version"
 COPY --from=source /app .
 RUN turbo prune @keeper.sh/api --docker
 
@@ -23,7 +26,7 @@ COPY --from=prune /app/out/json/ .
 RUN bun install --frozen-lockfile --production
 COPY --from=build /app/services/api/dist ./services/api/dist
 COPY --from=prune /app/out/full/packages/otelemetry ./packages/otelemetry
-RUN bun link --cwd packages/otelemetry
+RUN ln -s /app/packages/otelemetry/src/index.ts /usr/local/bin/keeper-otelemetry
 COPY --from=build /app/packages/database/src ./packages/database/src
 COPY --from=build /app/packages/data-schemas/src ./packages/data-schemas/src
 COPY --from=source /app/packages/database/scripts ./packages/database/scripts
@@ -32,6 +35,7 @@ COPY --from=source /app/services/api/entrypoint.sh ./services/api/entrypoint.sh
 RUN chmod +x ./services/api/entrypoint.sh
 
 ENV ENV=production
+ENV STDOUT_LOG_LEVEL=warn
 EXPOSE 3001
 
 ARG COMMIT_SHA
@@ -39,5 +43,9 @@ ARG VERSION
 RUN test -n "$COMMIT_SHA" && test -n "$VERSION" || { echo "Build with --build-arg COMMIT_SHA=<git commit> --build-arg VERSION=<release version>" >&2; exit 1; }
 ENV COMMIT_SHA=$COMMIT_SHA
 ENV VERSION=$VERSION
+
+RUN chown 1000:1000 /tmp
+USER 1000:1000
+VOLUME ["/tmp"]
 
 ENTRYPOINT ["./services/api/entrypoint.sh"]
