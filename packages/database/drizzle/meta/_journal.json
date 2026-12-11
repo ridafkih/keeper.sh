@@ -841,6 +841,13 @@
       "when": 1796264320000,
       "tag": "0119_drop_cascading_event_state_foreign_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 120,
+      "version": "7",
+      "when": 1796264420000,
+      "tag": "0120_preserve_google_meet_conference",
+      "breakpoints": true
     }
   ]
 }
