@@ -1,0 +1,24 @@
+{
+  "id": "4vl5jp1d2o3q7r8s9t0u1v2w3x",
+  "iCalUID": "4vl5jp1d2o3q7r8s9t0u1v2w3x@google.com",
+  "status": "confirmed",
+  "summary": "Weekly sync",
+  "description": "Agenda in the doc.",
+  "start": { "dateTime": "2026-09-10T10:00:00-06:00", "timeZone": "America/Edmonton" },
+  "end": { "dateTime": "2026-09-10T11:00:00-06:00", "timeZone": "America/Edmonton" },
+  "hangoutLink": "https://meet.google.com/abc-defg-hij",
+  "conferenceData": {
+    "entryPoints": [
+      { "entryPointType": "video", "uri": "https://meet.google.com/abc-defg-hij", "label": "meet.google.com/abc-defg-hij" },
+      { "entryPointType": "more", "uri": "https://tel.meet/abc-defg-hij?pin=1234567890123", "pin": "1234567890123" },
+      { "entryPointType": "phone", "uri": "tel:+1-587-555-0100", "label": "+1 587-555-0100", "pin": "123456789" }
+    ],
+    "conferenceSolution": {
+      "key": { "type": "hangoutsMeet" },
+      "name": "Google Meet",
+      "iconUri": "https://fonts.gstatic.com/s/i/productlogos/meet_2020q4/v6/web-512dp/logo_meet_2020q4_color_2x_web_512dp.png"
+    },
+    "conferenceId": "abc-defg-hij"
+  },
+  "eventType": "default"
+}

@@ -1,0 +1,26 @@
+{
+  "id": "AAMkAGI1AAAt9AHjAAA=",
+  "iCalUId": "040000008200E00074C5B7101A82E00800000000D0E1F2A3B4C5DB01000000000000000010000000F0E1D2C3B4A5968778695A4B3C2D1E0F",
+  "subject": "Let's go for lunch",
+  "bodyPreview": "Does noon work for you?\r\n________________________________________________________________________________\r\nJoin Microsoft Teams Meeting\r\n+1 323-555-0166 United States, Los Angeles (Toll)\r\nConference ID: 291 633 251#",
+  "body": {
+    "contentType": "text",
+    "content": "Does noon work for you?\r\n________________________________________________________________________________\r\nJoin Microsoft Teams Meeting<https://teams.microsoft.com/l/meetup-join/19%3ameeting_NTg0NmQ3NTctZDVkZC00YzRhLThmNmEtOGQxMTQ4NGQ3ZGUz%40thread.v2/0?context=%7b%22Tid%22%3a%2272f988bf-86f1-41af-91ab-2d7cd011db47%22%2c%22Oid%22%3a%2290dea1a0-bcd5-40f2-b9e7-4b2b9a9d3a0f%22%7d>\r\n+1 323-555-0166 United States, Los Angeles (Toll)\r\nConference ID: 291 633 251#"
+  },
+  "start": { "dateTime": "2026-09-15T12:00:00.0000000", "timeZone": "UTC" },
+  "end": { "dateTime": "2026-09-15T14:00:00.0000000", "timeZone": "UTC" },
+  "location": { "displayName": "Cordova conference room", "locationType": "default" },
+  "isAllDay": false,
+  "isCancelled": false,
+  "showAs": "busy",
+  "type": "singleInstance",
+  "categories": [],
+  "isOnlineMeeting": true,
+  "onlineMeetingProvider": "teamsForBusiness",
+  "onlineMeetingUrl": null,
+  "onlineMeeting": {
+    "joinUrl": "https://teams.microsoft.com/l/meetup-join/19%3ameeting_NTg0NmQ3NTctZDVkZC00YzRhLThmNmEtOGQxMTQ4NGQ3ZGUz%40thread.v2/0?context=%7b%22Tid%22%3a%2272f988bf-86f1-41af-91ab-2d7cd011db47%22%2c%22Oid%22%3a%2290dea1a0-bcd5-40f2-b9e7-4b2b9a9d3a0f%22%7d",
+    "conferenceId": "291633251",
+    "tollNumber": "+1 323-555-0166"
+  }
+}
