@@ -855,6 +855,13 @@
       "when": 1796974728975,
       "tag": "0121_meeting_link_setting",
       "breakpoints": true
+    },
+    {
+      "idx": 122,
+      "version": "7",
+      "when": 1796976306130,
+      "tag": "0122_meeting_links_default_on",
+      "breakpoints": true
     }
   ]
 }

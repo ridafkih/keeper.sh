@@ -26,7 +26,7 @@ interface Journal {
 }
 
 interface MeetingLinkRow {
-  excludeEventMeetingLink: boolean;
+  excludeEventMeetingLink: boolean | null;
   name: string;
 }
 
@@ -128,8 +128,8 @@ const readMeetingLinkSettings = async (client: Client): Promise<MeetingLinkRow[]
   return result.rows;
 };
 
-describe("existing calendars share meeting links where they share descriptions", () => {
-  it("gives every calendar that existed before the setting its description setting", async () => {
+describe("existing calendars keep meeting links off", () => {
+  it("turns the meeting link setting off for every calendar that existed before it", async () => {
     const journal = await Bun.file(`${DRIZZLE_DIRECTORY}/meta/_journal.json`).json() as Journal;
     const databaseUrl = await createDatabase("keeper_meeting_link_backfill");
     await applyMigrationsThrough(databaseUrl, journal, await findIndexBeforeMeetingLinkSetting(journal));
@@ -140,7 +140,20 @@ describe("existing calendars share meeting links where they share descriptions",
     await withConnection(databaseUrl, async (client) => {
       expect(await readMeetingLinkSettings(client)).toEqual([
         { excludeEventMeetingLink: true, name: "Descriptions off" },
-        { excludeEventMeetingLink: false, name: "Descriptions on" },
+        { excludeEventMeetingLink: true, name: "Descriptions on" },
+      ]);
+    });
+  });
+
+  it("leaves the setting unset for a calendar created afterwards", async () => {
+    const databaseUrl = await createDatabase("keeper_meeting_link_new_calendar");
+    await runMigrationRunner(databaseUrl);
+
+    await withConnection(databaseUrl, async (client) => {
+      await seedCalendars(client);
+      expect(await readMeetingLinkSettings(client)).toEqual([
+        { excludeEventMeetingLink: null, name: "Descriptions off" },
+        { excludeEventMeetingLink: null, name: "Descriptions on" },
       ]);
     });
   });

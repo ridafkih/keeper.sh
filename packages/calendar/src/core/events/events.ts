@@ -1,4 +1,8 @@
-import { calendarsTable, eventStatesTable } from "@keeper.sh/database/schema";
+import {
+  calendarExcludesMeetingLinks,
+  calendarsTable,
+  eventStatesTable,
+} from "@keeper.sh/database/schema";
 import { resolveSyncRules } from "@keeper.sh/data-schemas";
 import type { SyncRuleOverrides, SyncRules } from "@keeper.sh/data-schemas";
 import { and, asc, eq, gte, inArray, isNotNull, or } from "drizzle-orm";
@@ -270,7 +274,7 @@ const getViaCalendars = async (
       excludeAvailabilities: calendarsTable.excludeAvailabilities,
       excludeEventDescription: calendarsTable.excludeEventDescription,
       excludeEventLocation: calendarsTable.excludeEventLocation,
-      excludeEventMeetingLink: calendarsTable.excludeEventMeetingLink,
+      excludeEventMeetingLink: calendarExcludesMeetingLinks,
       excludeEventName: calendarsTable.excludeEventName,
       excludeFocusTime: calendarsTable.excludeFocusTime,
       excludeOutOfOffice: calendarsTable.excludeOutOfOffice,
@@ -470,7 +474,7 @@ const getEventsForCalendarsWithDiagnostics = async (
       excludeAvailabilities: calendarsTable.excludeAvailabilities,
       excludeEventDescription: calendarsTable.excludeEventDescription,
       excludeEventLocation: calendarsTable.excludeEventLocation,
-      excludeEventMeetingLink: calendarsTable.excludeEventMeetingLink,
+      excludeEventMeetingLink: calendarExcludesMeetingLinks,
       excludeEventName: calendarsTable.excludeEventName,
       excludeFocusTime: calendarsTable.excludeFocusTime,
       excludeOutOfOffice: calendarsTable.excludeOutOfOffice,

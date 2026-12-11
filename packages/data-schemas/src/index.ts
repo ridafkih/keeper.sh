@@ -565,7 +565,6 @@ const DEFAULT_SOURCE_SYNC_RULES = {
   customEventName: "{{calendar_name}}",
   excludeEventDescription: true,
   excludeEventLocation: true,
-  excludeEventMeetingLink: true,
   excludeEventName: true,
   includeInIcalFeed: true,
 } as const;

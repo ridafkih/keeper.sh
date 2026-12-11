@@ -1,5 +1,6 @@
 import {
   calendarAccountsTable,
+  calendarExcludesMeetingLinks,
   calendarsTable,
   sourceDestinationMappingsTable,
 } from "@keeper.sh/database/schema";
@@ -67,7 +68,7 @@ const SOURCE_RULE_COLUMNS = {
   excludeAvailabilities: calendarsTable.excludeAvailabilities,
   excludeEventDescription: calendarsTable.excludeEventDescription,
   excludeEventLocation: calendarsTable.excludeEventLocation,
-  excludeEventMeetingLink: calendarsTable.excludeEventMeetingLink,
+  excludeEventMeetingLink: calendarExcludesMeetingLinks,
   excludeEventName: calendarsTable.excludeEventName,
   excludeFocusTime: calendarsTable.excludeFocusTime,
   excludeOutOfOffice: calendarsTable.excludeOutOfOffice,

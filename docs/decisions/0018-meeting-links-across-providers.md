@@ -71,7 +71,9 @@ Sources for the patterns: Meet codes [P1]; Zoom `/j/` [P2]; Teams `meetup-join` 
 - One setting, Sync Meeting Links (`excludeEventMeetingLink`), per source calendar with a per-destination override. It gates the link line and the native conference alike, replacing #1005's use of the description setting.
 - It is independent of the description and location settings. With descriptions hidden and meeting links on, the copy carries the link and nothing else from the description.
 - Through a chain of calendars, the link survives only if every hop shares it.
-- Existing calendars: the migration sets the setting to each calendar's description setting, so a calendar that already shares descriptions shares its links, and a calendar mirrored as busy blocks does not. New calendars start with it off, like every other detail.
+- Existing calendars keep syncing exactly what they synced: the setting is off for every calendar that existed before it, whatever its description setting.
+- New calendars have it on by default. The default is stored as unset, and an unset setting never shares a link from a calendar whose descriptions are hidden: the link starts to travel when the owner shows the calendar's details, or turns Sync Meeting Links on explicitly. A new calendar is created with its details hidden, so a busy-block copy carries no link until its owner chooses one of the two.
+- An explicit choice, on or off, always wins over the default.
 - The setting covers the link Keeper adds. A link typed into a description or location still travels with that field when that field is shared, as it always has.
 
 ### Round trips
