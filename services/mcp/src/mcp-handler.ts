@@ -4,9 +4,10 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { Implementation } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { APP_VIEW_MIME_TYPE, keeperAppViews } from "./apps/app-views";
 import { KEEPER_MCP_INSTRUCTIONS, KEEPER_MCP_SERVER_INFO } from "./server-identity";
 import { isExpectedToolFailure } from "./tool-api";
-import type { KeeperToolCall } from "./tool-api";
+import type { KeeperToolCall, KeeperToolView } from "./tool-api";
 import type { KeeperMcpToolDefinition, KeeperMcpToolset, KeeperToolContext } from "./toolset";
 import { widelog } from "./utils/logging";
 
@@ -178,13 +179,21 @@ const withFeedbackNudge = (toolName: string, error: unknown): unknown => {
   return new Error(`${describeError(error)} ${FEEDBACK_NUDGE}`, { cause: error });
 };
 
-const createToolResponse = (result: unknown) => ({
+const createToolResponse = (result: unknown, view: KeeperToolView<unknown> | undefined) => ({
   content: [
     {
       type: "text" as const,
       text: stringifyToolResult(result),
     },
   ],
+  ...(view && { structuredContent: view.toStructuredContent(result) }),
+});
+
+const DEPRECATED_RESOURCE_URI_META_KEY = "ui/resourceUri";
+
+const createViewMeta = (view: KeeperToolView<unknown>) => ({
+  ui: { resourceUri: view.resourceUri },
+  [DEPRECATED_RESOURCE_URI_META_KEY]: view.resourceUri,
 });
 
 interface KeeperMcpSession {
@@ -206,20 +215,21 @@ const registerToolset = (
         description: tool.description,
         inputSchema: { ...tool.inputSchema, intent: intentSchema },
         title: tool.title,
+        ...(tool.view && { _meta: createViewMeta(tool.view) }),
       },
       async (input: Record<string, unknown>) => {
         widelog.set("mcp.tool", name);
         widelog.set("user.id", userId);
         const { toolInput, call } = separateIntent(input);
         if (!agentFeedbackEnabled) {
-          return createToolResponse(await tool.execute(toolContext, toolInput));
+          return createToolResponse(await tool.execute(toolContext, toolInput), tool.view);
         }
         if (call.intent) {
           widelog.set("mcp.intent", call.intent);
         }
         try {
           const result = await tool.execute(toolContext, toolInput, call);
-          return createToolResponse(result);
+          return createToolResponse(result, tool.view);
         } catch (error) {
           throw withFeedbackNudge(name, error);
         }
@@ -231,6 +241,26 @@ const registerToolset = (
   }
 };
 
+const registerAppViews = (server: McpServer): void => {
+  for (const view of keeperAppViews) {
+    server.registerResource(
+      view.name,
+      view.uri,
+      { title: view.title, description: view.description, mimeType: APP_VIEW_MIME_TYPE },
+      () => ({
+        contents: [
+          {
+            uri: view.uri,
+            mimeType: APP_VIEW_MIME_TYPE,
+            text: view.html,
+            _meta: { ui: { prefersBorder: true } },
+          },
+        ],
+      }),
+    );
+  }
+};
+
 const createAuthenticatedMcpServer = (
   toolset: KeeperMcpToolset,
   session: KeeperMcpSession,
@@ -238,6 +268,7 @@ const createAuthenticatedMcpServer = (
 ): McpServer => {
   const server = new McpServer(serverInfo, {
     capabilities: {
+      resources: {},
       tools: {},
     },
     ...(session.agentFeedbackEnabled && { instructions: KEEPER_MCP_INSTRUCTIONS }),
@@ -245,6 +276,7 @@ const createAuthenticatedMcpServer = (
 
   const tools: Record<string, KeeperMcpToolDefinition<unknown>> = { ...toolset };
   registerToolset(server, tools, session);
+  registerAppViews(server);
 
   return server;
 };

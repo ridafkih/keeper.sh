@@ -15,11 +15,17 @@ interface KeeperToolCall {
   intent?: string;
 }
 
+interface KeeperToolView<TResult> {
+  resourceUri: string;
+  toStructuredContent(result: TResult): Record<string, unknown>;
+}
+
 interface KeeperMcpToolDefinition<TResult> {
   description: string;
   title: string;
   annotations: KeeperMcpToolAnnotations;
   inputSchema?: Record<string, z.ZodTypeAny>;
+  view?: KeeperToolView<TResult>;
   execute: (
     context: KeeperToolContext,
     input?: Record<string, unknown>,
@@ -152,4 +158,10 @@ export {
   requireString,
   requireStringArray,
 };
-export type { KeeperMcpToolAnnotations, KeeperMcpToolDefinition, KeeperToolCall, KeeperToolContext };
+export type {
+  KeeperMcpToolAnnotations,
+  KeeperMcpToolDefinition,
+  KeeperToolCall,
+  KeeperToolContext,
+  KeeperToolView,
+};
