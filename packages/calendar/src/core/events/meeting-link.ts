@@ -1,5 +1,6 @@
 import type { MaterializedSyncableEvent } from "../types";
-import { MEETING_LINK_LABELS } from "./meeting-link-labels";
+import { detectMeetingLink, mentionsLink } from "./meeting-link-detection";
+import { resolveMeetingLinkLabel } from "./meeting-link-labels";
 
 const MEETING_LINK_SEPARATOR = "\n\n";
 const WEB_PROTOCOLS = new Set(["https:", "http:"]);
@@ -24,8 +25,22 @@ const toMeetingLink = (value: string | null | undefined): string | undefined => 
   return trimmed;
 };
 
-const resolveMeetingLinkLabel = (link: string): string =>
-  MEETING_LINK_LABELS.byHost[new URL(link).hostname] ?? MEETING_LINK_LABELS.unknownHost;
+interface MeetingLinkSources {
+  /** Fields a provider sets aside for the join link, most trusted first. */
+  structured: (string | null | undefined)[];
+  /** Free text a link may have been written into, searched only for known providers. */
+  written: (string | null | undefined)[];
+}
+
+const resolveMeetingLink = (sources: MeetingLinkSources): string | undefined => {
+  for (const candidate of sources.structured) {
+    const link = toMeetingLink(candidate);
+    if (link) {
+      return link;
+    }
+  }
+  return detectMeetingLink(...sources.written);
+};
 
 const formatMeetingLinkLine = (link: string): string =>
   `${resolveMeetingLinkLabel(link)}: ${link}`;
@@ -34,21 +49,18 @@ const appendMeetingLink = (description: string | undefined, link: string): strin
   if (!description) {
     return formatMeetingLinkLine(link);
   }
-  if (description.includes(link)) {
+  if (mentionsLink(description, link)) {
     return description;
   }
   return `${description}${MEETING_LINK_SEPARATOR}${formatMeetingLinkLine(link)}`;
 };
-
-const hasWrittenLink = (value: string | undefined, link: string): boolean =>
-  value?.includes(link) ?? false;
 
 /*
  * A destination with no structured field for a join link carries it as a line
  * of the description. A link the location already shows is not repeated.
  */
 const withMeetingLinkLine = (event: MaterializedSyncableEvent): MaterializedSyncableEvent => {
-  if (!event.meetingLink || hasWrittenLink(event.location, event.meetingLink)) {
+  if (!event.meetingLink || mentionsLink(event.location, event.meetingLink)) {
     return event;
   }
   return { ...event, description: appendMeetingLink(event.description, event.meetingLink) };
@@ -66,6 +78,7 @@ export {
   appendMeetingLink,
   formatMeetingLinkLine,
   meetingLinkIdentityValues,
+  resolveMeetingLink,
   toMeetingLink,
   withMeetingLinkLine,
 };
