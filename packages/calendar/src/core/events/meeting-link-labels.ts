@@ -1,4 +1,4 @@
-import { findMeetingProviderName } from "./meeting-providers";
+import { findMeetingProviderName } from "@keeper.sh/data-schemas/meeting-links";
 
 const UNKNOWN_PROVIDER_LABEL = "Join video meeting";
 

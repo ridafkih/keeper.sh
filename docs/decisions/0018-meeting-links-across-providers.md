@@ -53,11 +53,27 @@ A structured value that is not a web link (`tel:`, `sip:`, malformed) is skipped
 
 ### Detection in text
 
-`core/events/meeting-providers.ts` is one table of host and path rules: Google Meet, Zoom (including `zoomgov.com` and vanity subdomains), Microsoft Teams (`/l/meetup-join/` and `/meet/` on the commercial, consumer and government hosts), Webex, and FaceTime, Whereby, Jitsi, GoTo Meeting and Chime. The rules match #1143's list so the dashboard and the sync agree on what a meeting link is. Hosts are matched exactly or as a subdomain, never as a substring.
+One module, `@keeper.sh/data-schemas/meeting-links`, is used by the sync and by the dashboard join button (#1143), so the two cannot disagree on what a meeting link is.
 
-`core/events/meeting-link-detection.ts` lifts URLs out of prose and markup (trailing punctuation, unbalanced brackets, `&amp;`), and follows a Defender Safe Links redirect to the link it wraps. Only links to a known provider are detected from text; an unknown host is trusted only when a structured field names it.
+- `meeting-providers.ts` is a table of rules. Each names a provider, the hosts it serves join links from (exact hosts, or a domain's subdomains where every customer has one), the shape of a join link's path, and where needed a query parameter the link must carry or pages to leave out. Hosts are never matched as substrings.
+- `written-links.ts` lifts URLs out of prose and markup (trailing punctuation, unbalanced brackets, `&amp;`) in one linear pass, and follows a Defender Safe Links redirect to the link it wraps.
+- Only links to a known provider are detected from text. An unknown host is trusted only when a structured field names it.
 
-Sources for the patterns: Meet codes [P1]; Zoom `/j/` [P2]; Teams `meetup-join` in the Graph example [M2] and the short `/meet/` form [P3]. The remaining Zoom, Teams government and Webex patterns come from secondary lists and are marked as such [P4].
+A rule matches the join link and nothing else on the provider's site: pricing, download, sign-in, support, enter-your-code and recording pages are not meeting links. Three kinds of link are left out on purpose:
+
+- Host-only links. A Zoom `/s/` start link carries the host's `zak` credential, and a Zoho `meeting-start` link starts the meeting as its host.
+- Registration pages (Zoom `/meeting/register/`, Webex `/weblink/register/`, GoTo Webinar `/register/`). They are not a way into the meeting.
+- Dial-in pages. Google's `tel.meet` link lists phone numbers; it is the `more` entry point, "further conference joining instructions" [G1].
+
+Providers covered: Google Meet (including `g.co/meet` and `lookup` links), Zoom (vanity and regional subdomains, `zoomgov.com`, `zoom.com`, `zoom-x.de`, personal, webinar and web-client links), Microsoft Teams (long and short links on the commercial, consumer, government and China hosts, and event links), Webex (site subdomains: personal rooms, `j.php` and join-service links), Skype, GoTo Meeting and GoTo Webinar, Whereby, Jitsi (`meet.jit.si`) and 8x8 Meet, Amazon Chime, RingCentral Video, Zoho Meeting, Dialpad Meetings (and UberConference), Discord events, Slack huddles, Lark and Feishu, Tencent Meeting and VooV, FaceTime, WhatsApp and Signal call links, Cal Video, Huddle01 and Element Call.
+
+Not covered, and why:
+
+- Self-hosted Jitsi, BigBlueButton, Pexip and Nextcloud Talk. The room is one arbitrary path segment on an arbitrary host, so no shape separates it from any other page. They are still read when a structured field names them.
+- BlueJeans and Around. Both services are shut down and their hosts no longer resolve.
+- Retired hosts that now redirect to a notice (`meetings.ringcentral.com`, `meet.lync.com`).
+
+How far each rule is confirmed differs. Google Meet, Zoom `/j/`, Teams, Webex personal rooms, Zoho, Lark and Feishu, Jitsi, 8x8, Chime, `gotomeet.me` and Whereby subdomains come from the provider's own documentation [P1] [P2] [P3] [P5]. The rest (other Zoom, Webex and GoTo shapes, Dialpad, Discord, Slack huddles, Tencent, RingCentral, and bare `whereby.com` rooms) come from secondary lists [P4] or from probing the live hosts, which shows the route exists but not the format of a real identifier.
 
 ### Writing
 
@@ -109,4 +125,5 @@ Sources for the patterns: Meet codes [P1]; Zoom `/j/` [P2]; Teams `meetup-join` 
 - [P1] Google Meet REST API, meeting code format: https://developers.google.com/workspace/meet/api/reference/rest/v2/spaces
 - [P2] Zoom developer forum, staff reply on join URLs: https://devforum.zoom.us/t/how-many-kind-of-meeting-invite-url/23655
 - [P3] Microsoft 365 Message Center MC772556, short Teams meeting URLs (mirror): https://mc.merill.net/message/MC772556
-- [P4] Secondary, Recall.ai meeting URL patterns: https://docs.recall.ai/docs/meeting-urls
+- [P4] Secondary, Recall.ai meeting URL patterns: https://docs.recall.ai/docs/meeting-urls and Cal.com app-store patterns: https://github.com/calcom/cal.com/tree/main/packages/app-store
+- [P5] Provider documentation: Teams deep links https://learn.microsoft.com/en-us/microsoftteams/platform/concepts/build-and-test/deep-link-workflow; Zoom meetings API https://developers.zoom.us/docs/api/meetings/; Webex personal rooms https://help.webex.com/en-us/article/k3jv9i; Zoho Meeting API https://www.zoho.com/meeting/api-integration/meeting-api/create-a-meeting.html; Lark https://open.larksuite.com/document/uAjLw4CM/ukTMukTMukTM/reference/vc-v1/meeting/meeting-overview.md; Jitsi https://jitsi.github.io/handbook/docs/dev-guide/dev-guide-iframe/; 8x8 https://developer.8x8.com/jaas/docs/iframe-api-integration/; Amazon Chime https://docs.aws.amazon.com/chime/latest/ug/find-meeting-id.html; GoTo personal rooms https://goto.com/meeting/features/personalized-online-meeting-rooms; Whereby https://docs.whereby.com/customizing-rooms/using-url-parameters; Slack huddles https://slack.com/help/articles/4402059015315-Use-huddles-in-Slack
