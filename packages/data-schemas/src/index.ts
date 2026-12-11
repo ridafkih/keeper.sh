@@ -261,6 +261,8 @@ const outlookEventSchema = type({
   "isReminderOn?": "boolean",
   "lastModifiedDateTime?": "string",
   "location?": { "displayName?": "string" },
+  "onlineMeeting?": type({ "joinUrl?": "string | null" }).or(type("null")),
+  "onlineMeetingUrl?": "string | null",
   "originalEndTimeZone?": "string",
   "originalStartTimeZone?": "string",
   "recurrence?": outlookRecurrenceSchema.or(type("null")),
