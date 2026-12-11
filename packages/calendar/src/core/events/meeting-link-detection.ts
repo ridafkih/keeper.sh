@@ -1,25 +1,39 @@
 import { findMeetingProviderName } from "./meeting-providers";
 
 const URL_PATTERN = /https?:\/\/[^\s<>"'`]+/g;
-const TRAILING_PUNCTUATION = /[.,;:!?*]+$/;
 const ENCODED_AMPERSAND = /&amp;/g;
 const SAFE_LINKS_DOMAIN = ".safelinks.protection.outlook.com";
-const BRACKET_PAIRS = [["(", ")"], ["[", "]"], ["{", "}"]] as const;
+const TRAILING_PUNCTUATION = new Set(".,;:!?*");
+const OPENING_BRACKETS = new Map([[")", "("], ["]", "["], ["}", "{"]]);
 
-const countOccurrences = (value: string, character: string): number =>
-  value.split(character).length - 1;
-
-const closesUnopenedBracket = (url: string): boolean =>
-  BRACKET_PAIRS.some(([open, close]) =>
-    url.endsWith(close) && countOccurrences(url, open) < countOccurrences(url, close));
-
-/** Sentence punctuation and a bracket the link never opened belong to the prose around it. */
-const trimSurroundingProse = (raw: string): string => {
-  let url = raw.replace(TRAILING_PUNCTUATION, "");
-  while (closesUnopenedBracket(url)) {
-    url = url.slice(0, -1).replace(TRAILING_PUNCTUATION, "");
+const countCharacters = (value: string): Map<string, number> => {
+  const counts = new Map<string, number>();
+  for (const character of value) {
+    counts.set(character, (counts.get(character) ?? 0) + 1);
   }
-  return url;
+  return counts;
+};
+
+/*
+ * Sentence punctuation and a bracket the link never opened belong to the prose
+ * around it. One pass from the end: a description is whatever an invitation's
+ * sender wrote, so nothing here may grow faster than its length.
+ */
+const trimSurroundingProse = (raw: string): string => {
+  const counts = countCharacters(raw);
+  let end = raw.length;
+  while (end > 0) {
+    const last = raw.charAt(end - 1);
+    const opening = OPENING_BRACKETS.get(last);
+    const closesUnopened = opening !== globalThis.undefined
+      && (counts.get(opening) ?? 0) < (counts.get(last) ?? 0);
+    if (!TRAILING_PUNCTUATION.has(last) && !closesUnopened) {
+      break;
+    }
+    counts.set(last, (counts.get(last) ?? 0) - 1);
+    end -= 1;
+  }
+  return raw.slice(0, end);
 };
 
 const parseUrl = (value: string): URL | null => {

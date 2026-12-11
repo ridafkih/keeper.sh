@@ -67,6 +67,21 @@ describe("detectMeetingLink", () => {
     expect(detectMeetingLink(`Join Zoom Meeting\r\n${wrapped}\r\n`)).toBe(ZOOM_LINK);
   });
 
+  it.each([
+    [`Notes [${ZOOM_LINK}].`, ZOOM_LINK],
+    ["See https://en.wikipedia.org/wiki/Zoom_(software)). Join https://zoom.us/j/1!!!", "https://zoom.us/j/1"],
+  ])("keeps a bracket the link opened and drops one it did not: %s", (text, link) => {
+    expect(detectMeetingLink(text)).toBe(link);
+  });
+
+  it("reads a long run of punctuation in time that grows with its length", () => {
+    const hostile = `https://zoom.us/j/1${"!".repeat(200_000)}x ${"https://zoom.us/j/2)".repeat(2)}${")".repeat(200_000)}`;
+    const started = performance.now();
+
+    expect(detectMeetingLink(hostile)).toBe(`https://zoom.us/j/1${"!".repeat(200_000)}x`);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
   it("finds nothing in text with no meeting link", () => {
     expect(detectMeetingLink("Forms: https://example.com/forms.", "12 Main Street")).toBeUndefined();
     expect(detectMeetingLink()).toBeUndefined();
@@ -76,7 +91,7 @@ describe("detectMeetingLink", () => {
 describe("mentionsLink", () => {
   it.each([
     `Join ${ZOOM_LINK}`,
-    `<a href="${ZOOM_LINK.replace("&", "&amp;")}">Join</a>`,
+    `<a href="${ZOOM_LINK.replaceAll("&", "&amp;")}">Join</a>`,
     `https://nam02.safelinks.protection.outlook.com/?url=${encodeURIComponent(ZOOM_LINK)}&reserved=0`,
   ])("finds the link however it was written: %s", (text) => {
     expect(mentionsLink(text, ZOOM_LINK)).toBe(true);
