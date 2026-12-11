@@ -24,7 +24,7 @@ describe("findPrimaryEventLink", () => {
         "Agenda: https://docs.example.com/agenda.\nJoin: <https://teams.microsoft.com/l/meetup-join/19%3ameeting_x/0?context=%7b%7d>",
       ),
     );
-    expect(link?.label).toBe("Teams");
+    expect(link?.label).toBe("Microsoft Teams");
     expect(link?.url).toBe("https://teams.microsoft.com/l/meetup-join/19%3ameeting_x/0?context=%7b%7d");
   });
 
@@ -51,11 +51,14 @@ describe("findPrimaryEventLink", () => {
     ["https://acme.webex.com/meet/jane", "Webex"],
     ["https://global.gotomeeting.com/join/123456789", "GoTo Meeting"],
     ["https://meet.goto.com/123456789", "GoTo Meeting"],
-    ["https://teams.live.com/meet/9876543210", "Teams"],
+    ["https://teams.live.com/meet/9876543210", "Microsoft Teams"],
     ["https://facetime.apple.com/join#v=1&p=abc", "FaceTime"],
     ["https://whereby.com/team-room", "Whereby"],
     ["https://meet.jit.si/StandupRoom", "Jitsi"],
-    ["https://chime.aws/1234567890", "Chime"],
+    ["https://chime.aws/1234567890", "Amazon Chime"],
+    ["https://vc.larksuite.com/j/337736498", "Lark"],
+    ["https://meeting.zoho.com/join?key=123456789", "Zoho Meeting"],
+    ["https://app.slack.com/huddle/T0123ABCD/C0123ABCD", "Slack huddle"],
     ["https://agency.zoomgov.com/j/1600000000", "Zoom"],
   ])("labels %s as %s", (url, label) => {
     expect(findPrimaryEventLink(event(null, `Join: ${url}`))).toMatchObject({ label, isMeeting: true });
@@ -64,6 +67,15 @@ describe("findPrimaryEventLink", () => {
   it("does not treat Webex or GoTo marketing pages as meetings", () => {
     expect(findPrimaryEventLink(event(null, "https://www.webex.com/downloads.html"))).toBeNull();
     expect(findPrimaryEventLink(event(null, "https://www.gotomeeting.com/pricing"))).toBeNull();
+  });
+
+  it("does not offer a Zoom host start link, which carries the host's credential", () => {
+    expect(findPrimaryEventLink(event(null, "https://zoom.us/s/1234567890?zak=host-credential"))).toBeNull();
+  });
+
+  it("follows a Safe Links redirect to the meeting it wraps", () => {
+    const wrapped = "https://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2Fzoom.us%2Fj%2F123456789&reserved=0";
+    expect(findPrimaryEventLink(event(null, wrapped))).toMatchObject({ label: "Zoom", url: "https://zoom.us/j/123456789" });
   });
 
   it("ignores non-http schemes", () => {

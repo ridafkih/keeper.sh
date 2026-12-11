@@ -1,3 +1,11 @@
+import {
+  WRITTEN_URL_PATTERN,
+  decodeLinkEntities,
+  findMeetingProviderName,
+  readWrittenUrl,
+  trimSurroundingProse,
+} from "@keeper.sh/data-schemas/meeting-links";
+
 export interface EventLink {
   url: string;
   label: string;
@@ -9,71 +17,20 @@ interface LinkSource {
   description: string | null;
 }
 
-interface MeetingProvider {
-  label: string;
-  matches: (host: string, path: string) => boolean;
-}
+export const URL_PATTERN = WRITTEN_URL_PATTERN;
+export const trimUrl = trimSurroundingProse;
+export const decodeEntities = decodeLinkEntities;
 
-const isHostOrSubdomain = (host: string, domain: string) =>
-  host === domain || host.endsWith(`.${domain}`);
-
-const MEETING_PROVIDERS: MeetingProvider[] = [
-  {
-    label: "Zoom",
-    matches: (host, path) =>
-      (isHostOrSubdomain(host, "zoom.us") || isHostOrSubdomain(host, "zoomgov.com"))
-      && /^\/(j|my|w|s|wc)\//.test(path),
-  },
-  { label: "Google Meet", matches: (host, path) => host === "meet.google.com" && path.length > 1 },
-  {
-    label: "Teams",
-    matches: (host, path) =>
-      (host === "teams.microsoft.com" || host === "teams.live.com")
-      && /^\/(l\/meetup-join|meet)\//.test(path),
-  },
-  { label: "Webex", matches: (host) => host.endsWith(".webex.com") },
-  { label: "FaceTime", matches: (host) => host === "facetime.apple.com" },
-  { label: "Whereby", matches: (host, path) => host === "whereby.com" && path.length > 1 },
-  { label: "Jitsi", matches: (host, path) => host === "meet.jit.si" && path.length > 1 },
-  {
-    label: "GoTo Meeting",
-    matches: (host, path) =>
-      (isHostOrSubdomain(host, "gotomeeting.com") && path.startsWith("/join/"))
-      || (host === "meet.goto.com" && path.length > 1),
-  },
-  { label: "Chime", matches: (host) => host === "chime.aws" },
-];
-
-export const URL_PATTERN = /https?:\/\/[^\s<>"'`]+/g;
-
-const TRAILING_PUNCTUATION = /[.,;:!?*]+$/;
-
-export const trimUrl = (raw: string): string => {
-  let url = raw.replace(TRAILING_PUNCTUATION, "");
-  for (const [open, close] of [["(", ")"], ["[", "]"], ["{", "}"]] as const) {
-    while (url.endsWith(close) && url.split(open).length < url.split(close).length) {
-      url = url.slice(0, -1).replace(TRAILING_PUNCTUATION, "");
-    }
-  }
-  return url;
-};
-
-export const decodeEntities = (url: string) => url.replace(/&amp;/g, "&");
+const LEADING_WWW = /^www\./;
 
 const toEventLink = (raw: string): EventLink | null => {
-  let parsed: URL;
-  try {
-    parsed = new URL(decodeEntities(trimUrl(raw)));
-  } catch {
-    return null;
-  }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+  const url = readWrittenUrl(raw);
+  if (!url) return null;
 
-  const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
-  const provider = MEETING_PROVIDERS.find((candidate) => candidate.matches(host, parsed.pathname));
+  const provider = findMeetingProviderName(url);
   return {
-    url: parsed.href,
-    label: provider?.label ?? host,
+    url: url.href,
+    label: provider ?? url.hostname.toLowerCase().replace(LEADING_WWW, ""),
     isMeeting: provider !== undefined,
   };
 };
