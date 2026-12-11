@@ -47,6 +47,29 @@ describe("findPrimaryEventLink", () => {
     expect(findPrimaryEventLink(event(null, "Get the app: https://zoom.us/download"))).toBeNull();
   });
 
+  it.each([
+    ["https://acme.webex.com/meet/jane", "Webex"],
+    ["https://global.gotomeeting.com/join/123456789", "GoTo Meeting"],
+    ["https://meet.goto.com/123456789", "GoTo Meeting"],
+    ["https://teams.live.com/meet/9876543210", "Teams"],
+    ["https://facetime.apple.com/join#v=1&p=abc", "FaceTime"],
+    ["https://whereby.com/team-room", "Whereby"],
+    ["https://meet.jit.si/StandupRoom", "Jitsi"],
+    ["https://chime.aws/1234567890", "Chime"],
+    ["https://agency.zoomgov.com/j/1600000000", "Zoom"],
+  ])("labels %s as %s", (url, label) => {
+    expect(findPrimaryEventLink(event(null, `Join: ${url}`))).toMatchObject({ label, isMeeting: true });
+  });
+
+  it("does not treat Webex or GoTo marketing pages as meetings", () => {
+    expect(findPrimaryEventLink(event(null, "https://www.webex.com/downloads.html"))).toBeNull();
+    expect(findPrimaryEventLink(event(null, "https://www.gotomeeting.com/pricing"))).toBeNull();
+  });
+
+  it("ignores non-http schemes", () => {
+    expect(findPrimaryEventLink(event("javascript:alert(1)", "ftp://zoom.us/j/1"))).toBeNull();
+  });
+
   it("ignores lookalike hosts", () => {
     expect(findPrimaryEventLink(event(null, "https://zoom.us.evil.example/j/1"))).toBeNull();
   });

@@ -2,7 +2,7 @@ import type { MouseEvent } from "react";
 import { tv } from "tailwind-variants/lite";
 import Video from "lucide-react/dist/esm/icons/video";
 import ExternalLink from "lucide-react/dist/esm/icons/external-link";
-import { URL_PATTERN, trimUrl } from "@/lib/event-links";
+import { URL_PATTERN, decodeEntities, trimUrl } from "@/lib/event-links";
 import type { EventLink } from "@/lib/event-links";
 
 const joinButton = tv({
@@ -15,7 +15,6 @@ const joinButton = tv({
   },
 });
 
-// Card clicks open the detail panel; a link press must not also count as one.
 const stopPropagation = (event: MouseEvent) => event.stopPropagation();
 
 interface EventLinkButtonProps {
@@ -45,7 +44,6 @@ export function EventLinkButton({ link, size, className }: EventLinkButtonProps)
 
 const textLink = "underline decoration-(--event-ink)/40 underline-offset-2 break-all hover:decoration-(--event-ink)";
 
-/** Plain text with each http(s) URL rendered as a new-tab link. */
 export function LinkifiedText({ text }: { text: string }) {
   const parts: (string | { url: string; trailing: string })[] = [];
   let cursor = 0;
@@ -63,7 +61,7 @@ export function LinkifiedText({ text }: { text: string }) {
     ) : (
       <span key={index}>
         <a
-          href={part.url.replace(/&amp;/g, "&")}
+          href={decodeEntities(part.url)}
           target="_blank"
           rel="noopener noreferrer"
           onClick={stopPropagation}

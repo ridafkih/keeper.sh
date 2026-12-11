@@ -67,7 +67,6 @@ export function EventDetailPopover({ onClose }: EventDetailPopoverProps) {
   );
 }
 
-/** Cycles Tab through the panel's links, falling back to the panel itself when it has none. */
 const trapTab = (keyEvent: KeyboardEvent, panel: HTMLElement | null) => {
   if (!panel) return;
   const focusables = Array.from(panel.querySelectorAll<HTMLElement>("a[href], button:not([disabled])"));
