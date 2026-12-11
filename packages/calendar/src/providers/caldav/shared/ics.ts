@@ -8,14 +8,20 @@ import {
   parseIcsEventsWithDiagnostics,
 } from "../../../ics";
 import type {
+  GenerateNonStandardValues,
   IcsCalendar,
   IcsEvent,
   IcsExceptionDates,
   IcsRecurrenceRule,
   IcsTimezone,
+  Line,
 } from "ts-ics";
 import type { MaterializedSyncableEvent, SyncableEvent } from "../../../core/types";
 import { isKeeperEvent } from "../../../core/events/identity";
+import {
+  CONFERENCE_STAND_IN,
+  restoreConferenceProperties,
+} from "../../../ics/utils/conference-property";
 import { resolveIsAllDayEvent } from "../../../core/events/all-day";
 import {
   assertNoUnsupportedRecurrenceDates,
@@ -63,10 +69,26 @@ const TIME_TRANSPARENCY: Record<MirroredAvailability, NonNullable<IcsEvent["time
   free: "TRANSPARENT",
 };
 
+interface WrittenNonStandardValues {
+  conference?: string;
+}
+
+/** The join link as a property a client can act on without reading the description. */
+const generateConferenceLine = (link: string | undefined): Line | undefined => {
+  if (!link) {
+    return;
+  }
+  return { options: { FEATURE: "VIDEO", VALUE: "URI" }, value: link };
+};
+
+const WRITTEN_NON_STANDARD_VALUES: GenerateNonStandardValues<WrittenNonStandardValues> = {
+  conference: { generate: generateConferenceLine, name: CONFERENCE_STAND_IN },
+};
+
 const eventToICalString = (event: MaterializedSyncableEvent, uid: string): string => {
   const isAllDay = resolveIsAllDayEvent(event);
   const timezones = resolveEventTimezones(event, isAllDay);
-  const icsEvent: IcsEvent = {
+  const icsEvent: IcsEvent<WrittenNonStandardValues> = {
     description: normalizeIcsText(event.description),
     end: buildZonedIcsDate(event.endTime, event.startTimeZone, isAllDay),
     location: normalizeIcsText(event.location),
@@ -75,17 +97,20 @@ const eventToICalString = (event: MaterializedSyncableEvent, uid: string): strin
     summary: event.summary.replaceAll(/\r\n?/g, "\n"),
     timeTransparent: TIME_TRANSPARENCY[toMirroredAvailability(event.availability)],
     ...(event.isPrivate && { class: "PRIVATE" }),
+    ...(event.meetingLink && { nonStandard: { conference: event.meetingLink } }),
     uid,
   };
 
-  const calendar: IcsCalendar = {
+  const calendar: IcsCalendar<WrittenNonStandardValues> = {
     events: [icsEvent],
     prodId: "-//Keeper//Keeper Calendar//EN",
     version: "2.0",
     ...(timezones.length > 0 && { timezones }),
   };
 
-  return generateIcsCalendar(calendar);
+  return restoreConferenceProperties(
+    generateIcsCalendar(calendar, { nonStandard: WRITTEN_NON_STANDARD_VALUES }),
+  );
 };
 
 interface ParsedCalendarEvent {
@@ -99,6 +124,7 @@ interface ParsedCalendarEvent {
   title?: string;
   description?: string;
   location?: string;
+  meetingLink?: string;
   startTimeZone?: string;
   recurrenceRule?: IcsRecurrenceRule;
   recurrenceDuration?: SyncableEvent["recurrenceDuration"];
@@ -289,6 +315,7 @@ const parseICalCalendarsToRemoteEvents = (
     isKeeperEvent: isKeeperEvent(event.uid),
     isAllDay: event.isAllDay,
     location: event.location,
+    meetingLink: event.meetingLink,
     recurrenceDuration: event.recurrenceDuration,
     recurrenceRule: event.recurrenceRule,
     startTime: event.startTime,
