@@ -4,7 +4,6 @@ import type { MappingSyncRules } from "../../src/types/api";
 import {
   DETAIL_SWITCH_RULES,
   EXCLUSION_SWITCH_RULES,
-  PROVIDER_DETAIL_SWITCH_RULES,
   PROVIDER_EXCLUSION_SWITCH_RULES,
   RESET_ALL_OVERRIDES_PATCH,
   applyOverridePatch,
@@ -17,7 +16,6 @@ import {
   formatExcludedTitleKeywords,
   formatInherited,
   formatSwitchState,
-  getDetailSwitchRules,
   getExclusionSwitchRules,
   isSwitchRuleOn,
   resolveEventNameChoice,
@@ -58,13 +56,12 @@ const createMapping = (
 
 const ALL_SWITCH_RULES: SwitchRule[] = [
   ...DETAIL_SWITCH_RULES,
-  ...PROVIDER_DETAIL_SWITCH_RULES,
   ...EXCLUSION_SWITCH_RULES,
   ...PROVIDER_EXCLUSION_SWITCH_RULES,
 ];
 
 const SYNC_DESCRIPTION = DETAIL_SWITCH_RULES[0];
-const MARK_PRIVATE = DETAIL_SWITCH_RULES[2];
+const MARK_PRIVATE = DETAIL_SWITCH_RULES[3];
 
 describe("applyOverridePatch", () => {
   it("recomputes the effective rules from the patched overrides", () => {
@@ -159,16 +156,14 @@ describe("switch rules", () => {
       .toEqual(["excludeAllDayEvents"]);
   });
 
-  it("offers the meeting link switch only for Google sources", () => {
-    expect(getDetailSwitchRules("google").map((rule) => rule.field)).toEqual([
+  it("offers the meeting link switch for every source", () => {
+    expect(DETAIL_SWITCH_RULES.map((rule) => rule.field)).toEqual([
       "excludeEventDescription",
       "excludeEventLocation",
+      "excludeEventMeetingLink",
       "markEventsAsPrivate",
       "disableEventReminders",
-      "excludeEventMeetingLink",
     ]);
-    expect(getDetailSwitchRules("outlook").map((rule) => rule.field))
-      .not.toContain("excludeEventMeetingLink");
   });
 
   it("formats switch states and inherited values", () => {

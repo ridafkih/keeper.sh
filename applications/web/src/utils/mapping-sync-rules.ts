@@ -34,12 +34,9 @@ export interface SwitchRule {
 export const DETAIL_SWITCH_RULES: SwitchRule[] = [
   { field: "excludeEventDescription", label: "Sync Event Description", onWhenFieldIs: false },
   { field: "excludeEventLocation", label: "Sync Event Location", onWhenFieldIs: false },
+  { field: "excludeEventMeetingLink", label: "Sync Meeting Links", onWhenFieldIs: false },
   { field: "markEventsAsPrivate", label: "Mark Events as Private", onWhenFieldIs: true },
   { field: "disableEventReminders", label: "Disable Reminders", onWhenFieldIs: true },
-];
-
-export const PROVIDER_DETAIL_SWITCH_RULES: SwitchRule[] = [
-  { field: "excludeEventMeetingLink", label: "Sync Meeting Links", onWhenFieldIs: false },
 ];
 
 export const EXCLUSION_SWITCH_RULES: SwitchRule[] = [
@@ -52,13 +49,6 @@ export const PROVIDER_EXCLUSION_SWITCH_RULES: SwitchRule[] = [
 ];
 
 const PROVIDERS_WITH_EXTRA_RULES = new Set(["google"]);
-
-export const getDetailSwitchRules = (provider: string): SwitchRule[] => {
-  if (PROVIDERS_WITH_EXTRA_RULES.has(provider)) {
-    return [...DETAIL_SWITCH_RULES, ...PROVIDER_DETAIL_SWITCH_RULES];
-  }
-  return DETAIL_SWITCH_RULES;
-};
 
 export const getExclusionSwitchRules = (provider: string): SwitchRule[] => {
   if (PROVIDERS_WITH_EXTRA_RULES.has(provider)) {

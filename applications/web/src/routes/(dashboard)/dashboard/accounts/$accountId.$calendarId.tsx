@@ -108,12 +108,9 @@ interface SyncSetting {
 const SYNC_SETTINGS: SyncSetting[] = [
   { field: "excludeEventDescription", label: "Sync Event Description", matchesField: false },
   { field: "excludeEventLocation", label: "Sync Event Location", matchesField: false },
+  { field: "excludeEventMeetingLink", label: "Sync Meeting Links", matchesField: false },
   { field: "markEventsAsPrivate", label: "Mark Events as Private", matchesField: true },
   { field: "disableEventReminders", label: "Disable Reminders", matchesField: true },
-];
-
-const PROVIDER_SYNC_SETTINGS: SyncSetting[] = [
-  { field: "excludeEventMeetingLink", label: "Sync Meeting Links", matchesField: false },
 ];
 
 const EXCLUSION_SETTINGS: SyncSetting[] = [
@@ -208,7 +205,7 @@ function CalendarDetailPage() {
           </>
         )}
         {isPushCapable && <SyncWindowSection calendarId={calendarId} />}
-        {isPullCapable && <SyncSettingsSection calendarId={calendarId} provider={calendar.provider} />}
+        {isPullCapable && <SyncSettingsSection calendarId={calendarId} />}
         {isPullCapable && <ExclusionsSection calendarId={calendarId} provider={calendar.provider} />}
         <CalendarInfoSection account={account} accountId={accountId} />
         {isRemovable && <DeleteCalendarSection accountId={accountId} calendarId={calendarId} />}
@@ -618,13 +615,10 @@ function DestinationCheckboxIndicator({ destinationId }: { destinationId: string
   );
 }
 
-function SyncSettingsSection({ calendarId, provider }: { calendarId: string; provider: string }) {
+function SyncSettingsSection({ calendarId }: { calendarId: string }) {
   const { data: entitlements } = useEntitlements();
   const locked = Boolean(entitlements && !entitlements.canUseEventFilters);
   const calendarType = useAtomValue(calendarTypeAtom);
-  const syncSettings = PROVIDERS_WITH_EXTRA_SETTINGS.has(provider)
-    ? [...SYNC_SETTINGS, ...PROVIDER_SYNC_SETTINGS]
-    : SYNC_SETTINGS;
 
   return (
     <>
@@ -637,7 +631,7 @@ function SyncSettingsSection({ calendarId, provider }: { calendarId: string; pro
           <SyncEventNameTemplateItem calendarId={calendarId} locked={locked} />
           <SyncEventNameToggle calendarId={calendarId} locked={locked} />
           <ProviderSyncSettings calendarId={calendarId} calendarType={calendarType} locked={locked} />
-          {syncSettings.map((setting) => (
+          {SYNC_SETTINGS.map((setting) => (
             <ExcludeFieldToggle
               key={setting.field}
               calendarId={calendarId}
