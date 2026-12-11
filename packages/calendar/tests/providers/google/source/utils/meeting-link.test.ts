@@ -48,12 +48,27 @@ describe("Google meeting links", () => {
     ] } }).meetingLink).toBeUndefined();
   });
 
+  it("falls back to the legacy hangout link", () => {
+    expect(parse({ hangoutLink: MEET_LINK }).meetingLink).toBe(MEET_LINK);
+  });
+
+  it("reads a third-party conference's video entry point", () => {
+    const zoomLink = "https://example.zoom.us/j/123456789";
+    const parsed = parse({ conferenceData: {
+      conferenceSolution: { key: { type: "addOn" }, name: "Zoom Meeting" },
+      entryPoints: [{ entryPointType: "video", uri: zoomLink }],
+    } });
+
+    expect(parsed.meetingLink).toBe(zoomLink);
+    expect(parsed.conference).toBeUndefined();
+  });
+
   it.each(["not a url", "ftp://example.com/meeting"])(
-    "fails loudly on a video entry point that is not a web link: %s",
+    "keeps the event and drops a video entry point that is not a web link: %s",
     (uri) => {
-      expect(() => parse({ conferenceData: { entryPoints: [
+      expect(parse({ conferenceData: { entryPoints: [
         { entryPointType: "video", uri },
-      ] } })).toThrow();
+      ] } }).meetingLink).toBeUndefined();
     },
   );
 });

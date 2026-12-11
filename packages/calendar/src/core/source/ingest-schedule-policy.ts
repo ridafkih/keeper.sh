@@ -72,6 +72,7 @@ type IngestOutcome =
   | { kind: "baseline-moved" }
   | { kind: "unresolvable" }
   | { kind: "failed"; backoff: boolean }
+  | { kind: "throttled"; retryAfterMs: number | null }
   | { kind: "request-rejected" }
   | { kind: "credential-rejected" };
 
@@ -146,6 +147,23 @@ const retryUnbackedFailure = (input: IngestScheduleDecisionInput): IngestSchedul
   succeeded: false,
 });
 
+/*
+ * Throttling is the provider pacing the account, not the calendar failing: the failure
+ * count is left alone and the next read comes when the provider said it may. The read
+ * counts as unattempted so a pending push notification is carried to it, not dropped.
+ */
+const waitOutThrottle = (
+  input: IngestScheduleDecisionInput,
+  retryAfterMs: number | null,
+): IngestScheduleDecision => ({
+  attempted: false,
+  failed: false,
+  failureCount: input.failureCount,
+  nextDueInMs: retryAfterMs ?? UNBACKED_FAILURE_RETRY_MS,
+  parkedReason: null,
+  succeeded: false,
+});
+
 const backOff = (input: IngestScheduleDecisionInput): IngestScheduleDecision => ({
   attempted: true,
   failed: true,
@@ -173,6 +191,9 @@ const resolveIngestScheduleDecision = (
   }
   if (outcome.kind === "credential-rejected") {
     return parkRejectedCredential(input);
+  }
+  if (outcome.kind === "throttled") {
+    return waitOutThrottle(input, outcome.retryAfterMs);
   }
   if (outcome.kind === "failed" && !outcome.backoff) {
     return retryUnbackedFailure(input);

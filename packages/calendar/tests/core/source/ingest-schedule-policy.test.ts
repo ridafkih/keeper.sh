@@ -161,3 +161,33 @@ describe("resolveIngestScheduleDecision", () => {
     }).nextDueInMs).toBe(0);
   });
 });
+
+describe("a read the provider throttled", () => {
+  it("comes back when the provider said to without escalating the failure count", () => {
+    const decision = decide({ kind: "throttled", retryAfterMs: 45_000 }, 3);
+
+    expect(decision).toEqual({
+      attempted: false,
+      failed: false,
+      failureCount: 3,
+      nextDueInMs: 45_000,
+      parkedReason: null,
+      succeeded: false,
+    });
+  });
+
+  it("retries a throttle without a Retry-After after a minute, not after a backoff step", () => {
+    const decision = decide({ kind: "throttled", retryAfterMs: null }, 5);
+
+    expect(decision.nextDueInMs).toBe(UNBACKED_FAILURE_RETRY_MS);
+    expect(decision.failureCount).toBe(5);
+  });
+
+  it("escalates only for a real failure", () => {
+    const throttled = decide({ kind: "throttled", retryAfterMs: 10_000 }, 0);
+    const failed = decide({ backoff: true, kind: "failed" }, 0);
+
+    expect(throttled.failureCount).toBe(0);
+    expect(failed.failureCount).toBe(1);
+  });
+});

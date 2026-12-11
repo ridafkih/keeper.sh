@@ -68,6 +68,7 @@ interface FetchEventsResult {
   skippedResourceCount?: number;
   skippedResourceReasons?: string[];
   unsupportedEventUids?: string[];
+  withheldEventUids?: string[];
   syncWindow?: SyncWindow;
   coverage?: {
     futureRange: SyncRange;
@@ -244,6 +245,11 @@ const ingestSource = async (options: IngestSourceOptions): Promise<IngestionResu
       wideEvent["source_events.unsupported_uid_hashes"] =
         summarizeLoggedIdentifiers(unsupportedEventUids);
     }
+    const withheldEventUids = new Set(fetchResult.withheldEventUids);
+    if (withheldEventUids.size > 0) {
+      wideEvent["source_events.withheld_count"] = withheldEventUids.size;
+      wideEvent["source_events.withheld_uid_hashes"] = summarizeLoggedIdentifiers(withheldEventUids);
+    }
     if (sourceEvents.some((event) => event.recurrenceRule)) {
       const recurrenceWindow = fetchResult.syncWindow;
       if (!recurrenceWindow) {
@@ -340,6 +346,11 @@ const ingestSource = async (options: IngestSourceOptions): Promise<IngestionResu
           parseResult.failures,
           fetchResult.events,
         );
+        const withheldStateIds = new Set(
+          [...existingEvents, ...parseResult.failures.map(({ event }) => event)]
+            .filter(({ sourceEventUid }) => sourceEventUid !== null && withheldEventUids.has(sourceEventUid))
+            .map(({ id }) => id),
+        );
         return {
           eventsToAdd: additions,
           eventStateIdsToRemove: [...new Set([
@@ -362,7 +373,7 @@ const ingestSource = async (options: IngestSourceOptions): Promise<IngestionResu
                 isDeltaSync,
               },
             ),
-          ])],
+          ])].filter((id) => !withheldStateIds.has(id)),
         };
       });
 

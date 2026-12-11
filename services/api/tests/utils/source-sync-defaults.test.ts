@@ -5,12 +5,12 @@ import {
 } from "@keeper.sh/data-schemas";
 
 describe("DEFAULT_SOURCE_SYNC_RULES", () => {
-  it("disables event title, description, and location sync, copies meeting links and includes sources in iCal by default", () => {
+  it("disables event title, description, and location and meeting link sync and includes sources in iCal by default", () => {
     expect(DEFAULT_SOURCE_SYNC_RULES).toEqual({
       customEventName: "{{calendar_name}}",
       excludeEventDescription: true,
       excludeEventLocation: true,
-      excludeEventMeetingLink: false,
+      excludeEventMeetingLink: true,
       excludeEventName: true,
       includeInIcalFeed: true,
     });
@@ -28,7 +28,7 @@ describe("DEFAULT_SOURCE_SYNC_RULES", () => {
       customEventName: "{{calendar_name}}",
       excludeEventDescription: true,
       excludeEventLocation: true,
-      excludeEventMeetingLink: false,
+      excludeEventMeetingLink: true,
       excludeEventName: true,
       includeInIcalFeed: true,
       name: "Team Calendar",

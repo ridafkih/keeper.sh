@@ -14,9 +14,10 @@ import {
   getDestinationSourceChain,
   getEffectiveSourcesForDestination,
 } from "../sync/effective-sources";
+import { parseStoredEventConference } from "./conference";
+import type { EventConference } from "./conference";
 import { parseStoredRecurrenceForMaterialization } from "./stored-recurrence";
 import { materializeRecurrenceEvents } from "./recurrence-materializer";
-import { appendMeetingLink } from "./meeting-link";
 import { isEmptyTimeRange, isInvertedTimeRange, resolveTimeRangeEnd } from "./time-range";
 
 const EMPTY_SOURCES_COUNT = 0;
@@ -69,6 +70,22 @@ const excludeOrAbsent = <TValue>(exclude: boolean, value: TValue | null): TValue
     return;
   }
   return orAbsent(value);
+};
+
+/*
+ * A native conference is another rendering of the join link, so both travel
+ * under the one meeting link setting: a calendar mirrored as an opaque busy
+ * block must not start handing out a way into the meeting.
+ */
+const resolveConference = (
+  meetingLink: string | undefined,
+  value: string | null,
+): EventConference | undefined => {
+  if (meetingLink === globalThis.undefined) {
+    return;
+  }
+
+  return parseStoredEventConference(value);
 };
 
 const orAbsentBoolean = (value: boolean | null): boolean | undefined => {
@@ -328,6 +345,7 @@ interface EventPresentation {
   description: string | undefined;
   isPrivate: true | undefined;
   location: string | undefined;
+  meetingLink: string | undefined;
   remindersDisabled: true | undefined;
   summary: string;
 }
@@ -341,17 +359,6 @@ interface PresentedEvent {
   sourceEventType: string | null;
   title: string | null;
 }
-
-const presentDescription = (
-  event: PresentedEvent,
-  rules: EffectiveSyncRules,
-): string | undefined => {
-  const description = excludeOrAbsent(rules.excludeEventDescription, event.description);
-  if (rules.excludeEventMeetingLink || !event.meetingLink) {
-    return description;
-  }
-  return appendMeetingLink(description, event.meetingLink);
-};
 
 const presentEvent = (
   event: PresentedEvent,
@@ -384,9 +391,10 @@ const presentEvent = (
   }
 
   return {
-    description: presentDescription(event, rules),
+    description: excludeOrAbsent(rules.excludeEventDescription, event.description),
     isPrivate: trueOrAbsent(rules.markEventsAsPrivate),
     location: excludeOrAbsent(rules.excludeEventLocation, event.location),
+    meetingLink: excludeOrAbsent(rules.excludeEventMeetingLink, event.meetingLink),
     remindersDisabled: trueOrAbsent(rules.disableEventReminders),
     summary,
   };
@@ -407,7 +415,7 @@ const presentEventThroughHops = (
         ...event,
         description: current.description ?? null,
         location: current.location ?? null,
-        meetingLink: null,
+        meetingLink: current.meetingLink ?? null,
         title: current.summary,
       },
       hop.calendarName,
@@ -470,6 +478,7 @@ const getEventsForCalendarsWithDiagnostics = async (
       markEventsAsPrivate: calendarsTable.markEventsAsPrivate,
       disableEventReminders: calendarsTable.disableEventReminders,
       availability: eventStatesTable.availability,
+      conference: eventStatesTable.conference,
       description: eventStatesTable.description,
       endTime: eventStatesTable.endTime,
       exceptionDates: eventStatesTable.exceptionDates,
@@ -553,6 +562,7 @@ const getEventsForCalendarsWithDiagnostics = async (
       calendarName: result.calendarName,
       calendarUrl: result.calendarUrl,
       availability: parseAvailability(result.availability),
+      conference: resolveConference(presentation.meetingLink, result.conference),
       description: presentation.description,
       endTime: result.endTime,
       eventStateId: result.id,
@@ -561,6 +571,7 @@ const getEventsForCalendarsWithDiagnostics = async (
       isPrivate: presentation.isPrivate,
       remindersDisabled: presentation.remindersDisabled,
       location: presentation.location,
+      meetingLink: presentation.meetingLink,
       ...recurrence,
       sourceEventUid: result.sourceEventUid,
       startTime: result.startTime,
@@ -640,6 +651,7 @@ const getEventsForDestination = async (
 export {
   isEventAvailability,
   getEventsForCalendars,
+  resolveConference,
   getEventsForCalendarsWithDiagnostics,
   getEventsForDestination,
   isEventInDestinationReconciliationWindow,

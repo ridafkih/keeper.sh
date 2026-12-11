@@ -1,5 +1,6 @@
 import type { BunSQLDatabase } from "drizzle-orm/bun-sql";
 import type { IcsDuration, IcsExceptionDates, IcsRecurrenceRule } from "ts-ics";
+import type { EventConference } from "./events/conference";
 import type { EditableEventContentSnapshot } from "./events/content-hash";
 import type { RefreshLockStore } from "./oauth/refresh-coordinator";
 
@@ -62,6 +63,8 @@ interface SyncableEvent {
   summary: string;
   description?: string;
   location?: string;
+  conference?: EventConference;
+  meetingLink?: string;
   isPrivate?: boolean;
   remindersDisabled?: boolean;
   calendarId: string;
@@ -90,8 +93,21 @@ interface PushResult {
   statusCode?: number;
   shouldContinue?: boolean;
   conflictResolved?: boolean;
-  remoteAvailability?: EventAvailability;
+  stored?: StoredMirrorState;
   writeAccessDenied?: boolean;
+}
+
+/*
+ * What a destination actually kept for a mirror it was just sent, read from its own
+ * response. Destinations rewrite fields they will not store as sent (a location filled
+ * in, a description cut short, an availability they cannot represent), so a mirror is
+ * judged against this rather than against what Keeper meant to write.
+ */
+interface StoredMirrorState {
+  availability?: EventAvailability;
+  contentHash?: string;
+  endTime?: Date;
+  startTime?: Date;
 }
 
 interface PushEchoValueLengths {
@@ -222,6 +238,7 @@ interface SourceEvent {
   title?: string;
   description?: string;
   location?: string;
+  conference?: EventConference;
   meetingLink?: string;
 }
 
@@ -238,6 +255,7 @@ export type {
   MaterializedSyncableEvent,
   ProviderThrottleMetrics,
   PushEchoComparison,
+  StoredMirrorState,
   PushEchoDivergedLengths,
   PushEchoFieldDivergence,
   PushEchoUncomparableReason,

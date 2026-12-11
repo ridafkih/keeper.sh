@@ -575,6 +575,7 @@ const createCalDAVClient = (config: CalDAVClientConfig, safeFetchOptions?: SafeF
   new CalDAVClient(config, safeFetchOptions);
 
 export {
+  assertSuccessfulResponse,
   CalDAVAuthenticationError,
   CalDAVClient,
   CalDAVCreateConflictError,

@@ -128,8 +128,8 @@ const readMeetingLinkSettings = async (client: Client): Promise<MeetingLinkRow[]
   return result.rows;
 };
 
-describe("existing calendars keep meeting links off", () => {
-  it("turns the meeting link setting off for every calendar that existed before it", async () => {
+describe("existing calendars share meeting links where they share descriptions", () => {
+  it("gives every calendar that existed before the setting its description setting", async () => {
     const journal = await Bun.file(`${DRIZZLE_DIRECTORY}/meta/_journal.json`).json() as Journal;
     const databaseUrl = await createDatabase("keeper_meeting_link_backfill");
     await applyMigrationsThrough(databaseUrl, journal, await findIndexBeforeMeetingLinkSetting(journal));
@@ -140,7 +140,7 @@ describe("existing calendars keep meeting links off", () => {
     await withConnection(databaseUrl, async (client) => {
       expect(await readMeetingLinkSettings(client)).toEqual([
         { excludeEventMeetingLink: true, name: "Descriptions off" },
-        { excludeEventMeetingLink: true, name: "Descriptions on" },
+        { excludeEventMeetingLink: false, name: "Descriptions on" },
       ]);
     });
   });

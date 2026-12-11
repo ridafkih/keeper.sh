@@ -11,7 +11,6 @@ import {
 import { applySourceSyncDefaults } from "@keeper.sh/data-schemas";
 import { getEventsForCalendarsWithDiagnostics } from "../../../src/core/events/events";
 import { createSyncEventContentHash } from "../../../src/core/events/content-hash";
-import { formatMeetingLinkLine } from "../../../src/core/events/meeting-link";
 
 const administrativeUrl = process.env.KEEPER_TEST_DATABASE_URL;
 const migrationScript = `${import.meta.dirname}/../../../../database/scripts/migrate.ts`;
@@ -132,9 +131,9 @@ describe.skipIf(!administrativeUrl)("meeting links on copied events", () => {
     return event;
   };
 
-  const readCopiedDescription = async (world: World): Promise<string | undefined> => {
-    const event = await readCopy(world);
-    return event.description;
+  const readCopiedContent = async (world: World) => {
+    const { description, meetingLink } = await readCopy(world);
+    return { description, meetingLink };
   };
 
   const hashOf = (event: Awaited<ReturnType<typeof readCopy>>): string =>
@@ -167,11 +166,12 @@ describe.skipIf(!administrativeUrl)("meeting links on copied events", () => {
   it("leaves meeting links off a calendar that never chose the setting", async () => {
     const world = await seedWorld({ excludeEventDescription: false }, MEET_LINK);
 
-    expect(await readCopiedDescription(world)).toBe(DESCRIPTION);
+    expect(await readCopiedContent(world))
+      .toEqual({ description: DESCRIPTION, meetingLink: globalThis.undefined });
   });
 
-  it("turns meeting links on for a calendar created with the source defaults", () => {
-    expect(applySourceSyncDefaults({}).excludeEventMeetingLink).toBe(false);
+  it("leaves meeting links off for a calendar created with the source defaults", () => {
+    expect(applySourceSyncDefaults({}).excludeEventMeetingLink).toBe(true);
   });
 
   it("keeps the content hash unchanged while the setting is off", async () => {
@@ -181,23 +181,25 @@ describe.skipIf(!administrativeUrl)("meeting links on copied events", () => {
     expect(hashOf(await readCopy(withLink))).toBe(hashOf(await readCopy(withoutLink)));
   });
 
-  it("appends the link line to the description when the setting is on", async () => {
+  it("copies the link beside the description when the setting is on", async () => {
     const world = await seedWorld({ excludeEventDescription: false, excludeEventMeetingLink: false }, MEET_LINK);
 
-    expect(await readCopiedDescription(world))
-      .toBe(`${DESCRIPTION}\n\n${formatMeetingLinkLine(MEET_LINK)}`);
+    expect(await readCopiedContent(world))
+      .toEqual({ description: DESCRIPTION, meetingLink: MEET_LINK });
   });
 
-  it("copies only the link line when descriptions are off", async () => {
+  it("copies only the link when descriptions are off", async () => {
     const world = await seedWorld({ excludeEventDescription: true, excludeEventMeetingLink: false }, MEET_LINK);
 
-    expect(await readCopiedDescription(world)).toBe(formatMeetingLinkLine(MEET_LINK));
+    expect(await readCopiedContent(world))
+      .toEqual({ description: globalThis.undefined, meetingLink: MEET_LINK });
   });
 
   it("copies the description without the link when only the link is off", async () => {
     const world = await seedWorld({ excludeEventDescription: false, excludeEventMeetingLink: true }, MEET_LINK);
 
-    expect(await readCopiedDescription(world)).toBe(DESCRIPTION);
+    expect(await readCopiedContent(world))
+      .toEqual({ description: DESCRIPTION, meetingLink: globalThis.undefined });
   });
 
   it("changes the content hash when the setting is turned on", async () => {
@@ -220,6 +222,7 @@ describe.skipIf(!administrativeUrl)("meeting links on copied events", () => {
       .set({ excludeEventMeetingLink: false })
       .where(eq(sourceDestinationMappingsTable.sourceCalendarId, world.sourceId));
 
-    expect(await readCopiedDescription(world)).toBe(formatMeetingLinkLine(MEET_LINK));
+    expect(await readCopiedContent(world))
+      .toEqual({ description: globalThis.undefined, meetingLink: MEET_LINK });
   });
 });

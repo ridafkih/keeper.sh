@@ -52,6 +52,7 @@ export {
   type CoordinatedRefresherOptions,
 } from "./core/oauth/coordinated-refresher";
 export {
+  OAUTH_SYNC_TOKEN_REFRESH_MS,
   OAUTH_SYNC_WINDOW_VERSION,
   getDeterministicRefreshOffset,
   getOAuthSyncTokenVersion,
@@ -136,6 +137,7 @@ export {
 export { offsetPartsToMinutes } from "./ics/utils/utc-offset";
 export { RateLimiter, type RateLimiterConfig } from "./core/utils/rate-limiter";
 export { CALDAV_ACCOUNT_REQUESTS_PER_MINUTE, FASTMAIL_ACCOUNT_REQUESTS_PER_MINUTE, ICLOUD_ACCOUNT_REQUESTS_PER_MINUTE, createCalDAVAccountRateLimiter, createGoogleUserRateLimiter, createHostRateLimiter, createOutlookAccountRequestLimiter, createOutlookAccountSemaphore, createOutlookRequestLimiter, createRedisRateLimiter, createGoogleInteractiveRateLimiter, GoogleProjectBudgetExhaustedError, resolveGoogleProjectRequestsPerMinute, withGoogleProjectBudget, type HostRateLimiterOptions, type OutlookAccountSemaphore, type RedisRateLimiter, type RedisRateLimiterConfig } from "./core/utils/redis-rate-limiter";
+export { ProviderThrottledError, readProviderThrottle, type ProviderThrottle } from "./core/utils/provider-throttle";
 export { AccountThrottledError, createAdaptiveCalDAVAccountLimiter, isAccountThrottledError, type AdaptiveAccountLimiter } from "./core/utils/adaptive-account-throttle";
 export { createLeasedSemaphore, type LeasedSemaphore, type LeasedSemaphoreConfig, type RedisLeaseClient, type SemaphoreLease } from "./core/utils/leased-semaphore";
 export { flagPacingParkAbortReason, isIngestPacingParkAbortError } from "./core/utils/pacing-park";
@@ -202,6 +204,13 @@ export {
   type EffectiveSource,
   type SyncMapping,
 } from "./core/sync/source-chain";
+export {
+  filterNativeDuplicateOccurrences,
+  getNativeOccurrenceIndex,
+  type NativeDuplicateFilterResult,
+  type NativeOccurrenceIndex,
+} from "./core/events/native-duplicates";
+export { type BunSQLClient } from "./core/database-client";
 export {
   findSourceEventsExceedingRecurrenceBudget,
   materializeRecurrenceEvents,

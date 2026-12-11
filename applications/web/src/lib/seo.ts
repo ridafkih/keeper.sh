@@ -46,7 +46,7 @@ export interface SeoMetaOptions {
 }
 
 function formatTitle(title: string, brandPosition: SeoMetaOptions["brandPosition"]): string {
-  if (brandPosition === "none") return title;
+  if (brandPosition === "none" || title.includes(SITE_NAME)) return title;
   if (brandPosition === "before") return `${SITE_NAME} — ${title}`;
   return `${title} · ${SITE_NAME}`;
 }

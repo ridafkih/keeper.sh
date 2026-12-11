@@ -266,6 +266,46 @@ describe.skipIf(!administrativeUrl)("calendar chaining", () => {
       ]);
     });
 
+    it("does not expose a Meet hidden by an earlier link", async () => {
+      const family = await seedFamily();
+      const conference = {
+        solution: "hangoutsMeet",
+        entryPoints: [{ type: "video", uri: "https://meet.google.com/abc-defg-hij" }],
+      };
+      await db().update(eventStatesTable)
+        .set({
+          conference: JSON.stringify(conference),
+          meetingLink: "https://meet.google.com/abc-defg-hij",
+        })
+        .where(eq(eventStatesTable.calendarId, family.aubreyId));
+      await optIn(family.userId, family.kidsId, family.secretopId);
+      await overrideRules(family.userId, family.kidsId, family.secretopId, {
+        ...showEventNames,
+        excludeEventMeetingLink: false,
+      });
+      const readInheritedEvent = async () => {
+        const events = await getEventsForDestination(db(), family.secretopId, WINDOW);
+        return events.find((event) => event.calendarId === family.aubreyId);
+      };
+
+      await overrideRules(family.userId, family.aubreyId, family.kidsId, {
+        ...showEventNames,
+        excludeEventMeetingLink: false,
+      });
+      const visible = await readInheritedEvent();
+      expect(visible?.conference).toEqual(conference);
+
+      await overrideRules(family.userId, family.aubreyId, family.kidsId, {
+        ...showEventNames,
+        excludeEventMeetingLink: true,
+      });
+      const hidden = await readInheritedEvent();
+      expect(hidden?.summary).toBe("Swim meet");
+      expect(hidden?.conference).toBeUndefined();
+      expect(hidden?.meetingLink).toBeUndefined();
+      expect(hidden?.description).toBeUndefined();
+    });
+
     it("delivers a three-hop chain to the final calendar", async () => {
       const family = await seedFamily();
       const archiveId = await seedCalendar(family.userId, family.accountId, "Archive");

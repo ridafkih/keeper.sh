@@ -34,6 +34,9 @@ interface PendingInsert {
   destinationEventUid: string;
   deleteIdentifier: string;
   remoteAvailability?: EventAvailability | null;
+  remoteContentHash?: string | null;
+  remoteEndTime?: Date | null;
+  remoteStartTime?: Date | null;
   syncEventHash: string | null;
   startTime: Date;
   endTime: Date;
@@ -44,6 +47,9 @@ interface PendingUpdate {
   endTime: Date;
   id: string;
   remoteAvailability?: EventAvailability | null;
+  remoteContentHash?: string | null;
+  remoteEndTime?: Date | null;
+  remoteStartTime?: Date | null;
   startTime: Date;
   syncEventHash: string;
   syncEventId: string;

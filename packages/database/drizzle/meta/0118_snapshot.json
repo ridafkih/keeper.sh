@@ -1,5 +1,5 @@
 {
-  "id": "6f459558-751f-4e3b-9b51-5e442066c27a",
+  "id": "f696ebff-519c-41b0-ad31-59289cf3e418",
   "prevId": "cb8412c1-796c-45cb-8309-f36320b3235b",
   "version": "7",
   "dialect": "postgresql",
@@ -1055,13 +1055,6 @@
           "notNull": true,
           "default": true
         },
-        "excludeEventMeetingLink": {
-          "name": "excludeEventMeetingLink",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": true
-        },
         "excludeEventName": {
           "name": "excludeEventName",
           "type": "boolean",
@@ -1458,6 +1451,24 @@
           "primaryKey": false,
           "notNull": false
         },
+        "remoteContentHash": {
+          "name": "remoteContentHash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "remoteEndTime": {
+          "name": "remoteEndTime",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "remoteStartTime": {
+          "name": "remoteStartTime",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "syncEventId": {
           "name": "syncEventId",
           "type": "text",
@@ -1666,12 +1677,6 @@
         },
         "location": {
           "name": "location",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "meetingLink": {
-          "name": "meetingLink",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -2527,12 +2532,6 @@
         },
         "excludeEventLocation": {
           "name": "excludeEventLocation",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "excludeEventMeetingLink": {
-          "name": "excludeEventMeetingLink",
           "type": "boolean",
           "primaryKey": false,
           "notNull": false

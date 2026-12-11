@@ -44,6 +44,7 @@ create table event_states (
   "id" uuid primary key default gen_random_uuid(),
   "calendarId" uuid not null,
   "availability" text,
+  "conference" text,
   "description" text,
   "endTime" timestamptz not null,
   "exceptionDates" text,

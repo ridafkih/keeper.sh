@@ -318,6 +318,7 @@ const eventStatesTable = pgTable(
     calendarId: uuid()
       .notNull()
       .references(() => calendarsTable.id, { onDelete: "cascade" }),
+    conference: text(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
     description: text(),
     endTime: timestamp({ withTimezone: true }).notNull(),
@@ -440,6 +441,9 @@ const eventMappingsTable = pgTable(
       .references(() => eventStatesTable.id, { onDelete: "set null" }),
     id: uuid().notNull().primaryKey().defaultRandom(),
     remoteAvailability: text(),
+    remoteContentHash: text(),
+    remoteEndTime: timestamp({ withTimezone: true }),
+    remoteStartTime: timestamp({ withTimezone: true }),
     syncEventId: text(),
     syncEventHash: text(),
     // Nullable for rolling compatibility with writers from before this column existed.

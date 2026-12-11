@@ -15,6 +15,7 @@ import {
   createOutlookAccountSemaphore,
   createOutlookRequestLimiter,
   isCalDAVProvider,
+  readProviderThrottle,
   isHostedCalDAVProvider,
   getCalDAVAccountRequestsPerMinute,
   getCalDAVAccountThrottlePolicy,
@@ -451,6 +452,7 @@ const createIngestionPersistenceTransaction = (
         ledger.readCount += 1;
         const events = await measureLedgerRead(ledger, () => transaction.select({
           availability: eventStatesTable.availability,
+          conference: eventStatesTable.conference,
           description: eventStatesTable.description,
           endTime: eventStatesTable.endTime,
           exceptionDates: eventStatesTable.exceptionDates,
@@ -1023,6 +1025,10 @@ const createRequestRejectedIngestionResult = async (
 const resolveRejectedOutcome = (reason: unknown): IngestOutcome => {
   if (isIngestBaselineMovedError(reason)) {
     return { kind: "baseline-moved" };
+  }
+  const throttle = readProviderThrottle(reason);
+  if (throttle) {
+    return { kind: "throttled", retryAfterMs: throttle.retryAfterMs };
   }
   return { backoff: resolveBackoffDecision(reason), kind: "failed" };
 };

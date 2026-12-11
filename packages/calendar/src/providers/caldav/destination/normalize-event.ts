@@ -1,5 +1,6 @@
 import type { MaterializedSyncableEvent } from "../../../core/types";
 import { resolveRepresentableTimeRange } from "../../../core/events/time-range";
+import { withMeetingLinkLine } from "../../../core/events/meeting-link";
 import { toPlainTextDescription } from "../../../core/events/plain-text-description";
 
 /*
@@ -10,7 +11,7 @@ import { toPlainTextDescription } from "../../../core/events/plain-text-descript
  * handed, so the bytes on the server are the bytes the comparison holds.
  */
 const normalizeCalDAVEvent = (event: MaterializedSyncableEvent): MaterializedSyncableEvent =>
-  ({
+  withMeetingLinkLine({
     ...event,
     ...resolveRepresentableTimeRange(event),
     description: toPlainTextDescription(event.description),
