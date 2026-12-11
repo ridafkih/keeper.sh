@@ -429,6 +429,7 @@ const createIcsSourceFetcher = (config: IcsSourceFetcherConfig): IcsSourceFetche
       recurrenceId: event.recurrenceId,
       isAllDay: event.isAllDay,
       location: event.location,
+      meetingLink: event.meetingLink,
       recurrenceDuration: event.recurrenceDuration,
       recurrenceRule: event.recurrenceRule,
       sourceEventType: event.sourceEventType,

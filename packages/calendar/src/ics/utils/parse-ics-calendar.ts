@@ -1,11 +1,16 @@
 import { convertIcsCalendar } from "ts-ics";
 import type { Line, ParseNonStandardValues } from "ts-ics";
 import { stripIcsByteOrderMark } from "./apply-patches";
+import { CONFERENCE_STAND_IN, exposeWebConferences } from "./conference-property";
 import { extractVtimezones } from "./extract-vtimezones";
 import { resolveCalendarZonedInstants } from "./resolve-zoned-instants";
 
 interface CalendarNonStandardValues {
   busyStatus?: string;
+  conference?: string;
+  googleConference?: string;
+  onlineMeetingExternalLink?: string;
+  teamsMeetingUrl?: string;
   wrTimezone?: string;
 }
 
@@ -18,6 +23,22 @@ const parseTextLine = (line: Line): string => line.value;
 const CALENDAR_NON_STANDARD_VALUES: ParseNonStandardValues<CalendarNonStandardValues> = {
   busyStatus: {
     name: "X-MICROSOFT-CDO-BUSYSTATUS",
+    convert: parseTextLine,
+  },
+  conference: {
+    name: CONFERENCE_STAND_IN,
+    convert: parseTextLine,
+  },
+  googleConference: {
+    name: "X-GOOGLE-CONFERENCE",
+    convert: parseTextLine,
+  },
+  onlineMeetingExternalLink: {
+    name: "X-MICROSOFT-ONLINEMEETINGEXTERNALLINK",
+    convert: parseTextLine,
+  },
+  teamsMeetingUrl: {
+    name: "X-MICROSOFT-SKYPETEAMSMEETINGURL",
     convert: parseTextLine,
   },
   wrTimezone: {
@@ -37,7 +58,7 @@ const parseIcsCalendar = (options: ParseIcsCalendarOptions) => {
   if (!CALENDAR_BEGIN_PATTERN.test(icsString)) {
     throw new Error("Not an iCalendar document: no BEGIN:VCALENDAR line");
   }
-  const extracted = extractVtimezones(icsString);
+  const extracted = extractVtimezones(exposeWebConferences(icsString));
   const calendar = convertIcsCalendar<CalendarNonStandardValues>(
     globalThis.undefined,
     extracted.icsString,
