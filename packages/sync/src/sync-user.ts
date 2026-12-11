@@ -1,6 +1,8 @@
 import {
   syncCalendar,
+  filterNativeDuplicateOccurrences,
   getEventsForCalendarsWithDiagnostics,
+  getNativeOccurrenceIndex,
   getEventMappingsForDestination,
   createDatabaseFlush,
   createAdaptiveCalDAVAccountLimiter,
@@ -13,22 +15,26 @@ import {
   RESET_CALENDAR_BACKOFF_STATE,
   createSyncWindow,
   getEffectiveSourcesForDestination,
+  OAUTH_SYNC_TOKEN_REFRESH_MS,
   withSourceIngestLocks,
   getConfigurableSyncWindow,
   intersectSyncWindows,
+  isOAuthProvider,
   overlapsTimeWindow,
   setCalendarWriteAccess,
 } from "@keeper.sh/calendar";
-import { OUTLOOK_REQUESTS_PER_MINUTE } from "@keeper.sh/constants";
+import { MS_PER_DAY, OUTLOOK_REQUESTS_PER_MINUTE } from "@keeper.sh/constants";
 import { syncRangeSchema } from "@keeper.sh/data-schemas";
 import type { Plan } from "@keeper.sh/data-schemas";
 import type { RedisLeaseClient, RedisRateLimiter } from "@keeper.sh/calendar";
 import type { SafeFetchOptions } from "@keeper.sh/calendar/safe-fetch";
 import type {
+  BunSQLClient,
   EventMapping,
   DestinationEventReadDiagnostics,
   ListRemoteEventsOptions,
   MaterializedSyncableEvent,
+  NativeDuplicateFilterResult,
   ReconciliationScope,
   RefreshLockStore,
   RemoteEvent,
@@ -200,6 +206,7 @@ interface DestinationReconciliationContext {
   remoteReadDurationMs: number;
   sourceCalendarIdsAtLocalRead: string[];
   sourceCalendarIdsBeforeRemoteRead: string[];
+  suppressedNativeDuplicateCount: number;
   verifiedSourceCalendarCount: number;
 }
 
@@ -358,6 +365,101 @@ const getBoundingSourceAuthorityWindow = (
   return createSyncWindow(timeMin, timeMax);
 };
 
+interface NativeCopyCalendar extends StoredSourceCoverage {
+  calendarId: string;
+  provider: string;
+}
+
+interface SameAccountCalendarQuery {
+  accountId: string;
+  calendarId: string;
+  provider: string;
+  sourceCalendarIds: string[];
+}
+
+interface NativeDuplicateSuppressionContext {
+  database: BunSQLClient;
+  destination: NativeCopyCalendar;
+  events: MaterializedSyncableEvent[];
+  localReadWindow: SyncWindow;
+  sameAccountCalendars: NativeCopyCalendar[];
+}
+
+const MAX_OAUTH_NATIVE_COVERAGE_AGE_MS = 2 * OAUTH_SYNC_TOKEN_REFRESH_MS;
+const MAX_DAY_ANCHORED_NATIVE_COVERAGE_AGE_MS = 2 * MS_PER_DAY;
+
+const getMaxNativeCoverageAgeMs = (provider: string): number => {
+  if (isOAuthProvider(provider)) {
+    return MAX_OAUTH_NATIVE_COVERAGE_AGE_MS;
+  }
+  return MAX_DAY_ANCHORED_NATIVE_COVERAGE_AGE_MS;
+};
+
+const isNativeCoverageCurrent = (
+  calendar: NativeCopyCalendar,
+  now: Date,
+): boolean =>
+  calendar.ingestWindowRecordedAt !== null
+  && now.getTime() - calendar.ingestWindowRecordedAt.getTime()
+    <= getMaxNativeCoverageAgeMs(calendar.provider);
+
+const resolveNativeSuppressionWindow = (
+  calendar: NativeCopyCalendar,
+  localReadWindow: SyncWindow,
+  now: Date = new Date(),
+): SyncWindow | null => {
+  const calendarCoverage = resolveStoredSourceCoverage(calendar);
+  if (!calendarCoverage || !isNativeCoverageCurrent(calendar, now)) {
+    return null;
+  }
+  return intersectSyncWindows(localReadWindow, calendarCoverage);
+};
+
+const readSameAccountCalendars = async (
+  database: BunSQLClient,
+  query: SameAccountCalendarQuery,
+): Promise<NativeCopyCalendar[]> => {
+  const accountCalendars = await database
+    .select({
+      calendarId: calendarsTable.id,
+      ingestFutureRange: calendarsTable.ingestFutureRange,
+      ingestHistoricRange: calendarsTable.ingestHistoricRange,
+      ingestWindowEnd: calendarsTable.ingestWindowEnd,
+      ingestWindowRecordedAt: calendarsTable.ingestWindowRecordedAt,
+      ingestWindowStart: calendarsTable.ingestWindowStart,
+    })
+    .from(calendarsTable)
+    .where(eq(calendarsTable.accountId, query.accountId));
+  const excludedCalendarIds = new Set([query.calendarId, ...query.sourceCalendarIds]);
+
+  return accountCalendars
+    .filter((calendar) => !excludedCalendarIds.has(calendar.calendarId))
+    .map((calendar) => ({ ...calendar, provider: query.provider }));
+};
+
+const suppressNativeDuplicates = async (
+  context: NativeDuplicateSuppressionContext,
+): Promise<NativeDuplicateFilterResult> => {
+  const occurrenceKeys = new Set<string>();
+
+  for (const calendar of [context.destination, ...context.sameAccountCalendars]) {
+    const suppressionWindow = resolveNativeSuppressionWindow(calendar, context.localReadWindow);
+    if (!suppressionWindow) {
+      continue;
+    }
+    const nativeOccurrences = await getNativeOccurrenceIndex(
+      context.database,
+      calendar.calendarId,
+      suppressionWindow,
+    );
+    for (const occurrenceKey of nativeOccurrences.occurrenceKeys) {
+      occurrenceKeys.add(occurrenceKey);
+    }
+  }
+
+  return filterNativeDuplicateOccurrences(context.events, { occurrenceKeys });
+};
+
 const haveSourceCalendarsChanged = (
   beforeRemoteRead: string[],
   atLocalRead: string[],
@@ -425,6 +527,7 @@ const createDestinationReconciliationWideEventFields = (
   "local_event_states.over_budget_series_uids": context.eventReadDiagnostics.overBudgetSourceEventUids
     .slice(0, OVER_BUDGET_SERIES_UID_SAMPLE_SIZE)
     .join(","),
+  "local_event_states.suppressed_native_duplicate_count": context.suppressedNativeDuplicateCount,
   "local_event_states.syncable_count": context.eventReadDiagnostics.syncableEventCount,
   "reconciliation.local_read.duration_ms": context.localReadDurationMs,
   "reconciliation.remote_read.duration_ms": context.remoteReadDurationMs,
@@ -662,7 +765,7 @@ interface SyncCallbacks {
   onCalendarSkipped?: (skip: DestinationSyncSkip) => void;
 }
 
-interface DestinationAttempt {
+interface DestinationAttempt extends StoredSourceCoverage {
   accountId: string;
   calendarId: string;
   failureCount: number;
@@ -683,6 +786,11 @@ const getDestinationAttempt = async (
       accountId: calendarsTable.accountId,
       calendarId: calendarsTable.id,
       failureCount: calendarsTable.failureCount,
+      ingestFutureRange: calendarsTable.ingestFutureRange,
+      ingestHistoricRange: calendarsTable.ingestHistoricRange,
+      ingestWindowEnd: calendarsTable.ingestWindowEnd,
+      ingestWindowRecordedAt: calendarsTable.ingestWindowRecordedAt,
+      ingestWindowStart: calendarsTable.ingestWindowStart,
       nextAttemptAt: calendarsTable.nextAttemptAt,
       provider: calendarAccountsTable.provider,
       syncFutureRange: calendarsTable.syncFutureRange,
@@ -993,6 +1101,7 @@ const syncDestinationsForUser = async (
         };
         let localReadDurationMs = 0;
         let remoteReadDurationMs = 0;
+        let suppressedNativeDuplicateCount = 0;
         let sourceCalendarIdsAtLocalRead = sourceCalendarIds;
         let sourceCalendarsChangedDuringRemoteRead = false;
         let authoritativeMappingIds: ReadonlySet<string> | null = null;
@@ -1070,7 +1179,22 @@ const syncDestinationsForUser = async (
                       { destinationCalendarId: destination.calendarId },
                     );
                     eventReadDiagnostics = eventRead.diagnostics;
-                    localEvents.push(...eventRead.events);
+                    if (eventRead.events.length > 0) {
+                      const withoutNativeDuplicates = await suppressNativeDuplicates({
+                        database: lockedDatabase,
+                        destination,
+                        events: eventRead.events,
+                        localReadWindow,
+                        sameAccountCalendars: await readSameAccountCalendars(lockedDatabase, {
+                          accountId: destination.accountId,
+                          calendarId: destination.calendarId,
+                          provider: destination.provider,
+                          sourceCalendarIds: sourceCalendarIdsAtLocalRead,
+                        }),
+                      });
+                      suppressedNativeDuplicateCount = withoutNativeDuplicates.suppressedCount;
+                      localEvents.push(...withoutNativeDuplicates.events);
+                    }
                   }
                   return {
                     localEvents,
@@ -1094,6 +1218,7 @@ const syncDestinationsForUser = async (
           remoteReadDurationMs,
           sourceCalendarIdsAtLocalRead,
           sourceCalendarIdsBeforeRemoteRead: sourceCalendarIds,
+          suppressedNativeDuplicateCount,
           verifiedSourceCalendarCount: authoritativeSourceWindows.size,
         });
         const isAttemptCurrent = (): Promise<boolean> => {
@@ -1245,6 +1370,8 @@ export {
   readDestinationRemoteEvents,
   resolveSourceAuthority,
   resolveStoredSourceCoverage,
+  readSameAccountCalendars,
+  suppressNativeDuplicates,
   syncDestinationsForUser,
 };
 export type {
@@ -1252,6 +1379,7 @@ export type {
   CalendarSyncFailure,
   DestinationSkipReason,
   DestinationSyncSkip,
+  NativeCopyCalendar,
   SyncConfig,
   SyncDestinationsResult,
 };
