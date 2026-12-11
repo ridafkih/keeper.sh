@@ -64,6 +64,7 @@ interface SyncableEvent {
   description?: string;
   location?: string;
   conference?: EventConference;
+  meetingLink?: string;
   isPrivate?: boolean;
   remindersDisabled?: boolean;
   calendarId: string;
@@ -238,6 +239,7 @@ interface SourceEvent {
   description?: string;
   location?: string;
   conference?: EventConference;
+  meetingLink?: string;
 }
 
 export type {

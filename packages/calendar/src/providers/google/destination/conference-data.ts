@@ -2,6 +2,9 @@ import type { GoogleEvent } from "@keeper.sh/data-schemas";
 import { HTTP_STATUS } from "@keeper.sh/constants";
 import type { GoogleApiError } from "../types";
 import type { EventConference } from "../../../core/events/conference";
+import { appendMeetingLink, toMeetingLink } from "../../../core/events/meeting-link";
+import { truncateToCodeUnits } from "../../../core/events/truncate-text";
+import { GOOGLE_EVENT_DESCRIPTION_MAX_LENGTH } from "../shared/api";
 import { isRateLimitApiError } from "../shared/errors";
 
 type GoogleConferenceDataResource = NonNullable<GoogleEvent["conferenceData"]>;
@@ -64,9 +67,29 @@ const isConferenceDataRejection = (
     || (apiError.errors ?? []).some((entry) => mentionsConference(entry.reason));
 };
 
+const VIDEO_ENTRY_POINT_TYPE = "video";
+
+const readVideoLink = (conferenceData: GoogleEvent["conferenceData"]): string | undefined =>
+  toMeetingLink(
+    conferenceData?.entryPoints
+      ?.find((entryPoint) => entryPoint.entryPointType === VIDEO_ENTRY_POINT_TYPE)
+      ?.uri,
+  );
+
+/** The join link a refused conference carried still reaches the mirror, as a line of text. */
 const withoutConferenceData = (resource: GoogleEvent): GoogleEvent => {
-  const { conferenceData: _conferenceData, ...rest } = resource;
-  return rest;
+  const { conferenceData, ...rest } = resource;
+  const link = readVideoLink(conferenceData);
+  if (!link) {
+    return rest;
+  }
+  return {
+    ...rest,
+    description: truncateToCodeUnits(
+      appendMeetingLink(rest.description, link),
+      GOOGLE_EVENT_DESCRIPTION_MAX_LENGTH,
+    ),
+  };
 };
 
 export {

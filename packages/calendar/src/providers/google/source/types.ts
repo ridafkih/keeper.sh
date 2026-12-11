@@ -98,6 +98,7 @@ interface EventTimeSlot {
   description?: string;
   location?: string;
   conference?: EventConference;
+  meetingLink?: string;
 }
 
 export type {

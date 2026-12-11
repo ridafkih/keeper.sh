@@ -1,5 +1,6 @@
 import type { SyncableEvent } from "../types";
 import { conferenceIdentityValues } from "./conference";
+import { meetingLinkIdentityValues } from "./meeting-link";
 import { resolveIsAllDayEvent } from "./all-day";
 import stringify from "fast-json-stable-stringify";
 
@@ -18,6 +19,7 @@ type SyncableEventContent = Pick<SyncableEvent, "summary" | "description" | "loc
     | "exceptionDates"
     | "recurrenceId"
     | "conference"
+    | "meetingLink"
   >>;
 
 const normalizeText = (value?: string): string =>
@@ -69,6 +71,7 @@ const createSyncEventContentHash = (event: SyncableEventContent): string => {
     ...resolveHashedReminders(event.remindersDisabled),
     // Appended, not slotted in: an event with no conference keeps the hash already stored against its mapping.
     ...conferenceIdentityValues(event.conference),
+    ...meetingLinkIdentityValues(event.meetingLink),
   ]);
 
   return new Bun.CryptoHasher("sha256").update(payload).digest("hex");

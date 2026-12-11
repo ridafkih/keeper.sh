@@ -73,15 +73,15 @@ const excludeOrAbsent = <TValue>(exclude: boolean, value: TValue | null): TValue
 };
 
 /*
- * The join link is event content, so it travels under the same consent as the
- * description: a calendar mirrored as an opaque busy block must not start
- * handing out a way into the meeting.
+ * A native conference is another rendering of the join link, so both travel
+ * under the one meeting link setting: a calendar mirrored as an opaque busy
+ * block must not start handing out a way into the meeting.
  */
 const resolveConference = (
-  excludeEventDescription: boolean,
+  meetingLink: string | undefined,
   value: string | null,
 ): EventConference | undefined => {
-  if (excludeEventDescription) {
+  if (meetingLink === globalThis.undefined) {
     return;
   }
 
@@ -270,6 +270,7 @@ const getViaCalendars = async (
       excludeAvailabilities: calendarsTable.excludeAvailabilities,
       excludeEventDescription: calendarsTable.excludeEventDescription,
       excludeEventLocation: calendarsTable.excludeEventLocation,
+      excludeEventMeetingLink: calendarsTable.excludeEventMeetingLink,
       excludeEventName: calendarsTable.excludeEventName,
       excludeFocusTime: calendarsTable.excludeFocusTime,
       excludeOutOfOffice: calendarsTable.excludeOutOfOffice,
@@ -342,9 +343,9 @@ const createSourceRulesResolver = (rulePaths: SourceRulePathsBySourceCalendar) =
 
 interface EventPresentation {
   description: string | undefined;
-  excludeEventDescription: boolean;
   isPrivate: true | undefined;
   location: string | undefined;
+  meetingLink: string | undefined;
   remindersDisabled: true | undefined;
   summary: string;
 }
@@ -354,6 +355,7 @@ interface PresentedEvent {
   description: string | null;
   isAllDay: boolean | null;
   location: string | null;
+  meetingLink: string | null;
   sourceEventType: string | null;
   title: string | null;
 }
@@ -390,9 +392,9 @@ const presentEvent = (
 
   return {
     description: excludeOrAbsent(rules.excludeEventDescription, event.description),
-    excludeEventDescription: rules.excludeEventDescription,
     isPrivate: trueOrAbsent(rules.markEventsAsPrivate),
     location: excludeOrAbsent(rules.excludeEventLocation, event.location),
+    meetingLink: excludeOrAbsent(rules.excludeEventMeetingLink, event.meetingLink),
     remindersDisabled: trueOrAbsent(rules.disableEventReminders),
     summary,
   };
@@ -413,6 +415,7 @@ const presentEventThroughHops = (
         ...event,
         description: current.description ?? null,
         location: current.location ?? null,
+        meetingLink: current.meetingLink ?? null,
         title: current.summary,
       },
       hop.calendarName,
@@ -420,7 +423,6 @@ const presentEventThroughHops = (
     );
     current = shown && {
       ...shown,
-      excludeEventDescription: current.excludeEventDescription || shown.excludeEventDescription,
       isPrivate: current.isPrivate ?? shown.isPrivate,
       remindersDisabled: current.remindersDisabled ?? shown.remindersDisabled,
     };
@@ -468,6 +470,7 @@ const getEventsForCalendarsWithDiagnostics = async (
       excludeAvailabilities: calendarsTable.excludeAvailabilities,
       excludeEventDescription: calendarsTable.excludeEventDescription,
       excludeEventLocation: calendarsTable.excludeEventLocation,
+      excludeEventMeetingLink: calendarsTable.excludeEventMeetingLink,
       excludeEventName: calendarsTable.excludeEventName,
       excludeFocusTime: calendarsTable.excludeFocusTime,
       excludeOutOfOffice: calendarsTable.excludeOutOfOffice,
@@ -482,6 +485,7 @@ const getEventsForCalendarsWithDiagnostics = async (
       id: eventStatesTable.id,
       isAllDay: eventStatesTable.isAllDay,
       location: eventStatesTable.location,
+      meetingLink: eventStatesTable.meetingLink,
       recurrenceRule: eventStatesTable.recurrenceRule,
       recurrenceId: eventStatesTable.recurrenceId,
       sourceEventType: eventStatesTable.sourceEventType,
@@ -558,7 +562,7 @@ const getEventsForCalendarsWithDiagnostics = async (
       calendarName: result.calendarName,
       calendarUrl: result.calendarUrl,
       availability: parseAvailability(result.availability),
-      conference: resolveConference(presentation.excludeEventDescription, result.conference),
+      conference: resolveConference(presentation.meetingLink, result.conference),
       description: presentation.description,
       endTime: result.endTime,
       eventStateId: result.id,
@@ -567,6 +571,7 @@ const getEventsForCalendarsWithDiagnostics = async (
       isPrivate: presentation.isPrivate,
       remindersDisabled: presentation.remindersDisabled,
       location: presentation.location,
+      meetingLink: presentation.meetingLink,
       ...recurrence,
       sourceEventUid: result.sourceEventUid,
       startTime: result.startTime,

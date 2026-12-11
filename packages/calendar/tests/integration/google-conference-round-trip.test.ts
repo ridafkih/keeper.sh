@@ -62,14 +62,21 @@ const toStoredRow = (event: SourceEvent): StoredSourceEventState => {
   };
 };
 
+const readSharedMeetingLink = (sharesMeetingLink: boolean): string | undefined => {
+  if (!sharesMeetingLink) {
+    return;
+  }
+  return MEET_URI;
+};
+
 const toDestinationEvent = (
   row: StoredSourceEventState,
-  excludeEventDescription = false,
+  sharesMeetingLink = true,
 ): MaterializedSyncableEvent => ({
   calendarId: SOURCE_CALENDAR_ID,
   calendarName: "Work",
   calendarUrl: null,
-  conference: resolveConference(excludeEventDescription, row.conference ?? null),
+  conference: resolveConference(readSharedMeetingLink(sharesMeetingLink), row.conference ?? null),
   endTime: row.endTime,
   id: row.id,
   sourceEventUid: row.sourceEventUid ?? "",
@@ -174,7 +181,7 @@ describe("a Google Meet travelling from one Google calendar to another", () => {
   it("withholds the meeting from a destination that mirrors busy blocks only", () => {
     const { row } = ingest(null, sourceEvent({ conferenceData: MEET_CONFERENCE_DATA }), false);
 
-    expect(serializeGoogleEvent(toDestinationEvent(row, true), "destination-uid"))
+    expect(serializeGoogleEvent(toDestinationEvent(row, false), "destination-uid"))
       .not.toHaveProperty("conferenceData");
   });
 });

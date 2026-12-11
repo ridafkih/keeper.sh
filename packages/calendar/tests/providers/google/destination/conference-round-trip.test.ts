@@ -192,6 +192,7 @@ describe("when Google refuses the conference", () => {
 
     expect(sentBody(0)).toHaveProperty("conferenceData");
     expect(sentBody(1)).not.toHaveProperty("conferenceData");
+    expect(sentBody(1)["description"]).toContain(MEET_URI);
     expect(sentRequests(1)[0]?.path).toContain("conferenceDataVersion=1");
     expect(result).toMatchObject({ deleteId: "google-event-id", success: true });
     expect(provider.getSyncDiagnostics()).toMatchObject({

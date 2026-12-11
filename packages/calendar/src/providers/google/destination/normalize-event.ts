@@ -3,6 +3,7 @@ import {
   POINT_IN_TIME_DURATION_MS,
   resolveRepresentableTimeRange,
 } from "../../../core/events/time-range";
+import { withMeetingLinkLine } from "../../../core/events/meeting-link";
 import { truncateToCodeUnits } from "../../../core/events/truncate-text";
 import { GOOGLE_EVENT_DESCRIPTION_MAX_LENGTH } from "../shared/api";
 import { stripConferenceDelimiters } from "./conference-block";
@@ -21,11 +22,19 @@ const projectGoogleDescription = (description: string | undefined): string | und
   return truncateToCodeUnits(stripped, GOOGLE_EVENT_DESCRIPTION_MAX_LENGTH);
 };
 
+/** A native conference already is the join link, so the line would say it twice. */
+const withGoogleMeetingLink = (event: MaterializedSyncableEvent): MaterializedSyncableEvent => {
+  if (event.conference) {
+    return event;
+  }
+  return withMeetingLinkLine(event);
+};
+
 const normalizeGoogleEvent = (event: MaterializedSyncableEvent): MaterializedSyncableEvent =>
   ({
     ...event,
     ...resolveRepresentableTimeRange(event),
-    description: projectGoogleDescription(event.description),
+    description: projectGoogleDescription(withGoogleMeetingLink(event).description),
   });
 
 export { normalizeGoogleEvent, POINT_IN_TIME_DURATION_MS };

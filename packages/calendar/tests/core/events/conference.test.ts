@@ -164,20 +164,18 @@ describe("noticing a conference change", () => {
 });
 
 describe("handing a conference to a destination", () => {
-  it("passes the meeting on when the source's description is mirrored", () => {
-    expect(resolveConference(false, serializeEventConference(conference)))
+  it("passes the meeting on when the source's meeting link is mirrored", () => {
+    expect(resolveConference("https://meet.google.com/abc-defg-hij", serializeEventConference(conference)))
       .toEqual(conference);
   });
 
   it("withholds the meeting from a calendar mirrored as an opaque busy block", () => {
-    /*
-     * A join link is a way into the meeting, so it travels under the same consent
-     * as the description it would otherwise have been written beside.
-     */
-    expect(resolveConference(true, serializeEventConference(conference))).toBeUndefined();
+    /* A native conference is a way into the meeting, so it travels only where the link does. */
+    expect(resolveConference(globalThis.undefined, serializeEventConference(conference)))
+      .toBeUndefined();
   });
 
   it("passes nothing on for a stored row that has no meeting", () => {
-    expect(resolveConference(false, null)).toBeUndefined();
+    expect(resolveConference("https://meet.google.com/abc-defg-hij", null)).toBeUndefined();
   });
 });
