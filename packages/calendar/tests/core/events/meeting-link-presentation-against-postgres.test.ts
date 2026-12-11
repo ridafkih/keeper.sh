@@ -163,15 +163,19 @@ describe.skipIf(!administrativeUrl)("meeting links on copied events", () => {
     });
   }, 120_000);
 
-  it("leaves meeting links off a calendar that never chose the setting", async () => {
+  it("copies the link from a new calendar that shares its details", async () => {
     const world = await seedWorld({ excludeEventDescription: false }, MEET_LINK);
 
     expect(await readCopiedContent(world))
-      .toEqual({ description: DESCRIPTION, meetingLink: globalThis.undefined });
+      .toEqual({ description: DESCRIPTION, meetingLink: MEET_LINK });
   });
 
-  it("leaves meeting links off for a calendar created with the source defaults", () => {
-    expect(applySourceSyncDefaults({}).excludeEventMeetingLink).toBe(true);
+  it("withholds the link from a new calendar created with the source defaults, whose details are hidden", async () => {
+    const world = await seedWorld(applySourceSyncDefaults({}), MEET_LINK);
+
+    expect(applySourceSyncDefaults({})).not.toHaveProperty("excludeEventMeetingLink");
+    expect(await readCopiedContent(world))
+      .toEqual({ description: globalThis.undefined, meetingLink: globalThis.undefined });
   });
 
   it("keeps the content hash unchanged while the setting is off", async () => {

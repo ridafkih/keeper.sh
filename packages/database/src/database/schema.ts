@@ -125,7 +125,7 @@ const calendarsTable = pgTable(
     excludeAvailabilities: text().array().notNull().default([]),
     excludeEventDescription: boolean().notNull().default(true),
     excludeEventLocation: boolean().notNull().default(true),
-    excludeEventMeetingLink: boolean().notNull().default(true),
+    excludeEventMeetingLink: boolean(),
     excludeEventName: boolean().notNull().default(true),
     excludeFocusTime: boolean().notNull().default(false),
     excludeOutOfOffice: boolean().notNull().default(false),
@@ -684,6 +684,12 @@ const userSignUpAttributionsTable = pgTable("user_sign_up_attributions", {
   utmSource: text(),
 });
 
+/*
+ * Unset is the default for a new calendar: meeting links are on, and still never
+ * leave a calendar whose details are hidden until its owner turns them on.
+ */
+const calendarExcludesMeetingLinks = sql<boolean>`coalesce(${calendarsTable.excludeEventMeetingLink}, ${calendarsTable.excludeEventDescription})`;
+
 export {
   agentFeedbackTable,
   apiTokensTable,
@@ -691,6 +697,7 @@ export {
   calendarAccountsTable,
   calendarPushChannelsTable,
   calendarRemovalsTable,
+  calendarExcludesMeetingLinks,
   calendarSnapshotsTable,
   calendarsTable,
   eventMappingsTable,

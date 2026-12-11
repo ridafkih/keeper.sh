@@ -20,7 +20,7 @@ import { useMappingSyncRules } from "@/hooks/use-mapping-sync-rules";
 import type { PatchRuleOverrides } from "@/hooks/use-mapping-sync-rules";
 import { HttpError } from "@/lib/fetcher";
 import type { CalendarDetail, CalendarSource, MappingSyncRules } from "@/types/api";
-import { getDetailSwitchRules, getExclusionSwitchRules } from "@/utils/mapping-sync-rules";
+import { DETAIL_SWITCH_RULES, getExclusionSwitchRules } from "@/utils/mapping-sync-rules";
 import type { SwitchRule } from "@/utils/mapping-sync-rules";
 
 export const Route = createFileRoute(
@@ -88,7 +88,7 @@ function MappingSyncRulesPage() {
           <NavigationMenu>
             <EventNameOverrideItems mapping={mapping} locked={disabled} onPatch={patchOverrides} />
             <SwitchRuleItems
-              rules={getDetailSwitchRules(source.provider)}
+              rules={DETAIL_SWITCH_RULES}
               mapping={mapping}
               locked={disabled}
               onPatch={patchOverrides}

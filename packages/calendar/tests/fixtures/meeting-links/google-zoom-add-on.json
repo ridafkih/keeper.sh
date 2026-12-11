@@ -1,0 +1,18 @@
+{
+  "id": "7ab8cd9ef0gh1ij2kl3mn4op5q",
+  "iCalUID": "7ab8cd9ef0gh1ij2kl3mn4op5q@google.com",
+  "status": "confirmed",
+  "summary": "Vendor call",
+  "start": { "dateTime": "2026-09-11T15:00:00Z" },
+  "end": { "dateTime": "2026-09-11T15:30:00Z" },
+  "conferenceData": {
+    "entryPoints": [
+      { "entryPointType": "video", "uri": "https://acme.zoom.us/j/98765432100?pwd=QWxhZGRpbjpvcGVu", "label": "acme.zoom.us/j/98765432100?pwd=QWxhZGRpbjpvcGVu", "meetingCode": "98765432100", "passcode": "123456" },
+      { "entryPointType": "phone", "uri": "tel:+15875550100,,98765432100#", "label": "+1 587 555 0100", "passcode": "123456" }
+    ],
+    "conferenceSolution": { "key": { "type": "addOn" }, "name": "Zoom Meeting" },
+    "conferenceId": "98765432100",
+    "parameters": { "addOnParameters": { "parameters": { "meetingType": "2" } } }
+  },
+  "eventType": "default"
+}

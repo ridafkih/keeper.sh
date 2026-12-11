@@ -6,6 +6,7 @@ import type {
 } from "ts-ics";
 import type { EventTimeSlot } from "./types";
 import { KEEPER_EVENT_SUFFIX } from "@keeper.sh/constants";
+import { resolveIcsMeetingLink } from "./meeting-link";
 import { normalizeTimezone } from "./normalize-timezone";
 import { addIcsDuration } from "./recurrence-duration";
 import { readUnresolvedTimeReason } from "./resolve-zoned-instants";
@@ -389,6 +390,7 @@ const convertCanonicalEvent = (
     recurrenceId: event.recurrenceId?.value?.date,
     isAllDay: event.start.type === "DATE",
     location: event.location,
+    meetingLink: resolveIcsMeetingLink(event),
     ...(recurrenceDuration && { recurrenceDuration }),
     recurrenceRule: event.recurrenceRule,
     ...isTentativeEvent(event) && { sourceEventType: "tentative" as const },

@@ -16,6 +16,7 @@ import { isKeeperEvent } from "../../../../core/events/identity";
 import { resolveTimeZone } from "../../../../ics/utils/timezone-instant";
 import { buildTimeoutSignal } from "../../../../core/utils/fetch-with-timeout";
 import { withBackoff } from "../../../../core/utils/backoff";
+import { resolveOutlookMeetingLink } from "./meeting-link";
 import {
   getThrottleRetryDelayMs,
   isThrottledError,
@@ -92,6 +93,8 @@ const INSTANCES_SELECT = [
   "subject",
   "body",
   "location",
+  "onlineMeeting",
+  "onlineMeetingUrl",
   "start",
   "end",
   "isAllDay",
@@ -701,6 +704,7 @@ const parseOutlookEventsWithDiagnostics = (
       endTime: instant.endTime,
       isAllDay: event.isAllDay ?? false,
       location: event.location?.displayName,
+      meetingLink: resolveOutlookMeetingLink(event),
       sourceEventId: event.id,
       ...event.showAs === "tentative" && { sourceEventType: "tentative" as const },
       startTime: instant.startTime,

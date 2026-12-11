@@ -24,6 +24,7 @@ const toSourceEvent = (parsed: ParsedCalendarEvent): SourceEvent => ({
   exceptionDates: parsed.exceptionDates,
   isAllDay: parsed.isAllDay,
   location: parsed.location,
+  meetingLink: parsed.meetingLink,
   recurrenceDuration: parsed.recurrenceDuration,
   recurrenceId: parsed.recurrenceId,
   recurrenceRule: parsed.recurrenceRule,

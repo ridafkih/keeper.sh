@@ -17,6 +17,7 @@ interface EventTimeSlot {
   title?: string;
   description?: string;
   location?: string;
+  meetingLink?: string;
 }
 
 type StoredEventTimeSlot = EventTimeSlot & {

@@ -1,13 +1,13 @@
-interface MeetingLinkLabels {
-  byHost: Readonly<Record<string, string>>;
-  unknownHost: string;
-}
+import { findMeetingProviderName } from "@keeper.sh/data-schemas/meeting-links";
 
-const MEETING_LINK_LABELS: MeetingLinkLabels = {
-  byHost: {
-    "meet.google.com": "Join Google Meet",
-  },
-  unknownHost: "Join video meeting",
+const UNKNOWN_PROVIDER_LABEL = "Join video meeting";
+
+const resolveMeetingLinkLabel = (link: string): string => {
+  const provider = findMeetingProviderName(new URL(link));
+  if (!provider) {
+    return UNKNOWN_PROVIDER_LABEL;
+  }
+  return `Join ${provider}`;
 };
 
-export { MEETING_LINK_LABELS };
+export { resolveMeetingLinkLabel, UNKNOWN_PROVIDER_LABEL };

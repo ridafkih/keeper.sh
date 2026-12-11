@@ -35,6 +35,8 @@ interface OutlookCalendarEvent {
   subject?: string | null;
   body?: { contentType?: string; content?: string } | null;
   location?: { displayName?: string };
+  onlineMeeting?: { joinUrl?: string | null } | null;
+  onlineMeetingUrl?: string | null;
   showAs?: string;
   start?: OutlookEventDateTime;
   end?: OutlookEventDateTime;
@@ -86,6 +88,7 @@ interface EventTimeSlot {
   title?: string;
   description?: string;
   location?: string;
+  meetingLink?: string;
 }
 
 export type {

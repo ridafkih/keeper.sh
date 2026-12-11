@@ -1,0 +1,11 @@
+{
+  "id": "2bc3de4fg5hi6jk7lm8no9pq0r",
+  "iCalUID": "040000008200E00074C5B7101A82E00800000000B0A1C2D3E4F5DB01000000000000000010000000A1B2C3D4E5F60718293A4B5C6D7E8F90",
+  "status": "confirmed",
+  "summary": "Partner review",
+  "location": "Microsoft Teams Meeting",
+  "description": "<p>Join on your computer, mobile app or room device</p><p><a href=\"https://teams.microsoft.com/l/meetup-join/19%3ameeting_NjA5ZTk3YzktYzQ4Ni00NDU5%40thread.v2/0?context=%7b%22Tid%22%3a%2272f988bf%22%2c%22Oid%22%3a%224b444206%22%7d&amp;lang=en\">Click here to join the meeting</a></p>",
+  "start": { "dateTime": "2026-09-12T09:00:00Z" },
+  "end": { "dateTime": "2026-09-12T10:00:00Z" },
+  "eventType": "default"
+}

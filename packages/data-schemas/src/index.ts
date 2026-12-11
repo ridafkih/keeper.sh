@@ -261,6 +261,8 @@ const outlookEventSchema = type({
   "isReminderOn?": "boolean",
   "lastModifiedDateTime?": "string",
   "location?": { "displayName?": "string" },
+  "onlineMeeting?": type({ "joinUrl?": "string | null" }).or(type("null")),
+  "onlineMeetingUrl?": "string | null",
   "originalEndTimeZone?": "string",
   "originalStartTimeZone?": "string",
   "recurrence?": outlookRecurrenceSchema.or(type("null")),
@@ -563,7 +565,6 @@ const DEFAULT_SOURCE_SYNC_RULES = {
   customEventName: "{{calendar_name}}",
   excludeEventDescription: true,
   excludeEventLocation: true,
-  excludeEventMeetingLink: true,
   excludeEventName: true,
   includeInIcalFeed: true,
 } as const;

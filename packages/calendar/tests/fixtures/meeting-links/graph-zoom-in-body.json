@@ -1,0 +1,21 @@
+{
+  "id": "AAMkAGI1AAAt9AHkAAA=",
+  "iCalUId": "040000008200E00074C5B7101A82E00800000000A0B1C2D3E4F5DB0100000000000000001000000011223344556677889900AABBCCDDEEFF",
+  "subject": "Customer onboarding",
+  "body": {
+    "contentType": "text",
+    "content": "Hi there,\r\n\r\nJane is inviting you to a scheduled Zoom meeting.\r\n\r\nJoin Zoom Meeting\r\nhttps://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2Facme.zoom.us%2Fj%2F98765432100%3Fpwd%3DQWxhZGRpbjpvcGVu&data=05%7C02%7Cjane%40example.com&sdata=abc%3D&reserved=0\r\n\r\nMeeting ID: 987 6543 2100\r\nPasscode: 123456"
+  },
+  "start": { "dateTime": "2026-09-16T17:00:00.0000000", "timeZone": "UTC" },
+  "end": { "dateTime": "2026-09-16T17:45:00.0000000", "timeZone": "UTC" },
+  "location": { "displayName": "https://acme.zoom.us/j/98765432100?pwd=QWxhZGRpbjpvcGVu" },
+  "isAllDay": false,
+  "isCancelled": false,
+  "showAs": "busy",
+  "type": "singleInstance",
+  "categories": [],
+  "isOnlineMeeting": false,
+  "onlineMeetingProvider": "unknown",
+  "onlineMeetingUrl": null,
+  "onlineMeeting": null
+}
