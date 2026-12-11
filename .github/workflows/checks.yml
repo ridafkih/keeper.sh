@@ -188,6 +188,7 @@ jobs:
         run: >-
           bun run smoke / /pricing /features /about /support /self-hosting /privacy /terms
           /blog /compare /changelog /docs /guides /recipes /tools/ics-viewer /tools/ics-generator
+          /tools/ics-validator /tools/ics-to-csv /tools/csv-to-ics
           /login /register /api/health
 
   migrations:

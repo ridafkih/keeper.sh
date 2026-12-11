@@ -6,7 +6,6 @@ import { Button, ButtonIcon, ButtonText } from "@/components/ui/primitives/butto
 import { Input } from "@/components/ui/primitives/input";
 import { Checkbox } from "@/components/ui/primitives/checkbox";
 import { Collapsible } from "@/components/ui/primitives/collapsible";
-import { TextLink } from "@/components/ui/primitives/text-link";
 import { Breadcrumb } from "@/components/ui/primitives/breadcrumb";
 import {
   MarketingFaqItem,
@@ -23,6 +22,7 @@ import {
   MarketingToolSection,
   MarketingToolSyncGuides,
 } from "@/features/marketing/components/marketing-tool";
+import { MarketingToolDirectory } from "@/features/marketing/components/marketing-tool-page";
 import {
   buildIcsCalendar,
   icsFileName,
@@ -246,10 +246,7 @@ function IcsGeneratorPage() {
                   Fill in the event and the .ics file appears here, ready to download or copy.
                 </Text>
               )}
-            <Text size="sm">
-              Already have a file and want to read what is inside it? Use the{" "}
-              <TextLink to="/tools/ics-viewer" align="left" size="sm">ICS file viewer</TextLink>.
-            </Text>
+            <MarketingToolDirectory current="/tools/ics-generator" />
           </MarketingToolPanel>
         </MarketingToolGrid>
       </MarketingToolSection>
