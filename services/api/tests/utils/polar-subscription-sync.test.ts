@@ -1,13 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { syncPolarSubscription } from "../../src/utils/polar-subscription-sync";
 
-const makeDependencies = (activeSubscriptionIds: string[]) => ({
+const makeDependencies = (activeSubscriptionIds: string[], userExists = true) => ({
   fetchActiveSubscriptionIds: vi.fn((_externalCustomerId: string) =>
     Promise.resolve(activeSubscriptionIds)),
   observe: vi.fn(),
   upsertSubscription: vi.fn(
     (_userId: string, _plan: "free" | "pro", _polarSubscriptionId: string) => Promise.resolve(),
   ),
+  userExists: vi.fn((_userId: string) => Promise.resolve(userExists)),
 });
 
 describe("syncPolarSubscription", () => {
@@ -69,6 +70,21 @@ describe("syncPolarSubscription", () => {
     expect(result).toBeNull();
     expect(dependencies.fetchActiveSubscriptionIds).not.toHaveBeenCalled();
     expect(dependencies.upsertSubscription).not.toHaveBeenCalled();
+  });
+
+  it("acknowledges events for a deleted account without writing a subscription", async () => {
+    const dependencies = makeDependencies([], false);
+
+    const result = await syncPolarSubscription(
+      { externalCustomerId: "user-deleted", subscriptionId: "sub-1", type: "subscription.canceled" },
+      dependencies,
+    );
+
+    expect(result).toBeNull();
+    expect(dependencies.userExists).toHaveBeenCalledWith("user-deleted");
+    expect(dependencies.fetchActiveSubscriptionIds).not.toHaveBeenCalled();
+    expect(dependencies.upsertSubscription).not.toHaveBeenCalled();
+    expect(dependencies.observe).toHaveBeenCalledWith({ "webhook.skipped_reason": "user_deleted" });
   });
 
   it("does nothing for events outside the subscription lifecycle", async () => {
