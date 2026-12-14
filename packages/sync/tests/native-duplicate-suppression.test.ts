@@ -14,7 +14,6 @@ import type {
 } from "@keeper.sh/calendar";
 import {
   createDestinationReconciliationWideEventFields,
-  readSameAccountCalendars,
   suppressNativeDuplicates,
 } from "../src/sync-user";
 import type { NativeCopyCalendar } from "../src/sync-user";
@@ -34,7 +33,6 @@ vi.mock("@keeper.sh/calendar", async (importOriginal) => {
 const DESTINATION_CALENDAR_ID = "destination-1";
 const SOURCE_CALENDAR_ID = "source-1";
 const SAME_ACCOUNT_CALENDAR_ID = "same-account-1";
-const ACCOUNT_ID = "account-1";
 const SHARED_UID = "invitation-uid@organizer.example";
 
 const WINDOW: SyncWindow = {
@@ -118,23 +116,6 @@ const readRowsFor = (
   };
 
   return walk(condition) ?? [];
-};
-
-const mentions = (condition: unknown, needle: string): boolean => {
-  const visited = new WeakSet<object>();
-
-  const walk = (node: unknown): boolean => {
-    if (node === needle) {
-      return true;
-    }
-    if (typeof node !== "object" || node === null || visited.has(node)) {
-      return false;
-    }
-    visited.add(node);
-    return Object.values(node).some((value) => walk(value));
-  };
-
-  return walk(condition);
 };
 
 const createNativeDatabase = (
@@ -235,7 +216,6 @@ describe("a destination whose native copy already covers a mirrored event", () =
       destination: INGESTED_OVER_WINDOW,
       events: [createLocalEvent({}), SOLO_EVENT],
       localReadWindow: WINDOW,
-      sameAccountCalendars: [],
     });
 
   const readFilteredLocalEvents = () => filterAgainst({
@@ -300,11 +280,6 @@ describe("another calendar on the destination's account that holds the native co
     vi.setSystemTime(new Date("2026-01-01T01:00:00.000Z"));
   });
 
-  const INGESTED_SAME_ACCOUNT_CALENDAR: NativeCopyCalendar = {
-    ...INGESTED_OVER_WINDOW,
-    calendarId: SAME_ACCOUNT_CALENDAR_ID,
-  };
-
   const NATIVE_ROW: NativeEventStateRow = {
     endTime: new Date("2026-01-05T10:00:00.000Z"),
     exceptionDates: null,
@@ -324,151 +299,29 @@ describe("another calendar on the destination's account that holds the native co
     startTime: new Date("2026-01-20T09:00:00.000Z"),
   });
 
-  const filterWith = (
-    sameAccountCalendars: NativeCopyCalendar[],
-    rowsByCalendarId: Record<string, NativeEventStateRow[]>,
-  ) => suppressNativeDuplicates({
-    database: createNativeDatabase(rowsByCalendarId),
-    destination: INGESTED_OVER_WINDOW,
-    events: [createLocalEvent({}), LATER_EVENT],
-    localReadWindow: WINDOW,
-    sameAccountCalendars,
-  });
+  const filterWith = (rowsByCalendarId: Record<string, NativeEventStateRow[]>) =>
+    suppressNativeDuplicates({
+      database: createNativeDatabase(rowsByCalendarId),
+      destination: INGESTED_OVER_WINDOW,
+      events: [createLocalEvent({}), LATER_EVENT],
+      localReadWindow: WINDOW,
+    });
 
-  it("suppresses the mirror of an event the other calendar already holds", async () => {
-    const filtered = await filterWith(
-      [INGESTED_SAME_ACCOUNT_CALENDAR],
-      { [SAME_ACCOUNT_CALENDAR_ID]: [NATIVE_ROW] },
-    );
-
-    expect(filtered.events).toEqual([LATER_EVENT]);
-    expect(filtered.suppressedCount).toBe(1);
-  });
-
-  it("counts an event once when both calendars hold it", async () => {
-    const filtered = await filterWith(
-      [INGESTED_SAME_ACCOUNT_CALENDAR],
-      { [DESTINATION_CALENDAR_ID]: [NATIVE_ROW], [SAME_ACCOUNT_CALENDAR_ID]: [NATIVE_ROW] },
-    );
-
-    expect(filtered.suppressedCount).toBe(1);
-  });
-
-  it("mirrors the event again once the other calendar no longer holds it", async () => {
-    const filtered = await filterWith([INGESTED_SAME_ACCOUNT_CALENDAR], {});
+  it("keeps the mirror in the destination the user chose", async () => {
+    const filtered = await filterWith({ [SAME_ACCOUNT_CALENDAR_ID]: [NATIVE_ROW] });
 
     expect(filtered.events).toEqual([createLocalEvent({}), LATER_EVENT]);
     expect(filtered.suppressedCount).toBe(0);
   });
 
-  it("suppresses nothing from a calendar the attempt was not given", async () => {
-    const filtered = await filterWith([], { [SAME_ACCOUNT_CALENDAR_ID]: [NATIVE_ROW] });
-
-    expect(filtered.suppressedCount).toBe(0);
-  });
-
-  it("suppresses nothing from a calendar that was never ingested", async () => {
-    const filtered = await filterWith(
-      [{
-        ...INGESTED_SAME_ACCOUNT_CALENDAR,
-        ingestWindowEnd: null,
-        ingestWindowRecordedAt: null,
-        ingestWindowStart: null,
-      }],
-      { [SAME_ACCOUNT_CALENDAR_ID]: [NATIVE_ROW] },
-    );
-
-    expect(filtered.suppressedCount).toBe(0);
-  });
-
-  it("suppresses nothing from a calendar whose ingest stopped recording coverage", async () => {
-    const filtered = await filterWith(
-      [{
-        ...INGESTED_SAME_ACCOUNT_CALENDAR,
-        ingestWindowRecordedAt: new Date("2025-12-01T00:00:00.000Z"),
-      }],
-      { [SAME_ACCOUNT_CALENDAR_ID]: [NATIVE_ROW] },
-    );
-
-    expect(filtered.suppressedCount).toBe(0);
-  });
-
-  it("still suppresses from the other calendar when the destination was never ingested", async () => {
-    const filtered = await suppressNativeDuplicates({
-      database: createNativeDatabase({ [SAME_ACCOUNT_CALENDAR_ID]: [NATIVE_ROW] }),
-      destination: {
-        ...INGESTED_OVER_WINDOW,
-        ingestWindowEnd: null,
-        ingestWindowRecordedAt: null,
-        ingestWindowStart: null,
-      },
-      events: [createLocalEvent({})],
-      localReadWindow: WINDOW,
-      sameAccountCalendars: [INGESTED_SAME_ACCOUNT_CALENDAR],
+  it("still suppresses the copy the destination itself holds", async () => {
+    const filtered = await filterWith({
+      [DESTINATION_CALENDAR_ID]: [NATIVE_ROW],
+      [SAME_ACCOUNT_CALENDAR_ID]: [NATIVE_ROW],
     });
 
+    expect(filtered.events).toEqual([LATER_EVENT]);
     expect(filtered.suppressedCount).toBe(1);
-  });
-});
-
-describe("readSameAccountCalendars", () => {
-  const COVERAGE = {
-    ingestFutureRange: "2_years",
-    ingestHistoricRange: "1_month",
-    ingestWindowEnd: WINDOW.timeMax,
-    ingestWindowRecordedAt: new Date("2026-01-01T00:05:00.000Z"),
-    ingestWindowStart: WINDOW.timeMin,
-  };
-
-  const createAccountDatabase = (calendarIds: string[], wheres: unknown[] = []): BunSQLClient => {
-    const chain = {
-      from: () => chain,
-      where: (condition: unknown) => {
-        wheres.push(condition);
-        return Promise.resolve(calendarIds.map((calendarId) => ({ calendarId, ...COVERAGE })));
-      },
-    };
-    return { select: () => chain } as unknown as BunSQLClient;
-  };
-
-  const QUERY = {
-    accountId: ACCOUNT_ID,
-    calendarId: DESTINATION_CALENDAR_ID,
-    provider: "google",
-    sourceCalendarIds: [SOURCE_CALENDAR_ID],
-  };
-
-  it("returns the account's other calendars under the destination's provider", async () => {
-    const calendars = await readSameAccountCalendars(
-      createAccountDatabase([SAME_ACCOUNT_CALENDAR_ID]),
-      QUERY,
-    );
-
-    expect(calendars).toEqual([
-      { calendarId: SAME_ACCOUNT_CALENDAR_ID, provider: "google", ...COVERAGE },
-    ]);
-  });
-
-  it("leaves out the destination and every calendar it mirrors from", async () => {
-    const calendars = await readSameAccountCalendars(
-      createAccountDatabase([
-        DESTINATION_CALENDAR_ID,
-        SOURCE_CALENDAR_ID,
-        SAME_ACCOUNT_CALENDAR_ID,
-      ]),
-      QUERY,
-    );
-
-    expect(calendars.map((calendar) => calendar.calendarId)).toEqual([SAME_ACCOUNT_CALENDAR_ID]);
-  });
-
-  it("reads only the destination's own account", async () => {
-    const wheres: unknown[] = [];
-
-    await readSameAccountCalendars(createAccountDatabase([], wheres), QUERY);
-
-    expect(wheres).toHaveLength(1);
-    expect(mentions(wheres[0], ACCOUNT_ID)).toBe(true);
   });
 });
 
@@ -524,7 +377,6 @@ describe("a destination whose ingest never reached as far back as its sources", 
       destination,
       events: [UNCOVERED_OCCURRENCE, COVERED_OCCURRENCE],
       localReadWindow: YEAR_LONG_READ_WINDOW,
-      sameAccountCalendars: [],
     });
 
   it("keeps the mirror of a slot its own ingest never verified", async () => {
@@ -568,7 +420,6 @@ describe("a destination whose ingest never reached as far back as its sources", 
       destination: INGESTED_FROM_JUNE,
       events: [STRADDLING_OCCURRENCE, COVERED_STRADDLING_OCCURRENCE],
       localReadWindow: YEAR_LONG_READ_WINDOW,
-      sameAccountCalendars: [],
     });
 
     expect(filtered.events).toEqual([STRADDLING_OCCURRENCE]);
@@ -658,7 +509,6 @@ describe("a destination whose ingest has stopped recording coverage", () => {
       destination: wedgedSince(provider),
       events: [INVITED_OCCURRENCE],
       localReadWindow: READ_WINDOW,
-      sameAccountCalendars: [],
     });
   };
 

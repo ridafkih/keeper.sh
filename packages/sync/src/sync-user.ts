@@ -370,19 +370,11 @@ interface NativeCopyCalendar extends StoredSourceCoverage {
   provider: string;
 }
 
-interface SameAccountCalendarQuery {
-  accountId: string;
-  calendarId: string;
-  provider: string;
-  sourceCalendarIds: string[];
-}
-
 interface NativeDuplicateSuppressionContext {
   database: BunSQLClient;
   destination: NativeCopyCalendar;
   events: MaterializedSyncableEvent[];
   localReadWindow: SyncWindow;
-  sameAccountCalendars: NativeCopyCalendar[];
 }
 
 const MAX_OAUTH_NATIVE_COVERAGE_AGE_MS = 2 * OAUTH_SYNC_TOKEN_REFRESH_MS;
@@ -415,49 +407,22 @@ const resolveNativeSuppressionWindow = (
   return intersectSyncWindows(localReadWindow, calendarCoverage);
 };
 
-const readSameAccountCalendars = async (
-  database: BunSQLClient,
-  query: SameAccountCalendarQuery,
-): Promise<NativeCopyCalendar[]> => {
-  const accountCalendars = await database
-    .select({
-      calendarId: calendarsTable.id,
-      ingestFutureRange: calendarsTable.ingestFutureRange,
-      ingestHistoricRange: calendarsTable.ingestHistoricRange,
-      ingestWindowEnd: calendarsTable.ingestWindowEnd,
-      ingestWindowRecordedAt: calendarsTable.ingestWindowRecordedAt,
-      ingestWindowStart: calendarsTable.ingestWindowStart,
-    })
-    .from(calendarsTable)
-    .where(eq(calendarsTable.accountId, query.accountId));
-  const excludedCalendarIds = new Set([query.calendarId, ...query.sourceCalendarIds]);
-
-  return accountCalendars
-    .filter((calendar) => !excludedCalendarIds.has(calendar.calendarId))
-    .map((calendar) => ({ ...calendar, provider: query.provider }));
-};
-
 const suppressNativeDuplicates = async (
   context: NativeDuplicateSuppressionContext,
 ): Promise<NativeDuplicateFilterResult> => {
-  const occurrenceKeys = new Set<string>();
-
-  for (const calendar of [context.destination, ...context.sameAccountCalendars]) {
-    const suppressionWindow = resolveNativeSuppressionWindow(calendar, context.localReadWindow);
-    if (!suppressionWindow) {
-      continue;
-    }
-    const nativeOccurrences = await getNativeOccurrenceIndex(
-      context.database,
-      calendar.calendarId,
-      suppressionWindow,
-    );
-    for (const occurrenceKey of nativeOccurrences.occurrenceKeys) {
-      occurrenceKeys.add(occurrenceKey);
-    }
+  const suppressionWindow = resolveNativeSuppressionWindow(
+    context.destination,
+    context.localReadWindow,
+  );
+  if (!suppressionWindow) {
+    return { events: context.events, suppressedCount: 0 };
   }
-
-  return filterNativeDuplicateOccurrences(context.events, { occurrenceKeys });
+  const nativeOccurrences = await getNativeOccurrenceIndex(
+    context.database,
+    context.destination.calendarId,
+    suppressionWindow,
+  );
+  return filterNativeDuplicateOccurrences(context.events, nativeOccurrences);
 };
 
 const haveSourceCalendarsChanged = (
@@ -1185,12 +1150,6 @@ const syncDestinationsForUser = async (
                         destination,
                         events: eventRead.events,
                         localReadWindow,
-                        sameAccountCalendars: await readSameAccountCalendars(lockedDatabase, {
-                          accountId: destination.accountId,
-                          calendarId: destination.calendarId,
-                          provider: destination.provider,
-                          sourceCalendarIds: sourceCalendarIdsAtLocalRead,
-                        }),
                       });
                       suppressedNativeDuplicateCount = withoutNativeDuplicates.suppressedCount;
                       localEvents.push(...withoutNativeDuplicates.events);
@@ -1370,7 +1329,6 @@ export {
   readDestinationRemoteEvents,
   resolveSourceAuthority,
   resolveStoredSourceCoverage,
-  readSameAccountCalendars,
   suppressNativeDuplicates,
   syncDestinationsForUser,
 };
