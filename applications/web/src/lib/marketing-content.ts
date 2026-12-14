@@ -382,6 +382,16 @@ const icsGeneratorSchema = type({
   cta: { "+": "reject", title: "string >= 1", body: "string >= 1" },
 });
 
+const toolPageSchema = type({
+  "+": "reject",
+  seo: { "+": "reject", title: "string >= 1", description: "string >= 1" },
+  header: { "+": "reject", heading: "string >= 1" },
+  explainer: { "+": "reject", heading: "string >= 1", body: "string >= 1" },
+  "syncGuides?": toolSyncGuides,
+  faq: { "+": "reject", heading: "string >= 1", items: faqItem.array() },
+  cta: { "+": "reject", title: "string >= 1", body: "string >= 1" },
+});
+
 const softwareSchemaSchema = type({
   "+": "reject",
   description: "string >= 1",
@@ -401,6 +411,7 @@ export type SupportCopy = typeof supportSchema.infer;
 export type SelfHostingCopy = typeof selfHostingSchema.infer;
 export type IcsViewerCopy = typeof icsViewerSchema.infer;
 export type IcsGeneratorCopy = typeof icsGeneratorSchema.infer;
+export type ToolPageCopy = typeof toolPageSchema.infer;
 export type SoftwareSchemaCopy = typeof softwareSchemaSchema.infer;
 
 export interface MarketingCopy {
@@ -417,6 +428,9 @@ export interface MarketingCopy {
   selfHosting: SelfHostingCopy;
   icsViewer: IcsViewerCopy;
   icsGenerator: IcsGeneratorCopy;
+  icsValidator: ToolPageCopy;
+  icsToCsv: ToolPageCopy;
+  csvToIcs: ToolPageCopy;
   softwareSchema: SoftwareSchemaCopy;
 }
 
@@ -449,6 +463,14 @@ export function marketingContentPresent(directory: string): boolean {
 const emptySeo = { title: "Keeper.sh", description: "Keeper.sh" };
 const emptyCard = { title: "Keeper.sh", description: "Keeper.sh" };
 const emptyCta = { heading: "Keeper.sh", body: "Keeper.sh", primaryLabel: "Keeper.sh", secondaryLabel: "Keeper.sh" };
+
+const emptyToolPage: ToolPageCopy = {
+  seo: emptySeo,
+  header: { heading: "Keeper.sh" },
+  explainer: { heading: "Keeper.sh", body: "Keeper.sh" },
+  faq: { heading: "Keeper.sh", items: [] },
+  cta: { title: "Keeper.sh", body: "Keeper.sh" },
+};
 
 export const fallbackMarketingCopy: MarketingCopy = {
   home: {
@@ -646,6 +668,9 @@ export const fallbackMarketingCopy: MarketingCopy = {
     faq: { heading: "Keeper.sh", items: [] },
     cta: { title: "Keeper.sh", body: "Keeper.sh" },
   },
+  icsValidator: emptyToolPage,
+  icsToCsv: emptyToolPage,
+  csvToIcs: emptyToolPage,
   softwareSchema: {
     description: "Keeper.sh",
     offers: { free: "Keeper.sh", proMonthly: "Keeper.sh", proYearly: "Keeper.sh" },
@@ -676,6 +701,9 @@ export function processMarketingDirectory(directory: string): MarketingCopy {
     selfHosting: readSurface(directory, "self-hosting", selfHostingSchema),
     icsViewer: readSurface(directory, "ics-viewer", icsViewerSchema),
     icsGenerator: readSurface(directory, "ics-generator", icsGeneratorSchema),
+    icsValidator: readSurface(directory, "ics-validator", toolPageSchema),
+    icsToCsv: readSurface(directory, "ics-to-csv", toolPageSchema),
+    csvToIcs: readSurface(directory, "csv-to-ics", toolPageSchema),
     softwareSchema: readSurface(directory, "software-schema", softwareSchemaSchema),
   };
 }

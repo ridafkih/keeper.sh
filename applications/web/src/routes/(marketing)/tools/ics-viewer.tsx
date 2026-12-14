@@ -4,7 +4,6 @@ import { Heading1, Heading2, Heading3 } from "@/components/ui/primitives/heading
 import { Text } from "@/components/ui/primitives/text";
 import { Button, ButtonIcon, ButtonText } from "@/components/ui/primitives/button";
 import { Collapsible } from "@/components/ui/primitives/collapsible";
-import { TextLink } from "@/components/ui/primitives/text-link";
 import { Breadcrumb } from "@/components/ui/primitives/breadcrumb";
 import {
   MarketingFaqItem,
@@ -21,6 +20,7 @@ import {
   MarketingToolSection,
   MarketingToolSyncGuides,
 } from "@/features/marketing/components/marketing-tool";
+import { MarketingToolDirectory } from "@/features/marketing/components/marketing-tool-page";
 import { formatIcsDateValue, parseIcsFile, type ParsedIcsEvent } from "@/utils/ics";
 import { pluralize } from "@/lib/pluralize";
 import { canonicalUrl, jsonLdScript, seoMeta, webPageSchema, breadcrumbSchema, breadcrumbTrail, faqSchema } from "@/lib/seo";
@@ -174,10 +174,7 @@ function IcsViewerPage() {
                 ))}
               </div>
             )}
-            <Text size="sm">
-              Need to make a file instead of read one? Use the{" "}
-              <TextLink to="/tools/ics-generator" align="left" size="sm">ICS file generator</TextLink>.
-            </Text>
+            <MarketingToolDirectory current="/tools/ics-viewer" />
           </MarketingToolPanel>
         </MarketingToolGrid>
       </MarketingToolSection>
