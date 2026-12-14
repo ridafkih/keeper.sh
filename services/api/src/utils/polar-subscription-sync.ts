@@ -7,6 +7,7 @@ interface PolarSubscriptionEvent {
 }
 
 interface PolarSubscriptionSyncDependencies {
+  userExists: (userId: string) => Promise<boolean>;
   fetchActiveSubscriptionIds: (externalCustomerId: string) => Promise<string[]>;
   upsertSubscription: (
     userId: string,
@@ -35,6 +36,11 @@ const syncPolarSubscription = async (
   dependencies: PolarSubscriptionSyncDependencies,
 ): Promise<PolarSubscriptionSyncResult | null> => {
   if (!isSubscriptionEvent(event.type) || !event.externalCustomerId) {
+    return null;
+  }
+
+  if (!(await dependencies.userExists(event.externalCustomerId))) {
+    dependencies.observe({ "webhook.skipped_reason": "user_deleted" });
     return null;
   }
 

@@ -10,8 +10,19 @@ import { describeCheckoutWebhook, describeSubscriptionWebhook } from "@/utils/bi
 import { database } from "@/context";
 import env from "@/env";
 import { userSubscriptionsTable } from "@keeper.sh/database/schema";
+import { user as userTable } from "@keeper.sh/database/auth-schema";
+import { eq } from "drizzle-orm";
 
 const HTTP_OK = 200;
+
+const userExists = async (userId: string): Promise<boolean> => {
+  const [existingUser] = await database
+    .select({ id: userTable.id })
+    .from(userTable)
+    .where(eq(userTable.id, userId))
+    .limit(1);
+  return Boolean(existingUser);
+};
 
 const upsertSubscription = async (
   userId: string,
@@ -137,6 +148,7 @@ const POST = withWideEvent(async ({ request }) => {
           }
         },
         upsertSubscription,
+        userExists,
       },
     );
 
