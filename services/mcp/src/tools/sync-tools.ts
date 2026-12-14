@@ -16,6 +16,7 @@ import {
   requireStringArray,
 } from "../tool-api";
 import type { KeeperMcpToolDefinition } from "../tool-api";
+import { SYNC_STATUS_URI } from "../apps/app-view-uris";
 
 const keeperSyncSchema = z.object({
   sourceCalendarId: z.string(),
@@ -78,6 +79,10 @@ const createSyncToolset = (): KeeperSyncToolset => ({
     annotations: READ_ONLY,
     description:
       "List which calendars sync into which. Each entry pairs a source calendar with a destination calendar that receives copies of its events. IDs match list_calendars.",
+    view: {
+      resourceUri: SYNC_STATUS_URI,
+      toStructuredContent: (syncs) => ({ syncs }),
+    },
     execute: async (context) => {
       const { mappings } = await apiFetch(
         context,

@@ -1,0 +1,24 @@
+@import "tailwindcss";
+@source "../";
+
+@theme {
+  --color-canvas: var(--color-background-primary, light-dark(#ffffff, #1c1c1e));
+  --color-panel: var(--color-background-secondary, light-dark(#f4f4f5, #2c2c2e));
+  --color-ink: var(--color-text-primary, light-dark(#18181b, #f4f4f5));
+  --color-ink-muted: var(--color-text-secondary, light-dark(#71717a, #a1a1aa));
+  --color-line: var(--color-border-primary, light-dark(#e4e4e7, #3f3f46));
+  --color-accent: var(--color-background-inverse, light-dark(#18181b, #f4f4f5));
+  --color-on-accent: var(--color-text-inverse, light-dark(#ffffff, #18181b));
+  --color-danger: var(--color-text-danger, light-dark(#b91c1c, #f87171));
+  --color-success: var(--color-text-success, light-dark(#15803d, #4ade80));
+  --radius-control: var(--border-radius-md, 0.5rem);
+  --radius-card: var(--border-radius-lg, 0.75rem);
+}
+
+:root {
+  color-scheme: light dark;
+}
+
+body {
+  @apply bg-canvas text-ink font-sans text-sm antialiased;
+}
