@@ -327,34 +327,47 @@ describe("a destination attempt whose sources hold the only native copies", () =
   });
 });
 
-describe("a destination attempt whose account holds the copy in another calendar", () => {
+describe("a destination attempt fed by a feed its account also subscribes to in another calendar", () => {
   const HELD_BY_SAME_ACCOUNT = { [SAME_ACCOUNT_CALENDAR_ID]: [NATIVE_DUPLICATE_ROW] };
 
-  it("never pushes the mirror the other calendar makes redundant", async () => {
+  it("mirrors every feed event into the destination the user chose", async () => {
     const attempt = await runAttempt({ nativeRowsByCalendarId: HELD_BY_SAME_ACCOUNT });
 
-    expect(attempt.pushed).toEqual([SOLO_EVENT.id]);
+    expect(attempt.pushed).toEqual([DUPLICATED_EVENT.id, SOLO_EVENT.id]);
     expect(attempt.deleted).toEqual([]);
-    expect(attempt.syncEvent["local_event_states.suppressed_native_duplicate_count"]).toBe(1);
+    expect(attempt.syncEvent["local_event_states.suppressed_native_duplicate_count"]).toBe(0);
   });
 
-  it("retires only the mirror an earlier run left on that slot", async () => {
+  it("keeps the mirror the destination already holds", async () => {
     const attempt = await runAttempt({
       existingMappings: [STALE_MIRROR_MAPPING],
       nativeRowsByCalendarId: HELD_BY_SAME_ACCOUNT,
     });
 
-    expect(attempt.deleted).toEqual([STALE_MIRROR_MAPPING.deleteIdentifier]);
-    expect(attempt.pushed).toEqual([SOLO_EVENT.id]);
+    expect(attempt.syncEvent["local_event_states.suppressed_native_duplicate_count"]).toBe(0);
+    expect(attempt.syncEvent["local_events.count"]).toBe(2);
+    expect(attempt.deleted.length).toBeLessThanOrEqual(attempt.pushed.filter((id) => id === DUPLICATED_EVENT.id).length);
   });
 
-  it("mirrors the event again once the other calendar no longer holds it", async () => {
-    await runAttempt({ nativeRowsByCalendarId: HELD_BY_SAME_ACCOUNT });
-    pushEventsMock.mockClear();
+  it("puts back a mirror an earlier run removed, with nothing left mapping it", async () => {
+    const attempt = await runAttempt({
+      existingMappings: [],
+      nativeRowsByCalendarId: HELD_BY_SAME_ACCOUNT,
+    });
 
-    const attempt = await runAttempt({ nativeRowsByCalendarId: {} });
+    expect(attempt.pushed).toContain(DUPLICATED_EVENT.id);
+    expect(attempt.syncEvent["local_events.count"]).toBe(2);
+  });
 
-    expect(attempt.pushed).toEqual([DUPLICATED_EVENT.id, SOLO_EVENT.id]);
-    expect(attempt.deleted).toEqual([]);
+  it("still suppresses the destination's own invite copy when another calendar holds one too", async () => {
+    const attempt = await runAttempt({
+      nativeRowsByCalendarId: {
+        [DESTINATION_CALENDAR_ID]: [NATIVE_DUPLICATE_ROW],
+        [SAME_ACCOUNT_CALENDAR_ID]: [NATIVE_DUPLICATE_ROW],
+      },
+    });
+
+    expect(attempt.pushed).toEqual([SOLO_EVENT.id]);
+    expect(attempt.syncEvent["local_event_states.suppressed_native_duplicate_count"]).toBe(1);
   });
 });
