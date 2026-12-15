@@ -56,6 +56,8 @@ import type { DestinationAttemptVerdict } from "./destination-errors";
 import { countEventsBySource, describeFirstSync } from "./first-sync-report";
 import { resolveSyncProvider } from "./resolve-provider";
 import { withPushPace } from "./push-pace";
+import { fingerprintDestinationState } from "./destination-verification";
+import type { DestinationVerificationStore } from "./destination-verification";
 import type { OAuthConfig } from "./resolve-provider";
 import {
   createMappingMutationLockId,
@@ -173,6 +175,7 @@ interface SyncConfig {
   safeFetchOptions?: SafeFetchOptions;
   deadlineMs?: number;
   abortSignal?: AbortSignal;
+  destinationVerification?: DestinationVerificationStore;
 }
 
 interface SyncDestinationsResult {
@@ -666,8 +669,13 @@ const readDestinationRemoteEvents = async (
 const readDestinationReconciliationState = async (
   readRemoteEvents: (localState: DestinationLocalState) => Promise<RemoteEvent[]>,
   readLocalState: () => Promise<DestinationLocalState>,
-): Promise<DestinationLocalState & { remoteEvents: RemoteEvent[] }> => {
+  isLocalStateVerified: (localState: DestinationLocalState) => Promise<boolean> = () =>
+    Promise.resolve(false),
+): Promise<(DestinationLocalState & { remoteEvents: RemoteEvent[] }) | null> => {
   const localState = await readLocalState();
+  if (await isLocalStateVerified(localState)) {
+    return null;
+  }
   const remoteEvents = await readRemoteEvents(localState);
   return { ...localState, remoteEvents };
 };
@@ -712,6 +720,7 @@ const DESTINATION_SKIP_REASONS = [
   "lock_not_acquired",
   "destination_ineligible",
   "provider_unresolved",
+  "destination_verified_unchanged",
 ] as const;
 
 type DestinationSkipReason = (typeof DESTINATION_SKIP_REASONS)[number];
@@ -1070,6 +1079,7 @@ const syncDestinationsForUser = async (
         let sourceCalendarIdsAtLocalRead = sourceCalendarIds;
         let sourceCalendarsChangedDuringRemoteRead = false;
         let authoritativeMappingIds: ReadonlySet<string> | null = null;
+        let localStateFingerprint: string | null = null;
         const reconciliationState = await readDestinationReconciliationState(
           async (localState) => {
             const startedAt = performance.now();
@@ -1168,7 +1178,27 @@ const syncDestinationsForUser = async (
               localReadDurationMs = roundDuration(performance.now() - startedAt);
             }
           },
+          async (localState) => {
+            if (!config.destinationVerification || sourceCalendarsChangedDuringRemoteRead) {
+              return false;
+            }
+            localStateFingerprint = fingerprintDestinationState({
+              authoritativeWindow,
+              existingMappings: localState.existingMappings,
+              localEvents: localState.localEvents,
+              requestedWindow,
+              sourceCalendarIds: sourceCalendarIdsAtLocalRead,
+            });
+            const verifiedFingerprint = await config.destinationVerification
+              .read(destination.calendarId)
+              .catch(() => null);
+            return verifiedFingerprint === localStateFingerprint;
+          },
         );
+        if (!reconciliationState) {
+          reportSkip(destination.calendarId, "destination_verified_unchanged");
+          return;
+        }
         const reconciliationWideEventFields = createDestinationReconciliationWideEventFields({
           authoritativeWindow,
           eventReadDiagnostics,
@@ -1229,6 +1259,16 @@ const syncDestinationsForUser = async (
         });
 
         const verdict = resolveDestinationAttemptVerdict(result, calendarAttempt.superseded);
+        if (
+          config.destinationVerification
+          && localStateFingerprint
+          && !calendarAttempt.superseded
+          && calendarAttempt.syncEvent?.["outcome"] === "in-sync"
+        ) {
+          await config.destinationVerification
+            .write(destination.calendarId, localStateFingerprint)
+            .catch(() => {});
+        }
         const verifiedSourceCalendarIds = [...authoritativeSourceWindows.keys()];
         const firstSyncedSourceCalendarIds = await recordCompletedFirstSyncs({
           destinationCalendarId: destination.calendarId,

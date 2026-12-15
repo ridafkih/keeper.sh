@@ -2,6 +2,7 @@ import env from "./env";
 import { createDatabase } from "@keeper.sh/database";
 import Redis from "ioredis";
 import type { RefreshLockStore } from "@keeper.sh/calendar";
+import { createRedisDestinationVerificationStore } from "@keeper.sh/sync";
 
 const database = await createDatabase(env.DATABASE_URL, { maxConnections: env.DATABASE_POOL_MAX });
 
@@ -26,8 +27,10 @@ const refreshLockRedis = new Redis(env.REDIS_URL, {
 
 const refreshLockStore = createRedisRefreshLockStore(refreshLockRedis);
 
+const destinationVerification = createRedisDestinationVerificationStore(refreshLockRedis);
+
 const shutdownConnections = (): void => {
   refreshLockRedis.disconnect();
 };
 
-export { database, refreshLockRedis, refreshLockStore, shutdownConnections };
+export { database, destinationVerification, refreshLockRedis, refreshLockStore, shutdownConnections };

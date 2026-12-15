@@ -19,7 +19,7 @@ import {
   resolveDatabaseErrorClassification,
 } from "@keeper.sh/database";
 import { markActiveSpanFailed } from "@keeper.sh/otelemetry/tracing";
-import { database, refreshLockRedis, refreshLockStore } from "./context";
+import { database, destinationVerification, refreshLockRedis, refreshLockStore } from "./context";
 import { context, widelog } from "./utils/logging";
 import { applySyncEventFields } from "./utils/sync-event-fields";
 import { createEventsCopiedMilestone } from "./utils/user-milestones";
@@ -305,6 +305,7 @@ const processJob = (
         destinationCalendarId: calendarId,
         database,
         redis: refreshLockRedis,
+        destinationVerification,
         refreshLockStore,
         deadlineMs,
         abortSignal,

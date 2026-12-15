@@ -49,6 +49,7 @@ vi.mock("../src/env", () => ({
 vi.mock("../src/context", () => ({
   database: {},
   refreshLockRedis: {},
+  destinationVerification: undefined,
   refreshLockStore: {},
   shutdownConnections: () => null,
 }));

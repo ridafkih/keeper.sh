@@ -41,6 +41,7 @@ vi.mock("../src/context", () => ({
     }),
   },
   refreshLockRedis: {},
+  destinationVerification: undefined,
   refreshLockStore: {},
   shutdownConnections: () => null,
 }));
