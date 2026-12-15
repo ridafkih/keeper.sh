@@ -94,6 +94,12 @@ export {
 } from "./core/source/push-provider-profile";
 export type { PushProviderProfile } from "./core/source/push-provider-profile";
 export { buildUnknownChannelKey } from "./core/source/push-keys";
+export {
+  createSourceVersionStore,
+  hashSourceVersion,
+  SOURCE_VERSION_TTL_SECONDS,
+} from "./core/source/source-version-store";
+export type { SourceVersionRedis, SourceVersionStore } from "./core/source/source-version-store";
 export { resolvePushRegistrar } from "./core/source/push-registry";
 export {
   generatePushSecret,

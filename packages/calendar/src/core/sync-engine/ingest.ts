@@ -65,6 +65,7 @@ interface FetchEventsResult {
   isDeltaSync?: boolean;
   fullSyncRequired?: boolean;
   unchanged?: boolean;
+  sourceVersion?: string;
   skippedResourceCount?: number;
   skippedResourceReasons?: string[];
   unsupportedEventUids?: string[];
