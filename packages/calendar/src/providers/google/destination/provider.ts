@@ -22,7 +22,9 @@ import { fetchWithTimeout } from "../../../core/utils/fetch-with-timeout";
 import {
   GOOGLE_CALENDAR_API,
   GOOGLE_CALENDAR_MAX_RESULTS,
+  GOOGLE_COMPRESSED_RESPONSE_HEADERS,
   GOOGLE_CONFERENCE_DATA_VERSION,
+  GOOGLE_DESTINATION_EVENT_LIST_FIELDS,
   GONE_STATUS,
 } from "../shared/api";
 import { withBackoff } from "../../../core/utils/backoff";
@@ -534,6 +536,7 @@ const createGoogleSyncProvider = (config: GoogleSyncProviderConfig) => {
     url.searchParams.set("maxResults", String(GOOGLE_CALENDAR_MAX_RESULTS));
     url.searchParams.set("timeMin", options.timeMin.toISOString());
     url.searchParams.set("timeMax", options.timeMax.toISOString());
+    url.searchParams.set("fields", GOOGLE_DESTINATION_EVENT_LIST_FIELDS);
     if (pageToken) {
       url.searchParams.set("pageToken", pageToken);
     }
@@ -541,7 +544,10 @@ const createGoogleSyncProvider = (config: GoogleSyncProviderConfig) => {
     const response = await fetchWithTimeout(
       url,
       {
-        headers: { Authorization: `Bearer ${tokenState.accessToken}` },
+        headers: {
+          ...GOOGLE_COMPRESSED_RESPONSE_HEADERS,
+          Authorization: `Bearer ${tokenState.accessToken}`,
+        },
         method: "GET",
       },
       PROVIDER_PUSH_REQUEST_TIMEOUT_MS,

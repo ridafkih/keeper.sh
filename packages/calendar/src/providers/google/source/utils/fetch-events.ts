@@ -9,6 +9,8 @@ import type {
 import {
   GOOGLE_CALENDAR_EVENTS_URL,
   GOOGLE_CALENDAR_MAX_RESULTS,
+  GOOGLE_COMPRESSED_RESPONSE_HEADERS,
+  GOOGLE_SOURCE_EVENT_LIST_FIELDS,
   GONE_STATUS,
 } from "../../shared/api";
 import { isAuthError } from "../../shared/errors";
@@ -113,6 +115,7 @@ const fetchEventsPage = async (
   const url = new URL(baseUrl);
   url.searchParams.set("maxResults", String(maxResults));
   url.searchParams.set("singleEvents", "true");
+  url.searchParams.set("fields", GOOGLE_SOURCE_EVENT_LIST_FIELDS);
 
   if (syncToken) {
     url.searchParams.set("syncToken", syncToken);
@@ -132,6 +135,7 @@ const fetchEventsPage = async (
   const timeout = buildTimeoutSignal(REQUEST_TIMEOUT_MS, signal);
   const response = await measureProviderRequest(() => fetch(url.toString(), {
     headers: {
+      ...GOOGLE_COMPRESSED_RESPONSE_HEADERS,
       Authorization: `Bearer ${accessToken}`,
     },
     signal: timeout.signal,
