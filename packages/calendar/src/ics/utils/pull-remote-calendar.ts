@@ -64,6 +64,7 @@ const parseUrlWithCredentials = (url: string): ParsedUrl => {
 const ICS_USER_AGENT = "Keeper/1.0 (+https://www.keeper.sh)";
 
 const HTTP_STATUS_PARTIAL_CONTENT = 206;
+const HTTP_STATUS_NOT_MODIFIED = 304;
 
 const MAX_ICS_FEED_MEBIBYTES = 25;
 const MAX_ICS_FEED_BYTES = MAX_ICS_FEED_MEBIBYTES * BYTES_PER_MEBIBYTE;
@@ -126,12 +127,41 @@ const resolveStatusFailure = (response: Response): CalendarFetchError | null => 
   );
 };
 
-const fetchRemoteText = async (url: string, options?: SafeFetchOptions): Promise<string> => {
+interface FeedValidators {
+  etag: string | null;
+  lastModified: string | null;
+}
+
+type RemoteTextResult =
+  | { kind: "fetched"; text: string; validators: FeedValidators }
+  | { kind: "not-modified" };
+
+const buildConditionalHeaders = (validators: FeedValidators | null): Record<string, string> => {
+  const headers: Record<string, string> = {};
+  if (validators?.etag) {
+    headers["If-None-Match"] = validators.etag;
+  }
+  if (validators?.lastModified) {
+    headers["If-Modified-Since"] = validators.lastModified;
+  }
+  return headers;
+};
+
+const requestRemoteText = async (
+  url: string,
+  options: SafeFetchOptions | undefined,
+  validators: FeedValidators | null,
+): Promise<RemoteTextResult> => {
   const { url: cleanUrl, headers } = parseUrlWithCredentials(url);
   const safeFetch = createSafeFetch({ maxResponseBytes: MAX_ICS_FEED_BYTES, ...options });
   const response = await safeFetch(cleanUrl, {
-    headers: { "User-Agent": ICS_USER_AGENT, ...headers },
+    headers: { "User-Agent": ICS_USER_AGENT, ...buildConditionalHeaders(validators), ...headers },
   });
+
+  if (response.status === HTTP_STATUS_NOT_MODIFIED && validators) {
+    await response.body?.cancel();
+    return { kind: "not-modified" };
+  }
 
   const statusFailure = resolveStatusFailure(response);
   if (statusFailure) {
@@ -139,7 +169,58 @@ const fetchRemoteText = async (url: string, options?: SafeFetchOptions): Promise
     throw statusFailure;
   }
 
-  return readFeedBody(response);
+  return {
+    kind: "fetched",
+    text: await readFeedBody(response),
+    validators: {
+      etag: response.headers.get("etag"),
+      lastModified: response.headers.get("last-modified"),
+    },
+  };
+};
+
+const fetchRemoteText = async (url: string, options?: SafeFetchOptions): Promise<string> => {
+  const result = await requestRemoteText(url, options, null);
+  if (result.kind !== "fetched") {
+    throw new CalendarFetchError("Calendar server answered not modified to an unconditional request.", {
+      reason: "http_error",
+      statusCode: HTTP_STATUS_NOT_MODIFIED,
+    });
+  }
+  return result.text;
+};
+
+const assertValidCalendar = (ical: string): void => {
+  assertCalendarBodyComplete(ical);
+  const json = parseIcsCalendarLenient({ icsString: ical, patches: [coerceCompliantDate] });
+  if (!json.version || !json.prodId) {
+    throw new CalendarFetchError(
+      "URL does not return a valid iCal file. Make sure the URL points directly to an .ics file.",
+      { reason: "not_ical" },
+    );
+  }
+};
+
+type ConditionalCalendarResult =
+  | { kind: "fetched"; ical: string; validators: FeedValidators }
+  | { kind: "not-modified" };
+
+/*
+ * A feed that answers 304 to the validators of the body Keeper last ingested has not
+ * changed, so the body is not downloaded again. Without validators this is an ordinary
+ * full pull.
+ */
+const pullRemoteCalendarConditionally = async (
+  url: string,
+  validators: FeedValidators | null,
+  options?: SafeFetchOptions,
+): Promise<ConditionalCalendarResult> => {
+  const result = await requestRemoteText(normalizeCalendarUrl(url), options, validators);
+  if (result.kind === "not-modified") {
+    return result;
+  }
+  assertValidCalendar(result.text);
+  return { ical: result.text, kind: "fetched", validators: result.validators };
 };
 
 type ParsedCalendarResult = ReturnType<typeof parseIcsCalendarLenient>;
@@ -200,5 +281,5 @@ async function pullRemoteCalendar(
   return { ical, json };
 }
 
-export { CalendarFetchError, MAX_ICS_FEED_BYTES, pullRemoteCalendar };
-export type { CalendarFetchFailureReason };
+export { CalendarFetchError, MAX_ICS_FEED_BYTES, pullRemoteCalendar, pullRemoteCalendarConditionally };
+export type { CalendarFetchFailureReason, ConditionalCalendarResult, FeedValidators };

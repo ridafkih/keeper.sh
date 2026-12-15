@@ -1751,8 +1751,18 @@ const ingestIcsSources = async (
                   url: currentSource.url,
                   userId: currentSource.userId,
                 });
+                const sourceVersionStore = createSourceVersionStore(
+                  refreshLockRedis,
+                  source.calendarId,
+                  JSON.stringify({
+                    treatFullDayTimedEventsAsAllDay: currentSource.treatFullDayTimedEventsAsAllDay,
+                    url: currentSource.url,
+                  }),
+                );
+                const sourceVersionTracking = createSourceVersionTracking(sourceVersionStore);
                 const fetcher = createIcsSourceFetcher({
                   calendarId: source.calendarId,
+                  previousVersion: await sourceVersionStore.read(),
                   url: currentSource.url,
                   database,
                   safeFetchOptions: { ...safeFetchOptions, signal },
@@ -1773,13 +1783,13 @@ const ingestIcsSources = async (
                     calendarId: source.calendarId,
                     fetchEvents: async () => {
                       await rateLimiter?.acquire(1, signal);
-                      return await fetcher.fetchEvents({
+                      return sourceVersionTracking.observeFetch(await fetcher.fetchEvents({
                         interpretEvents: (events, fetchContext) =>
                           interpretFullDayTimedEventsAsAllDay(events, {
                             calendarTimeZone: fetchContext.calendarTimeZone,
                             enabled: currentSource.treatFullDayTimedEventsAsAllDay,
                           }),
-                      });
+                      }));
                     },
                     isCurrent,
                     withPersistenceTransaction: createIngestionPersistenceTransaction(
@@ -1789,8 +1799,12 @@ const ingestIcsSources = async (
                       reservation,
                       currentSource.ingestSeq,
                     ),
-                    onIngestEvent: recordIngestWideEvent,
+                    onIngestEvent: (event) => {
+                      sourceVersionTracking.observeIngestEvent(event);
+                      recordIngestWideEvent(event);
+                    },
                   });
+                  await sourceVersionTracking.recordCommittedVersion();
                   return {
                     eventsAdded: ingestionResult.eventsAdded,
                     eventsRemoved: ingestionResult.eventsRemoved,

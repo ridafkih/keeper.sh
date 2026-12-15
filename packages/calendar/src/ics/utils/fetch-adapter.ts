@@ -4,7 +4,9 @@ import type { SafeFetchOptions } from "../../utils/safe-fetch";
 import { coerceCompliantDate } from "../patches/coerce-compliant-date";
 import { parseIcsCalendarLenient } from "./lenient-parser";
 import { parseIcsEventsWithDiagnostics } from "./parse-ics-events";
-import { pullRemoteCalendar } from "./pull-remote-calendar";
+import { pullRemoteCalendarConditionally } from "./pull-remote-calendar";
+import type { FeedValidators } from "./pull-remote-calendar";
+import type { SyncWindow } from "../../core/sync/sync-range";
 import { prepareCalendarSnapshot } from "./create-snapshot";
 import type { BunSQLDatabase } from "drizzle-orm/bun-sql";
 import type { SourceIngestionPlan } from "../../core/sync/sync-range";
@@ -40,7 +42,67 @@ interface IcsSourceFetcherConfig {
   database: BunSQLDatabase;
   safeFetchOptions?: SafeFetchOptions;
   plan: SourceIngestionPlan;
+  previousVersion?: string | null;
 }
+
+interface IcsSourceVersion extends FeedValidators {
+  timeMax: string;
+  timeMin: string;
+}
+
+const isIcsSourceVersion = (value: unknown): value is IcsSourceVersion => {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const candidate = value as Record<string, unknown>;
+  return typeof candidate["timeMin"] === "string"
+    && typeof candidate["timeMax"] === "string"
+    && (candidate["etag"] === null || typeof candidate["etag"] === "string")
+    && (candidate["lastModified"] === null || typeof candidate["lastModified"] === "string");
+};
+
+/*
+ * Validators are only sent for the window they were recorded under: the coverage an
+ * ICS ingest writes follows the window, so a new day reads the feed in full once.
+ */
+const resolveFeedValidators = (
+  previousVersion: string | null | undefined,
+  syncWindow: SyncWindow,
+): FeedValidators | null => {
+  if (!previousVersion) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(previousVersion);
+    if (
+      !isIcsSourceVersion(parsed)
+      || parsed.timeMin !== syncWindow.timeMin.toISOString()
+      || parsed.timeMax !== syncWindow.timeMax.toISOString()
+      || (!parsed.etag && !parsed.lastModified)
+    ) {
+      return null;
+    }
+    return { etag: parsed.etag, lastModified: parsed.lastModified };
+  } catch {
+    return null;
+  }
+};
+
+const encodeIcsSourceVersion = (
+  validators: FeedValidators,
+  syncWindow: SyncWindow,
+): string | null => {
+  if (!validators.etag && !validators.lastModified) {
+    return null;
+  }
+  const version: IcsSourceVersion = {
+    etag: validators.etag,
+    lastModified: validators.lastModified,
+    timeMax: syncWindow.timeMax.toISOString(),
+    timeMin: syncWindow.timeMin.toISOString(),
+  };
+  return JSON.stringify(version);
+};
 
 interface IcsSourceEventContext {
   calendarTimeZone?: string;
@@ -375,14 +437,21 @@ const createIcsSourceFetcher = (config: IcsSourceFetcherConfig): IcsSourceFetche
    * event_state for the calendar on the next tick. Surfacing the error lets the
    * cron mark the run as failed and leave existing events intact for retry.
    */
-  const fetchRemoteIcal = (): Promise<string> => measureProviderRequest(async () => {
-    const { ical } = await pullRemoteCalendar("ical", config.url, config.safeFetchOptions);
-    return ical;
-  });
+  const fetchRemoteIcal = (syncWindow: SyncWindow) => measureProviderRequest(() =>
+    pullRemoteCalendarConditionally(
+      config.url,
+      resolveFeedValidators(config.previousVersion, syncWindow),
+      config.safeFetchOptions,
+    ));
 
   const fetchEvents = async (options: FetchIcsSourceEventsOptions = {}): Promise<FetchEventsResult> => {
     const { futureRange, historicRange, window: syncWindow } = config.plan;
-    const ical = await fetchRemoteIcal();
+    const remote = await fetchRemoteIcal(syncWindow);
+    if (remote.kind === "not-modified") {
+      return { events: [], syncWindow, unchanged: true };
+    }
+    const { ical } = remote;
+    const sourceVersion = encodeIcsSourceVersion(remote.validators, syncWindow);
     if (!ical) {
       /*
        * Defensive: pullRemoteCalendar already throws on invalid/empty bodies,
@@ -476,6 +545,7 @@ const createIcsSourceFetcher = (config: IcsSourceFetcherConfig): IcsSourceFetche
         window: syncWindow,
       },
       ...unsupportedEventUids.length > 0 && { unsupportedEventUids },
+      ...sourceVersion !== null && { sourceVersion },
     };
     if (snapshotResult.changed && snapshotResult.snapshot) {
       result.snapshot = snapshotResult.snapshot;

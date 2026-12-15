@@ -23,6 +23,11 @@ const { mockPrepareCalendarSnapshot } = vi.hoisted(() => ({
 
 vi.mock("../../../src/ics/utils/pull-remote-calendar", () => ({
   pullRemoteCalendar: mockPullRemoteCalendar,
+  pullRemoteCalendarConditionally: async (url: unknown, _validators: unknown, options: unknown) => ({
+    ...(await mockPullRemoteCalendar("ical", url, options)),
+    kind: "fetched" as const,
+    validators: { etag: null, lastModified: null },
+  }),
 }));
 vi.mock("../../../src/ics/utils/create-snapshot", () => ({
   prepareCalendarSnapshot: mockPrepareCalendarSnapshot,
