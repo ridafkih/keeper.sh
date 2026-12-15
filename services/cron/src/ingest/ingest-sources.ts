@@ -1,4 +1,5 @@
 import {
+  createSourceVersionStore,
   ingestSource,
   allSettledGroupedWithConcurrency,
   insertEventStatesWithConflictResolution,
@@ -81,6 +82,7 @@ import {
 } from "@/context";
 import env from "@/env";
 import { safeFetchOptions } from "@/utils/safe-fetch-options";
+import { createSourceVersionTracking } from "@/utils/source-version-tracking";
 import {
   resolveMissingCalendarFailure,
   shouldTreatAsProviderAuthFailure,
@@ -1534,7 +1536,10 @@ const ingestCalDAVSources = async (
                   serverUrl: currentSource.serverUrl,
                   userId: currentSource.userId,
                 });
+                const sourceVersionStore = createSourceVersionStore(refreshLockRedis, source.calendarId);
+                const sourceVersionTracking = createSourceVersionTracking(sourceVersionStore);
                 const fetcher = createCalDAVSourceFetcher({
+                  previousVersion: await sourceVersionStore.read(),
                   calendarDiscoveryCache: createCalendarDiscoveryCache(
                     refreshLockRedis,
                     currentSource.accountId,
@@ -1564,7 +1569,7 @@ const ingestCalDAVSources = async (
                   const ingestionResult = await ingestSource({
                     calendarId: source.calendarId,
                     fetchEvents: async () => {
-                      const fetchResult = await fetcher.fetchEvents();
+                      const fetchResult = sourceVersionTracking.observeFetch(await fetcher.fetchEvents());
                       recordSkippedResources(
                         fetchResult.skippedResourceCount ?? 0,
                         fetchResult.skippedResourceReasons ?? [],
@@ -1579,8 +1584,12 @@ const ingestCalDAVSources = async (
                       reservation,
                       currentSource.ingestSeq,
                     ),
-                    onIngestEvent: recordIngestWideEvent,
+                    onIngestEvent: (event) => {
+                      sourceVersionTracking.observeIngestEvent(event);
+                      recordIngestWideEvent(event);
+                    },
                   });
+                  await sourceVersionTracking.recordCommittedVersion();
                   return {
                     eventsAdded: ingestionResult.eventsAdded,
                     eventsRemoved: ingestionResult.eventsRemoved,

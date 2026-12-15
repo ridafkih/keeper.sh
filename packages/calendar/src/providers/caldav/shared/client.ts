@@ -25,6 +25,16 @@ import { fetchMultiGetBatch } from "./multiget";
 import { readResponsePrecondition } from "./precondition";
 
 const MISSING_HREF_SAMPLE_SIZE = 5;
+
+const readCollectionTagText = (value: unknown): string | null => {
+  if (typeof value === "string" && value.length > 0) {
+    return value;
+  }
+  if (typeof value === "number") {
+    return String(value);
+  }
+  return null;
+};
 const CALDAV_ERROR_BODY_SAMPLE_BYTES = 4096;
 
 const CALENDAR_DISCOVERY_PROPS = {
@@ -350,6 +360,26 @@ class CalDAVClient {
       }));
     });
     return isPrivilegeSetWritable(response?.props?.["currentUserPrivilegeSet"]);
+  }
+
+  async fetchCollectionTag(calendarUrl: string): Promise<string | null> {
+    const [response] = await mapAuthenticationFailure(async () => {
+      const client = await this.getClient();
+      return measureProviderRequest(() => client.propfind({
+        depth: "0",
+        props: { "cs:getctag": {}, "d:sync-token": {} },
+        url: bindUrlToAccount(calendarUrl, this.config.serverUrl),
+      }));
+    });
+    if (!response?.ok) {
+      return null;
+    }
+    const ctag = readCollectionTagText(response.props?.["getctag"]);
+    const syncToken = readCollectionTagText(response.props?.["syncToken"]);
+    if (!ctag && !syncToken) {
+      return null;
+    }
+    return JSON.stringify({ ctag, syncToken });
   }
 
   async fetchCalendarDisplayName(calendarUrl: string): Promise<string | null> {

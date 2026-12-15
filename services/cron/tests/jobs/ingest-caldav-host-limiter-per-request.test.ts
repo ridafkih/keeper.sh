@@ -361,10 +361,11 @@ describe("CalDAV limiter consumption", () => {
     expect(harness.state.accountFactoryIds).toEqual(["account-caldav-1"]);
     expect(harness.state.hostFactoryHosts).toEqual([]);
 
-    // 251 objects: a context PROPFIND, a calendar-home listing PROPFIND, a calendar-query, then ceil(251 / 250) multigets.
+    // 251 objects: a context PROPFIND, a calendar-home listing PROPFIND, the collection-tag PROPFIND, a calendar-query, then ceil(251 / 250) multigets.
     expect(harness.state.providerRequests).toEqual([
       "propfind-context",
       "propfind-calendars",
+      "propfind-context",
       "calendar-query",
       "multiget:250",
       "multiget:1",

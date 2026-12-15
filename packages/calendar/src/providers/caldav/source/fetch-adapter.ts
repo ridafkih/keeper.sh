@@ -6,6 +6,7 @@ import { isCalDAVEventInSyncWindow, partitionCalDAVSourceEvents } from "./window
 import { CalDAVClient } from "../shared/client";
 import { assertUnreadableResourcesIdentified, parseICalCalendarsToRemoteEvents } from "../shared/ics";
 import { measureSyncSegment } from "../../../core/telemetry/segments";
+import { hashSourceVersion } from "../../../core/source/source-version-store";
 
 interface CalDAVSourceFetcherConfig {
   authMethod?: "basic" | "digest";
@@ -18,6 +19,7 @@ interface CalDAVSourceFetcherConfig {
   onBeforeRequest?: () => Promise<void> | void;
   onThrottle?: (retryAfterMs: number | null) => Promise<void> | void;
   calendarDiscoveryCache?: CalendarDiscoveryCache;
+  previousVersion?: string | null;
 }
 
 interface CalDAVSourceFetcher {
@@ -37,6 +39,20 @@ const createCalDAVSourceFetcher = (config: CalDAVSourceFetcherConfig): CalDAVSou
   const fetchEvents = async (): Promise<FetchEventsResult> => {
     const { futureRange, historicRange, window: syncWindow } = config.plan;
     const { timeZone: calendarTimeZone, url: calendarUrl } = await client.resolveCalendar(config.calendarUrl);
+    /* A server that will not report a tag is read in full, as every server was before. */
+    const collectionTag = await client.fetchCollectionTag(calendarUrl).catch(() => null);
+    const sourceVersion = collectionTag === null
+      ? null
+      : hashSourceVersion({
+        calendarTimeZone,
+        calendarUrl,
+        collectionTag,
+        timeMax: syncWindow.timeMax.toISOString(),
+        timeMin: syncWindow.timeMin.toISOString(),
+      });
+    if (sourceVersion !== null && sourceVersion === config.previousVersion) {
+      return { events: [], syncWindow, unchanged: true };
+    }
 
     const objects = await client.fetchCalendarObjects({
       calendarUrl,
@@ -83,6 +99,7 @@ const createCalDAVSourceFetcher = (config: CalDAVSourceFetcherConfig): CalDAVSou
         historicRange,
         window: syncWindow,
       },
+      ...sourceVersion !== null && resources.unreadableEventUids.length === 0 && { sourceVersion },
       skippedResourceCount: resources.skippedResourceCount,
       skippedResourceReasons: resources.skippedResourceReasons,
       ...resources.unreadableEventUids.length > 0 && {
