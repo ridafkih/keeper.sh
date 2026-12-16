@@ -4,13 +4,10 @@ import { POLAR_API_VERSION, createPolarClient } from "../src/polar-client";
 describe("createPolarClient", () => {
   it("sends the pinned Polar-Version header on every request", async () => {
     const seen: string[] = [];
-    const fetcher = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-      const request = new Request(input, init);
+    const fetcher = (request: Request): Promise<Response> => {
       seen.push(request.headers.get("Polar-Version") ?? "");
       return Promise.resolve(
-        new Response(JSON.stringify({ items: [], pagination: { total_count: 0, max_page: 0 } }), {
-          headers: { "content-type": "application/json" },
-        }),
+        Response.json({ items: [], pagination: { total_count: 0, max_page: 0 } }),
       );
     };
     const client = createPolarClient({ accessToken: "token", fetcher, server: "sandbox" });

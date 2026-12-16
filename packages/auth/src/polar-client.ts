@@ -7,7 +7,7 @@ const POLAR_VERSION_HEADER = "Polar-Version";
 interface PolarClientOptions {
   accessToken: string;
   server: "sandbox" | "production";
-  fetcher?: typeof fetch;
+  fetcher?: (input: Request) => Promise<Response>;
 }
 
 const createPolarClient = ({ accessToken, server, fetcher }: PolarClientOptions): Polar => {
