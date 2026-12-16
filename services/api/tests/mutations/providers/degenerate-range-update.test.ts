@@ -5,10 +5,10 @@ import { updateCalDAVEvent } from "../../../src/mutations/providers/caldav";
 import { completeUpdateRange } from "../../../src/mutations";
 import type { EventUpdateInput } from "../../../src/types";
 
-const { createCalendarObjectMock, fetchCalendarObjectsMock, updateCalendarObjectMock } = vi.hoisted(
+const { calendarMultiGetMock, createCalendarObjectMock, updateCalendarObjectMock } = vi.hoisted(
   () => ({
+    calendarMultiGetMock: vi.fn(),
     createCalendarObjectMock: vi.fn(),
-    fetchCalendarObjectsMock: vi.fn(),
     updateCalendarObjectMock: vi.fn(),
   }),
 );
@@ -20,9 +20,10 @@ vi.mock("../../../src/env", () => ({
 vi.mock("tsdav", async (importOriginal) => ({
   ...await importOriginal<object>(),
   createDAVClient: vi.fn(() => ({
+    calendarMultiGet: calendarMultiGetMock,
+    calendarQuery: vi.fn(() => Promise.resolve([])),
     createCalendarObject: createCalendarObjectMock,
     deleteCalendarObject: vi.fn(),
-    fetchCalendarObjects: fetchCalendarObjectsMock,
     updateCalendarObject: updateCalendarObjectMock,
   })),
 }));
@@ -87,8 +88,8 @@ describe("updating an event to a range that covers no interval", () => {
     vi.restoreAllMocks();
     updateCalendarObjectMock.mockReset();
     updateCalendarObjectMock.mockResolvedValue(new Response(null, { status: 204 }));
-    fetchCalendarObjectsMock.mockReset();
-    fetchCalendarObjectsMock.mockResolvedValue([{ data: EXISTING_ICS, url: "url" }]);
+    calendarMultiGetMock.mockReset();
+    calendarMultiGetMock.mockResolvedValue([{ href: "/cal/uid.ics", props: { calendarData: EXISTING_ICS } }]);
   });
 
   it("patches Google with a span that still grows", async () => {
