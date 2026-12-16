@@ -8,10 +8,11 @@ import { oauthProvider } from "@better-auth/oauth-provider";
 import { oauthProviderResourceClient } from "@better-auth/oauth-provider/resource-client";
 import { passkey as passkeyPlugin } from "@better-auth/passkey";
 import { checkout, polar, portal } from "@polar-sh/better-auth";
-import { Polar } from "@polar-sh/sdk";
+import type { Polar } from "@polar-sh/sdk";
 import { Resend } from "resend";
 import { usernameOnly } from "./plugins/username-only";
 import { deletePolarCustomerByExternalId } from "./polar-customer-delete";
+import { createPolarClient } from "./polar-client";
 import { writeAuthStderr } from "./runtime-environment";
 import { resolveAuthCapabilities } from "./capabilities";
 import { buildVerificationEmail } from "./verification-email";
@@ -236,7 +237,7 @@ const createAuth = (config: AuthConfig) => {
 
   const buildPolarClient = (): Polar | null => {
     if (polarAccessToken && polarMode) {
-      return new Polar({
+      return createPolarClient({
         accessToken: polarAccessToken,
         server: polarMode,
       });
@@ -573,6 +574,7 @@ export {
   isKeeperMcpEnabledAuth,
 };
 export { resolveAuthCapabilities } from "./capabilities";
+export { POLAR_API_VERSION, POLAR_VERSION_HEADER, createPolarClient } from "./polar-client";
 export { routeOidcCallbackRequest } from "./oidc";
 export { parseRegistrationEmailDomains } from "./registration-email-domains";
 export {
