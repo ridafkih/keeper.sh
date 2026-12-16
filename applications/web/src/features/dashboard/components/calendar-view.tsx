@@ -7,6 +7,7 @@ import ChevronRight from "lucide-react/dist/esm/icons/chevron-right";
 import { cn } from "@/utils/cn";
 import { Text } from "@/components/ui/primitives/text";
 import { useEventsInRange } from "@/hooks/use-events";
+import { useAccountSettings } from "@/hooks/use-account-settings";
 import { MonthGrid } from "./month-grid";
 import { WeekGrid } from "./week-grid";
 import { bucketEventsByDay } from "./event-layout";
@@ -18,7 +19,9 @@ import {
   getMonthFetchRange,
   getMonthGridDays,
   getWeekFetchRange,
+  startOfVisibleWeek,
 } from "./calendar-helpers";
+import type { WeekStartsOn } from "./calendar-helpers";
 
 type CalendarViewMode = "week" | "month";
 
@@ -30,6 +33,8 @@ const navButton =
 export function CalendarView() {
   const [view, setView] = useState<CalendarViewMode>("week");
   const [anchor, setAnchor] = useState(() => new Date());
+  const { settings } = useAccountSettings();
+  const weekStartsOn: WeekStartsOn = settings?.weekStartsOn ?? 0;
 
   const store = useStore();
   useEffect(
@@ -43,9 +48,9 @@ export function CalendarView() {
     [store],
   );
 
-  const monthDays = useMemo(() => getMonthGridDays(anchor), [anchor]);
+  const monthDays = useMemo(() => getMonthGridDays(anchor, weekStartsOn), [anchor, weekStartsOn]);
 
-  const fetchRange = view === "month" ? getMonthFetchRange(anchor) : getWeekFetchRange(anchor);
+  const fetchRange = view === "month" ? getMonthFetchRange(anchor, weekStartsOn) : getWeekFetchRange(anchor, weekStartsOn);
   const { events } = useEventsInRange(fetchRange.start, fetchRange.end);
   // Keyed on the window's instants, not `anchor`: the anchor moves on every scroll step, the window doesn't.
   const fetchStartMs = fetchRange.start.getTime();
@@ -55,7 +60,7 @@ export function CalendarView() {
     [events, fetchStartMs, fetchEndMs],
   );
 
-  const title = view === "month" ? formatMonthTitle(anchor) : formatWeekTitle(anchor);
+  const title = view === "month" ? formatMonthTitle(anchor) : formatWeekTitle(anchor, weekStartsOn);
 
   const switchView = (mode: CalendarViewMode) => {
     if (mode === view) return;
@@ -70,9 +75,12 @@ export function CalendarView() {
   };
 
   const step = (direction: 1 | -1) => {
-    setAnchor((current) =>
-      view === "month" ? addMonths(current, direction) : addDays(current, direction * 7),
-    );
+    setAnchor((current) => {
+      if (view === "month") {
+        return addMonths(current, direction);
+      }
+      return addDays(startOfVisibleWeek(current, weekStartsOn), direction * 7);
+    });
   };
 
   const toolbar = (
@@ -123,13 +131,15 @@ export function CalendarView() {
   );
 
   return view === "month" ? (
-    <MonthGrid anchor={anchor} days={monthDays} eventsByDay={eventsByDay} toolbar={toolbar} />
+    <MonthGrid anchor={anchor} days={monthDays} eventsByDay={eventsByDay} toolbar={toolbar} weekStartsOn={weekStartsOn} />
   ) : (
     <WeekGrid
+      key={weekStartsOn}
       anchor={anchor}
       eventsByDay={eventsByDay}
       onCenterDayChange={setAnchor}
       toolbar={toolbar}
+      weekStartsOn={weekStartsOn}
     />
   );
 }

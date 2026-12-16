@@ -110,7 +110,8 @@ const tokenCreateBodySchema = type({
 type TokenCreateBody = typeof tokenCreateBodySchema.infer;
 
 const accountSettingsPatchBodySchema = type({
-  agentFeedbackEnabled: "boolean",
+  "agentFeedbackEnabled?": "boolean",
+  "weekStartsOn?": "0 <= number.integer <= 6",
   "+": "reject",
 });
 

@@ -7,7 +7,8 @@ import { resolveEventLocalEnd } from "@/lib/event-day";
 import type { CalendarEvent } from "@/hooks/use-events";
 import { Text } from "@/components/ui/primitives/text";
 import { CalendarFrame } from "./calendar-frame";
-import { isSameDay, isSameMonth, WEEKDAY_LABELS } from "./calendar-helpers";
+import { getWeekdayLabels, isSameDay, isSameMonth } from "./calendar-helpers";
+import type { WeekStartsOn } from "./calendar-helpers";
 import { EventPill, EventPillOverflow } from "./event-card";
 import { EVENT_PILL_GAP_PX, resolvePillRows, resolveVisiblePillCount } from "./event-layout";
 import type { DayEvents } from "./event-layout";
@@ -31,13 +32,15 @@ interface MonthGridProps {
   /** Keyed by local-midnight `getTime()` (see `bucketEventsByDay`); days outside the window are absent. */
   eventsByDay: Map<number, DayEvents>;
   toolbar: ReactNode;
+  weekStartsOn?: WeekStartsOn;
 }
 
 const NO_EVENTS: CalendarEvent[] = [];
 
-export function MonthGrid({ anchor, days, eventsByDay, toolbar }: MonthGridProps) {
+export function MonthGrid({ anchor, days, eventsByDay, toolbar, weekStartsOn = 0 }: MonthGridProps) {
   const today = useStartOfToday();
   const [pillRows, setPillRows] = useState(0);
+  const weekdayLabels = getWeekdayLabels(weekStartsOn);
 
   // A callback ref, not a mount effect: paging mounts a new first cell, and an observer
   // left on the detached node would report zero height and fold every cell to "+N more".
@@ -55,7 +58,7 @@ export function MonthGrid({ anchor, days, eventsByDay, toolbar }: MonthGridProps
       toolbar={toolbar}
       columnHeader={
         <div className="grid grid-cols-7">
-          {WEEKDAY_LABELS.map((label) => (
+          {weekdayLabels.map((label) => (
             <Text
               key={label}
               as="span"
