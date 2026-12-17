@@ -3,11 +3,15 @@ import { createCalDAVEvent, updateCalDAVEvent, deleteCalDAVEvent, rsvpCalDAVEven
 import { completeUpdateRange } from "../../../src/mutations";
 
 const {
+  calendarMultiGetMock,
+  calendarQueryMock,
   createCalendarObjectMock,
   fetchCalendarObjectsMock,
   updateCalendarObjectMock,
   deleteCalendarObjectMock,
 } = vi.hoisted(() => ({
+  calendarMultiGetMock: vi.fn(),
+  calendarQueryMock: vi.fn(),
   createCalendarObjectMock: vi.fn(),
   fetchCalendarObjectsMock: vi.fn(),
   updateCalendarObjectMock: vi.fn(),
@@ -23,6 +27,8 @@ vi.mock("../../../src/env", () => ({
 vi.mock("tsdav", async (importOriginal) => ({
   ...await importOriginal<object>(),
   createDAVClient: vi.fn(() => ({
+    calendarMultiGet: calendarMultiGetMock,
+    calendarQuery: calendarQueryMock,
     createCalendarObject: createCalendarObjectMock,
     fetchCalendarObjects: fetchCalendarObjectsMock,
     updateCalendarObject: updateCalendarObjectMock,
@@ -43,6 +49,16 @@ vi.mock("@keeper.sh/calendar/digest-fetch", () => ({
   resolveAuthMethod: vi.fn(),
 }));
 
+const SIMPLE_EVENT = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:uid\nEND:VEVENT\nEND:VCALENDAR";
+
+const davRows = (objects: { href: string; data: string; etag?: string }[]) =>
+  objects.map(({ href, data, etag }) => ({
+    href,
+    ok: true,
+    props: { calendarData: data, ...(etag && { getetag: etag }) },
+    status: 200,
+  }));
+
 describe("caldav provider mutations", () => {
   const mockCredentials = {
     serverUrl: "https://dav.com",
@@ -56,9 +72,9 @@ describe("caldav provider mutations", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     createCalendarObjectMock.mockResolvedValue(new Response(null, { status: 201 }));
-    fetchCalendarObjectsMock.mockResolvedValue([
-      { url: "url", data: "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:uid\nEND:VEVENT\nEND:VCALENDAR" },
-    ]);
+    calendarMultiGetMock.mockResolvedValue(davRows([{ href: "/cal/uid.ics", data: SIMPLE_EVENT, etag: '"etag-1"' }]));
+    calendarQueryMock.mockResolvedValue([]);
+    fetchCalendarObjectsMock.mockResolvedValue([{ url: "url", data: SIMPLE_EVENT }]);
     updateCalendarObjectMock.mockResolvedValue(new Response(null, { status: 204 }));
     deleteCalendarObjectMock.mockResolvedValue(new Response(null, { status: 204 }));
   });
@@ -127,16 +143,13 @@ describe("caldav provider mutations", () => {
     });
 
     it("looks the event up by UID when it is not at the Keeper.sh object URL", async () => {
-      fetchCalendarObjectsMock
-        .mockRejectedValueOnce(new Error("404"))
-        .mockResolvedValueOnce([
-          { url: "https://dav.com/cal/server-assigned.ics", data: "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:uid\nEND:VEVENT\nEND:VCALENDAR" },
-        ]);
+      calendarMultiGetMock.mockRejectedValueOnce(new Error("404"));
+      calendarQueryMock.mockResolvedValueOnce(davRows([{ href: "/cal/server-assigned.ics", data: SIMPLE_EVENT }]));
 
       const result = await updateCalDAVEvent(mockCredentials, "uid", { title: "New" });
 
       expect(result.success).toBe(true);
-      expect(fetchCalendarObjectsMock.mock.calls[1]?.[0]?.filters).toBeDefined();
+      expect(calendarQueryMock.mock.calls[0]?.[0]?.filters).toBeDefined();
       expect(updateCalendarObjectMock.mock.calls[0]?.[0]?.calendarObject?.url).toBe(
         "https://dav.com/cal/server-assigned.ics",
       );
@@ -155,9 +168,9 @@ describe("caldav provider mutations", () => {
     });
 
     it("preserves the event's existing timezone when the update omits one", async () => {
-      fetchCalendarObjectsMock.mockResolvedValueOnce([
+      calendarMultiGetMock.mockResolvedValueOnce(davRows([
         {
-          url: "url",
+          href: "/cal/uid.ics",
           data: [
             "BEGIN:VCALENDAR",
             "VERSION:2.0",
@@ -171,7 +184,7 @@ describe("caldav provider mutations", () => {
             "END:VCALENDAR",
           ].join("\r\n"),
         },
-      ]);
+      ]));
 
       const result = await updateCalDAVEvent(mockCredentials, "uid", {
         startTime: "2026-06-18T10:45:00Z",
@@ -216,7 +229,7 @@ describe("caldav provider mutations", () => {
     });
 
     it("re-expresses the stored instants in the new timezone on the server", async () => {
-      fetchCalendarObjectsMock.mockResolvedValueOnce([{ url: "url", data: torontoEvent }]);
+      calendarMultiGetMock.mockResolvedValueOnce(davRows([{ href: "/cal/uid.ics", data: torontoEvent }]));
 
       const result = await updateCalDAVEvent(
         mockCredentials,
@@ -241,26 +254,25 @@ describe("caldav provider mutations", () => {
     it("deletes event", async () => {
       const result = await deleteCalDAVEvent(mockCredentials, "uid");
       expect(result.success).toBe(true);
-      expect(deleteCalendarObjectMock).toHaveBeenCalledWith({ calendarObject: { url: "url" } });
+      expect(deleteCalendarObjectMock).toHaveBeenCalledWith({
+        calendarObject: { url: "https://dav.com/cal/uid.ics", etag: '"etag-1"' },
+      });
     });
 
     it("deletes an event stored at a server-assigned href", async () => {
-      fetchCalendarObjectsMock
-        .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([
-          { url: "https://dav.com/cal/server-assigned.ics", data: "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:uid\nEND:VEVENT\nEND:VCALENDAR" },
-        ]);
+      calendarMultiGetMock.mockResolvedValueOnce([]);
+      calendarQueryMock.mockResolvedValueOnce(davRows([{ href: "/cal/server-assigned.ics", data: SIMPLE_EVENT }]));
 
       const result = await deleteCalDAVEvent(mockCredentials, "uid");
 
       expect(result.success).toBe(true);
-      expect(deleteCalendarObjectMock).toHaveBeenCalledWith({
-        calendarObject: { url: "https://dav.com/cal/server-assigned.ics" },
-      });
+      expect(deleteCalendarObjectMock.mock.calls[0]?.[0]?.calendarObject?.url).toBe(
+        "https://dav.com/cal/server-assigned.ics",
+      );
     });
 
     it("fails when no object on the server has the UID", async () => {
-      fetchCalendarObjectsMock.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+      calendarMultiGetMock.mockResolvedValueOnce([]);
 
       const result = await deleteCalDAVEvent(mockCredentials, "uid");
 
@@ -271,8 +283,8 @@ describe("caldav provider mutations", () => {
 
   describe("rsvpCalDAVEvent", () => {
     it("updates the master when no occurrence is requested and preserves calendar data", async () => {
-      fetchCalendarObjectsMock.mockResolvedValueOnce([{
-        url: "url",
+      calendarMultiGetMock.mockResolvedValueOnce(davRows([{
+        href: "/cal/uid.ics",
         data: [
           "BEGIN:VCALENDAR",
           "VERSION:2.0",
@@ -299,7 +311,7 @@ describe("caldav provider mutations", () => {
           "END:VEVENT",
           "END:VCALENDAR",
         ].join("\r\n"),
-      }]);
+      }]));
 
       const result = await rsvpCalDAVEvent(mockCredentials, "uid", null, "accepted", "test@example.com");
 
@@ -320,8 +332,8 @@ describe("caldav provider mutations", () => {
     });
 
     it("updates only the selected detached occurrence and preserves sibling VEVENTs", async () => {
-      fetchCalendarObjectsMock.mockResolvedValueOnce([{
-        url: "url",
+      calendarMultiGetMock.mockResolvedValueOnce(davRows([{
+        href: "/cal/uid.ics",
         data: [
           "BEGIN:VCALENDAR",
           "VERSION:2.0",
@@ -355,7 +367,7 @@ describe("caldav provider mutations", () => {
           "END:VEVENT",
           "END:VCALENDAR",
         ].join("\r\n"),
-      }]);
+      }]));
 
       const result = await rsvpCalDAVEvent(
         mockCredentials,
@@ -385,8 +397,8 @@ describe("caldav provider mutations", () => {
     });
 
     it("selects an all-day detached occurrence by its parsed occurrence identity", async () => {
-      fetchCalendarObjectsMock.mockResolvedValueOnce([{
-        url: "url",
+      calendarMultiGetMock.mockResolvedValueOnce(davRows([{
+        href: "/cal/uid.ics",
         data: [
           "BEGIN:VCALENDAR",
           "VERSION:2.0",
@@ -409,7 +421,7 @@ describe("caldav provider mutations", () => {
           "END:VEVENT",
           "END:VCALENDAR",
         ].join("\r\n"),
-      }]);
+      }]));
 
       const result = await rsvpCalDAVEvent(
         mockCredentials,
@@ -435,8 +447,8 @@ describe("caldav provider mutations", () => {
     });
 
     it("creates one detached RSVP override for an unmodified recurrence", async () => {
-      fetchCalendarObjectsMock.mockResolvedValueOnce([{
-        url: "url",
+      calendarMultiGetMock.mockResolvedValueOnce(davRows([{
+        href: "/cal/uid.ics",
         data: [
           "BEGIN:VCALENDAR",
           "VERSION:2.0",
@@ -461,7 +473,7 @@ describe("caldav provider mutations", () => {
           "END:VEVENT",
           "END:VCALENDAR",
         ].join("\r\n"),
-      }]);
+      }]));
 
       const result = await rsvpCalDAVEvent(
         mockCredentials,
