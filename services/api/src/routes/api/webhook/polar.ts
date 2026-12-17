@@ -1,6 +1,7 @@
-import { Polar } from "@polar-sh/sdk";
+import type { Polar } from "@polar-sh/sdk";
 import { ResourceNotFound } from "@polar-sh/sdk/models/errors/resourcenotfound";
 import { WebhookVerificationError, validateEvent } from "@polar-sh/sdk/webhooks";
+import { createPolarClient } from "@keeper.sh/auth";
 import type { Plan } from "@keeper.sh/data-schemas";
 import { ErrorResponse } from "@/utils/responses";
 import { widelog } from "@/utils/logging";
@@ -49,7 +50,7 @@ const buildPolarClient = (): Polar | null => {
   if (!env.POLAR_ACCESS_TOKEN || !env.POLAR_MODE) {
     return null;
   }
-  return new Polar({
+  return createPolarClient({
     accessToken: env.POLAR_ACCESS_TOKEN,
     server: env.POLAR_MODE,
   });
