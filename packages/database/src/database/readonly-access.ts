@@ -488,6 +488,7 @@ const READONLY_TABLES: Record<string, ReadonlyTable> = {
       "name",
       "updatedAt",
       "username",
+      "weekStartsOn",
     ],
     withheld: [],
   },

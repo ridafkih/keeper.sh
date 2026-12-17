@@ -45,6 +45,7 @@ import {
   startOfVisibleWeek,
   WEEK_VIEW_DAYS,
 } from "./calendar-helpers";
+import type { WeekStartsOn } from "./calendar-helpers";
 
 const GUTTER_WIDTH = 52;
 const HEADER_HEIGHT = 64;
@@ -172,9 +173,10 @@ interface WeekGridProps {
   eventsByDay: Map<number, DayEvents>;
   onCenterDayChange: (centerDay: Date) => void;
   toolbar: ReactNode;
+  weekStartsOn?: WeekStartsOn;
 }
 
-export function WeekGrid({ anchor, eventsByDay, onCenterDayChange, toolbar }: WeekGridProps) {
+export function WeekGrid({ anchor, eventsByDay, onCenterDayChange, toolbar, weekStartsOn = 0 }: WeekGridProps) {
   const today = useStartOfToday();
   const router = useRouter();
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -189,7 +191,7 @@ export function WeekGrid({ anchor, eventsByDay, onCenterDayChange, toolbar }: We
   const alignedWidthRef = useRef<number | null>(null);
 
   const [stripDays] = useState(() => {
-    const start = addDays(startOfVisibleWeek(anchor), -BUFFER_WEEKS * 7);
+    const start = addDays(startOfVisibleWeek(anchor, weekStartsOn), -BUFFER_WEEKS * 7);
     return Array.from({ length: (BUFFER_WEEKS * 2 + 1) * 7 }, (_, index) =>
       addDays(start, index),
     );
@@ -228,7 +230,7 @@ export function WeekGrid({ anchor, eventsByDay, onCenterDayChange, toolbar }: We
     (centerDay: Date, behavior: ScrollBehavior) => {
       const el = scrollerRef.current;
       if (!el) return;
-      const first = startOfVisibleWeek(centerDay);
+      const first = startOfVisibleWeek(centerDay, weekStartsOn);
       const index = Math.round((first.getTime() - stripDays[0].getTime()) / MS_PER_DAY);
       const clamped = Math.max(0, Math.min(index, stripDays.length - VISIBLE_COLUMNS));
       alignedCenterMsRef.current = centerDay.getTime();
@@ -386,7 +388,7 @@ export function WeekGrid({ anchor, eventsByDay, onCenterDayChange, toolbar }: We
     [],
   );
 
-  const visibleStart = startOfVisibleWeek(anchor);
+  const visibleStart = startOfVisibleWeek(anchor, weekStartsOn);
   let mostAllDay = 0;
   for (let index = 0; index < VISIBLE_COLUMNS; index++) {
     const allDayCount = eventsByDay.get(addDays(visibleStart, index).getTime())?.allDay.length ?? 0;

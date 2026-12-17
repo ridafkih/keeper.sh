@@ -8,15 +8,17 @@ import { database } from "@/context";
 
 interface AccountSettings {
   agentFeedbackEnabled: boolean;
+  weekStartsOn: number;
 }
 
 interface AccountSettingsStore {
   read: (userId: string) => Promise<AccountSettings | null>;
-  write: (userId: string, settings: AccountSettings) => Promise<AccountSettings | null>;
+  write: (userId: string, settings: Partial<AccountSettings>) => Promise<AccountSettings | null>;
 }
 
 const ACCOUNT_SETTINGS_COLUMNS = {
   agentFeedbackEnabled: userTable.agentFeedbackEnabled,
+  weekStartsOn: userTable.weekStartsOn,
 };
 
 const respondWithSettings = (settings: AccountSettings | null): Response => {
@@ -39,7 +41,15 @@ const handlePatchAccountSettings = async (
   if (!accountSettingsPatchBodySchema.allows(body)) {
     return ErrorResponse.badRequest("Invalid account settings.").toResponse();
   }
-  widelog.set("account_settings.agent_feedback_enabled", body.agentFeedbackEnabled);
+  if (Object.keys(body).length === 0) {
+    return ErrorResponse.badRequest("Invalid account settings.").toResponse();
+  }
+  if (body.agentFeedbackEnabled !== undefined) {
+    widelog.set("account_settings.agent_feedback_enabled", body.agentFeedbackEnabled);
+  }
+  if (body.weekStartsOn !== undefined) {
+    widelog.set("account_settings.week_starts_on", body.weekStartsOn);
+  }
   return respondWithSettings(await store.write(userId, body));
 };
 
