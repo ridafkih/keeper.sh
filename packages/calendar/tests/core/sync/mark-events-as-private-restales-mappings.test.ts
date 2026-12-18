@@ -3,6 +3,7 @@ import { computeSyncOperations } from "../../../src/core/sync/operations";
 import {
   createEditableEventContentSnapshot,
   createSyncEventContentHash,
+  fingerprintEditableEventContent,
   hashEditableEventContentSnapshot,
 } from "../../../src/core/events/content-hash";
 import type { EventMapping } from "../../../src/core/events/mappings";
@@ -62,7 +63,7 @@ const computeAfterFlip = (
   const remoteEvent: RemoteEvent = {
     deleteId: mapping.deleteIdentifier,
     editableAvailability: "busy",
-    editableContent: mirroredContent,
+    editableContent: fingerprintEditableEventContent(mirroredContent),
     editableContentHash: hashEditableEventContentSnapshot(mirroredContent),
     endTime: alreadySynced.endTime,
     isKeeperEvent: true,
