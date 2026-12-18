@@ -1,7 +1,7 @@
 import type { BunSQLDatabase } from "drizzle-orm/bun-sql";
 import type { IcsDuration, IcsExceptionDates, IcsRecurrenceRule } from "ts-ics";
 import type { EventConference } from "./events/conference";
-import type { EditableEventContentSnapshot } from "./events/content-hash";
+import type { EditableEventContentFingerprint } from "./events/content-hash";
 import type { RefreshLockStore } from "./oauth/refresh-coordinator";
 
 type AuthType = "oauth" | "caldav" | "none";
@@ -167,7 +167,7 @@ interface RemoteEvent {
   startTime: Date;
   endTime: Date;
   isKeeperEvent: boolean;
-  editableContent?: EditableEventContentSnapshot;
+  editableContent?: EditableEventContentFingerprint;
   editableContentHash?: string;
   editableAvailability?: EventAvailability;
   supportedAvailabilities?: EventAvailability[];

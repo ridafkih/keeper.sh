@@ -41,6 +41,7 @@ import { normalizeGoogleEvent } from "./normalize-event";
 import { serializeGoogleEvent } from "./serialize-event";
 import {
   createEditableEventContentSnapshot,
+  fingerprintEditableEventContent,
   hashEditableEventContentSnapshot,
 } from "../../../core/events/content-hash";
 import { comparePushEchoObservations } from "../../../core/events/push-echo";
@@ -124,7 +125,7 @@ const toGoogleRemoteEvent = (event: GoogleEvent): RemoteEvent | null => {
   return {
     deleteId: event.id ?? event.iCalUID,
     editableAvailability: parseGoogleAvailability(event),
-    editableContent: observation.content,
+    editableContent: fingerprintEditableEventContent(observation.content),
     editableContentHash: hashEditableEventContentSnapshot(observation.content),
     endTime: observation.endTime,
     isKeeperEvent: true,

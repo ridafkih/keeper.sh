@@ -3,6 +3,7 @@ import { computeSyncOperations } from "../../../src/core/sync/operations";
 import {
   createEditableEventContentSnapshot,
   createSyncEventContentHash,
+  fingerprintEditableEventContent,
   hashEditableEventContentSnapshot,
 } from "../../../src/core/events/content-hash";
 import type { EventMapping } from "../../../src/core/events/mappings";
@@ -61,7 +62,7 @@ const computeAgainstRewrittenRemote = (
   const remoteEvent: RemoteEvent = {
     deleteId: mapping.deleteIdentifier,
     editableAvailability: "busy",
-    editableContent: rewrittenContent,
+    editableContent: fingerprintEditableEventContent(rewrittenContent),
     editableContentHash: hashEditableEventContentSnapshot(rewrittenContent),
     endTime: event.endTime,
     isKeeperEvent: true,
