@@ -1,4 +1,5 @@
 import { KEEPER_EVENT_SUFFIX } from "@keeper.sh/constants";
+import { DEFAULT_FEED_SETTINGS } from "@keeper.sh/data-schemas";
 import {
   resolveIsAllDayEvent,
   resolveRepresentableTimeRange,
@@ -92,10 +93,15 @@ const resolveEventSummary = (event: CalendarEvent, settings: FeedSettings): stri
     template = event.title || settings.customEventName;
   }
 
-  return resolveTemplate(template, {
+  const summary = resolveTemplate(template, {
     event_name: event.title || "Untitled",
     calendar_name: event.calendarName,
   });
+
+  if (!summary.trim()) {
+    return DEFAULT_FEED_SETTINGS.customEventName;
+  }
+  return summary;
 };
 
 const buildTransparency = (
