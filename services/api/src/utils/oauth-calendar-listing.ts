@@ -34,6 +34,8 @@ interface NormalizedCalendar {
   id: string;
   summary: string;
   primary?: boolean;
+  isOwned?: boolean;
+  ownerName?: string;
 }
 
 interface ResolvedAccess {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { listUserCalendars } from "../../../../../src/providers/outlook/source/utils/list-calendars";
+import { isOwnedCalendar, listUserCalendars } from "../../../../../src/providers/outlook/source/utils/list-calendars";
 
 const originalFetch = globalThis.fetch;
 
@@ -179,5 +179,20 @@ describe("listUserCalendars on a Graph error", () => {
       providerErrorCode: null,
       status: 503,
     });
+  });
+});
+
+describe("isOwnedCalendar", () => {
+  const identity = { ownerEmail: "me@example.com", providerAccountId: "00037FFE12345678" };
+
+  it("owns calendars under the stored email or the synthetic outlook.com address", () => {
+    expect(isOwnedCalendar({ id: "a", name: "A", owner: { address: "ME@example.com" } }, identity)).toBe(true);
+    expect(isOwnedCalendar({ id: "b", name: "B", owner: { address: "outlook_00037ffe12345678@outlook.com" } }, identity)).toBe(true);
+    expect(isOwnedCalendar({ id: "c", name: "C" }, identity)).toBe(true);
+  });
+
+  it("does not own group or other people's calendars", () => {
+    expect(isOwnedCalendar({ id: "a", name: "A", owner: { address: "YourFamily_1234@groups.outlook.com" } }, identity)).toBe(false);
+    expect(isOwnedCalendar({ id: "b", name: "B", owner: { address: "colleague@example.com" } }, identity)).toBe(false);
   });
 });

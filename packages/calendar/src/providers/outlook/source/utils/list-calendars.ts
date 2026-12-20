@@ -145,16 +145,21 @@ const fetchCalendarPage = async (
 /**
  * /me/calendars also returns calendars a colleague has shared or delegated to the account,
  * alongside the account's own. Graph reports each calendar's owner, so anything owned by a
- * different mailbox is excluded here rather than being imported as if it were the connected
+ * different mailbox is excluded on import rather than being imported as if it were the connected
  * account's own calendar. A calendar with no owner info at all is kept (some tenants omit it
  * for the account's own default calendar). A personal Microsoft account signed in with a
  * non-Microsoft address reports its own calendars as owned by outlook_<PUID>@outlook.com,
  * where the PUID is the provider account id, so that address counts as the owner too.
  */
+interface CalendarOwnerIdentity {
+  ownerEmail: string;
+  providerAccountId?: string | null;
+}
+
 const toSyntheticOwnerAddress = (providerAccountId: string): string =>
   `outlook_${providerAccountId}@outlook.com`;
 
-const getOwnerAddresses = (ownerEmail: string, providerAccountId?: string | null): Set<string> => {
+const getOwnerAddresses = ({ ownerEmail, providerAccountId }: CalendarOwnerIdentity): Set<string> => {
   const addresses = [ownerEmail];
   if (providerAccountId) {
     addresses.push(toSyntheticOwnerAddress(providerAccountId));
@@ -162,15 +167,15 @@ const getOwnerAddresses = (ownerEmail: string, providerAccountId?: string | null
   return new Set(addresses.map((address) => address.toLowerCase()));
 };
 
-const belongsToOwner = (
+const isOwnedCalendar = (
   calendar: OutlookCalendarListEntry,
-  ownerAddresses: Set<string>,
+  identity: CalendarOwnerIdentity,
 ): boolean => {
   const address = calendar.owner?.address;
   if (!address) {
     return true;
   }
-  return ownerAddresses.has(address.toLowerCase());
+  return getOwnerAddresses(identity).has(address.toLowerCase());
 };
 
 interface ListUserCalendarsOptions {
@@ -198,8 +203,8 @@ const listUserCalendars = async (
     return calendars;
   }
 
-  const ownerAddresses = getOwnerAddresses(ownerEmail, providerAccountId);
-  return calendars.filter((calendar) => belongsToOwner(calendar, ownerAddresses));
+  return calendars.filter((calendar) =>
+    isOwnedCalendar(calendar, { ownerEmail, providerAccountId }));
 };
 
-export { listUserCalendars, CalendarListError };
+export { listUserCalendars, isOwnedCalendar, CalendarListError };
