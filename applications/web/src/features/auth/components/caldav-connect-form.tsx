@@ -41,7 +41,8 @@ const PROVIDER_CONFIGS: Record<CalDAVProvider, ProviderConfig> = {
     usernamePlaceholder: "Apple ID",
     usernameInputType: "email",
     passwordPlaceholder: "App-Specific Password",
-    credentialsFailure: "Apple needs an app-specific password here, not your Apple password.",
+    credentialsFailure:
+      "Incorrect app-specific password. This is not meant to be your Apple ID password. You must generate an app-specific password to connect.",
   },
   caldav: {
     serverUrl: "",
