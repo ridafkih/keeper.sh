@@ -15,7 +15,7 @@ import {
   createOAuthSourceCredential,
   discardUnusedOAuthSourceCredential,
 } from "@/utils/oauth-source-credentials";
-import { importOAuthAccountCalendars } from "@/utils/oauth-sources";
+import { importOAuthAccountCalendars, OAuthSourceLimitError } from "@/utils/oauth-sources";
 import { noteUserMilestone } from "@/utils/user-milestones";
 import { resolveProviderFailureReason } from "@/utils/oauth-callback-failure";
 import { baseUrl } from "@/context";
@@ -215,6 +215,11 @@ const GET = withWideEvent(async ({ request, params }) => {
     if (error instanceof OAuthError) {
       widelog.errorFields(error, { slug: "oauth-callback-failed" });
       return redirectAsFailure(stage, error.redirectUrl);
+    }
+
+    if (error instanceof OAuthSourceLimitError) {
+      widelog.errorFields(error, { slug: "account-limit-reached" });
+      return redirectAsFailure(stage, buildErrorUrl("account-limit"));
     }
 
     const providerErrorCode = readProviderErrorCode(error);

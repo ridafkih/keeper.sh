@@ -4,6 +4,7 @@ import {
   describeCalendarImportFailure,
   describeIcsFeedFailure,
   describeOAuthConnectFailure,
+  isAccountLimitFailure,
   isAdminApprovalFailure,
 } from "../../src/lib/connect-failures";
 
@@ -22,6 +23,12 @@ describe("describeOAuthConnectFailure", () => {
     );
   });
 
+  it("says the free plan's account limit was reached", () => {
+    expect(describeOAuthConnectFailure("account-limit")).toBe(
+      "The free plan includes 2 calendar accounts. Upgrade to Pro to connect more.",
+    );
+  });
+
   it("falls back to a plain retry for an unrecognised reason", () => {
     expect(describeOAuthConnectFailure("something-else")).toBe(
       "Your calendar couldn't be connected. Try again.",
@@ -37,6 +44,17 @@ describe("isAdminApprovalFailure", () => {
   it("leaves every other failure to the plain message", () => {
     expect(isAdminApprovalFailure("access-declined")).toBe(false);
     expect(isAdminApprovalFailure(undefined)).toBe(false);
+  });
+});
+
+describe("isAccountLimitFailure", () => {
+  it("recognises the free plan's account limit", () => {
+    expect(isAccountLimitFailure("account-limit")).toBe(true);
+  });
+
+  it("leaves every other failure to the plain message", () => {
+    expect(isAccountLimitFailure("unknown")).toBe(false);
+    expect(isAccountLimitFailure(undefined)).toBe(false);
   });
 });
 
