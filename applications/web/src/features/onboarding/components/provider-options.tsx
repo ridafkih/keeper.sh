@@ -7,6 +7,8 @@ import {
   NavigationMenuItemTrailing,
 } from "@/components/ui/composites/navigation-menu/navigation-menu-items";
 import { ProviderIcon } from "@/components/ui/primitives/provider-icon";
+import { PremiumGate } from "@/components/ui/primitives/menu-hint";
+import { useEntitlements, canAddMore } from "@/hooks/use-entitlements";
 import { track, ANALYTICS_EVENTS } from "@/lib/analytics";
 
 const COMMON_PROVIDERS = [
@@ -26,16 +28,18 @@ function resolveOtherProvidersLabel(includeCalendarLinks: boolean): string {
 }
 
 export function ProviderOptions({ step, includeCalendarLinks = true }: ProviderOptionsProps) {
+  const { data: entitlements } = useEntitlements();
+  const atLimit = !canAddMore(entitlements?.accounts);
   const choose = (provider: string) => {
     track(ANALYTICS_EVENTS.onboarding_provider_chosen, { onboarding_step: step, provider_name: provider });
   };
 
   return (
-    <>
+    <PremiumGate limit="accounts" locked={atLimit} hint="The free plan includes 2 calendar accounts.">
       <NavigationMenu>
         {COMMON_PROVIDERS.map(({ label, path, provider }) => (
           <div key={provider} onClickCapture={() => choose(provider)}>
-            <NavigationMenuLinkItem to={path}>
+            <NavigationMenuLinkItem to={path} disabled={atLimit}>
               <NavigationMenuItemIcon>
                 <ProviderIcon provider={provider} />
               </NavigationMenuItemIcon>
@@ -47,7 +51,7 @@ export function ProviderOptions({ step, includeCalendarLinks = true }: ProviderO
       </NavigationMenu>
       <NavigationMenu>
         <div onClickCapture={() => choose("other")}>
-          <NavigationMenuLinkItem to="/dashboard/connect">
+          <NavigationMenuLinkItem to="/dashboard/connect" disabled={atLimit}>
             <NavigationMenuItemIcon>
               <MoreHorizontal size={15} />
             </NavigationMenuItemIcon>
@@ -56,6 +60,6 @@ export function ProviderOptions({ step, includeCalendarLinks = true }: ProviderO
           </NavigationMenuLinkItem>
         </div>
       </NavigationMenu>
-    </>
+    </PremiumGate>
   );
 }
