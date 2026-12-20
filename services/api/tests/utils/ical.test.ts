@@ -10,6 +10,9 @@ const resolveTemplate = (template: string, variables: Record<string, string>): s
 const occurrences = (haystack: string, needle: string): number =>
   haystack.split(needle).length - 1;
 
+const summaryLines = (ics: string): string[] =>
+  ics.split("\r\n").filter((line) => line.startsWith("SUMMARY"));
+
 interface SummaryEvent {
   title: string | null;
   calendarName: string;
@@ -226,6 +229,31 @@ describe("resolveEventSummary", () => {
       { includeEventName: false, customEventName: "{{event_name}}" },
     );
     expect(result).toBe("Untitled");
+  });
+});
+
+describe("feed event summary", () => {
+  it("titles events Busy when the custom event name is blank", () => {
+    for (const customEventName of ["", "   "]) {
+      const ics = formatEventsAsIcal([makeEvent()], { ...DEFAULT_SETTINGS, customEventName });
+      expect(summaryLines(ics)).toEqual(["SUMMARY:Busy"]);
+    }
+  });
+
+  it("titles an untitled event Busy when names are shown and the custom event name is blank", () => {
+    const ics = formatEventsAsIcal(
+      [makeEvent({ title: null })],
+      { ...DEFAULT_SETTINGS, includeEventName: true, customEventName: "" },
+    );
+    expect(summaryLines(ics)).toEqual(["SUMMARY:Busy"]);
+  });
+
+  it("keeps a custom event name that is not blank", () => {
+    const ics = formatEventsAsIcal(
+      [makeEvent()],
+      { ...DEFAULT_SETTINGS, customEventName: "{{calendar_name}}" },
+    );
+    expect(summaryLines(ics)).toEqual(["SUMMARY:Work"]);
   });
 });
 
