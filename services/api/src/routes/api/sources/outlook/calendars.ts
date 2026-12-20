@@ -15,8 +15,11 @@ const GET = withWideEvent(
     return listOAuthCalendars(request, userId, {
       isCalendarListError: (error): error is CalendarListError =>
         error instanceof CalendarListError,
-      listCalendars: async (accessToken, ownerEmail) => {
-        const calendars = await listUserCalendars(accessToken, { ownerEmail });
+      listCalendars: async (accessToken, owner) => {
+        const calendars = await listUserCalendars(accessToken, {
+          ownerEmail: owner.email,
+          providerAccountId: owner.providerAccountId,
+        });
         return calendars.map(({ id, name, isDefaultCalendar }) => ({
           id,
           primary: Boolean(isDefaultCalendar),

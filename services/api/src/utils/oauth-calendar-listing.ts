@@ -13,6 +13,7 @@ import {
   getOAuthDestinationCredentials,
   getOAuthSourceCredentials,
 } from "./oauth-sources";
+import type { CalendarOwner } from "./oauth-sources";
 import { oauthCalendarListingQuerySchema } from "./request-query";
 
 interface CredentialsWithExpiry {
@@ -37,12 +38,12 @@ interface NormalizedCalendar {
 
 interface ResolvedAccess {
   accessToken: string;
-  ownerEmail: string | null;
+  owner: CalendarOwner;
 }
 
 interface OAuthCalendarListingOptions {
   provider: string;
-  listCalendars: (accessToken: string, ownerEmail: string | null) => Promise<NormalizedCalendar[]>;
+  listCalendars: (accessToken: string, owner: CalendarOwner) => Promise<NormalizedCalendar[]>;
   refreshDestinationAccessToken: (
     destinationId: string,
     refreshToken: string,
@@ -98,7 +99,10 @@ const resolveAccessToken = async (
       credentials,
       options.refreshSourceAccessToken,
     );
-    return { accessToken, ownerEmail: credentials.email };
+    return {
+      accessToken,
+      owner: { email: credentials.email, providerAccountId: credentials.providerAccountId },
+    };
   }
 
   if (destinationId) {
@@ -112,7 +116,10 @@ const resolveAccessToken = async (
       credentials,
       options.refreshDestinationAccessToken,
     );
-    return { accessToken, ownerEmail: credentials.email };
+    return {
+      accessToken,
+      owner: { email: credentials.email, providerAccountId: credentials.providerAccountId },
+    };
   }
 
   throw new Error("Either credentialId or destinationId is required");
@@ -213,7 +220,7 @@ const listOAuthCalendars = async (
   }
 
   try {
-    const { accessToken, ownerEmail } = await resolveAccessToken(
+    const { accessToken, owner } = await resolveAccessToken(
       userId,
       credentialId,
       destinationId,
@@ -221,7 +228,7 @@ const listOAuthCalendars = async (
     );
 
     try {
-      const calendars = await options.listCalendars(accessToken, ownerEmail);
+      const calendars = await options.listCalendars(accessToken, owner);
       return Response.json({ calendars });
     } catch (listError) {
       if (options.isCalendarListError(listError) && listError.authRequired) {
