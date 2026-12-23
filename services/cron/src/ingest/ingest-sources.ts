@@ -1626,9 +1626,10 @@ const ingestCalDAVSources = async (
             widelog.set("outcome", "error");
 
             if (shouldTreatAsProviderAuthFailure(error)) {
-              widelog.errorFields(error, { slug: "provider-auth-failed", retriable: false, requiresReauth: true });
+              // Healthy CalDAV accounts answer 401 now and then, so it only backs the calendar off.
+              widelog.errorFields(error, { slug: "provider-auth-failed", retriable: true });
 
-              return await createRequestRejectedIngestionResult(lane, source);
+              return createSkippedIngestionResult(source.userId, { kind: "request-rejected" });
             }
 
             const missingCalendarFailure = resolveMissingCalendarFailure(error);

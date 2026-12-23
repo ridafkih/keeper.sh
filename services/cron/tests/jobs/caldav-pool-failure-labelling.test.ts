@@ -239,13 +239,13 @@ describe("caldav ingest labelling of our own pool failures", () => {
     expect(sourceEvent().values["db.error_sqlstate"]).toBe("28P01");
   });
 
-  it("still marks a genuine caldav 401 as a provider auth failure", async () => {
+  it("still labels a genuine caldav 401 as a provider auth failure without demanding re-authentication", async () => {
     await runTick(() => {
       throw Object.assign(new Error("CalDAV request failed"), { status: 401 });
     });
 
     expect(sourceEvent().fields.slug).toBe("provider-auth-failed");
-    expect(updates.some((values) => values.needsReauthentication === true)).toBe(true);
+    expect(updates.some((values) => values.needsReauthentication === true)).toBe(false);
   });
 
   it("leaves no re-authentication demand behind once the pool recovers", async () => {

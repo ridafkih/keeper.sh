@@ -224,16 +224,18 @@ describe("one account whose calendars disagree about its credentials", () => {
     expect(accountNeedsReauthentication).toBe(false);
   });
 
-  it("demands re-authentication once every calendar of the account is rejected", async () => {
+  it("does not demand re-authentication when every calendar of the account is rejected", async () => {
     credentialsRejectedForEveryCalendar = true;
 
     await runTick();
+    await runTick();
 
-    expect(accountNeedsReauthentication).toBe(true);
+    expect(accountNeedsReauthentication).toBe(false);
   });
 
   it("clears the demand again as soon as one calendar of the account authenticates", async () => {
     credentialsRejectedForEveryCalendar = true;
+    accountNeedsReauthentication = true;
     await runTick();
     expect(accountNeedsReauthentication).toBe(true);
 
@@ -243,11 +245,8 @@ describe("one account whose calendars disagree about its credentials", () => {
     expect(accountNeedsReauthentication).toBe(false);
   });
 
-  it("stops rewriting the demand once it has settled", async () => {
+  it("never writes the demand while every calendar stays rejected", async () => {
     credentialsRejectedForEveryCalendar = true;
-    await runTick();
-    expect(flagWrites).toEqual([true]);
-    flagWrites.length = 0;
 
     for (let tick = 0; tick < 3; tick += 1) {
       await runTick();
