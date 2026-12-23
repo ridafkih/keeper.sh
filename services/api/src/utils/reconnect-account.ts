@@ -61,6 +61,22 @@ const getCalDAVReconnectTarget = async (
   };
 };
 
+const storeCalDAVPassword = async (
+  client: Pick<KeeperDatabase, "update">,
+  target: Pick<CalDAVReconnectTarget, "accountId" | "credentialId">,
+  credential: { authMethod: string; encryptedPassword: string },
+): Promise<void> => {
+  await client
+    .update(caldavCredentialsTable)
+    .set(credential)
+    .where(eq(caldavCredentialsTable.id, target.credentialId));
+
+  await client
+    .update(calendarAccountsTable)
+    .set({ needsReauthentication: false, reauthenticationSource: null })
+    .where(eq(calendarAccountsTable.id, target.accountId));
+};
+
 const applyCalDAVReconnect = async (
   database: KeeperDatabase,
   target: CalDAVReconnectTarget,
@@ -77,18 +93,9 @@ const applyCalDAVReconnect = async (
 
   const encryptedPassword = encryptPassword(password, encryptionKey);
 
-  await database.transaction(async (transaction) => {
-    await transaction
-      .update(caldavCredentialsTable)
-      .set({ authMethod, encryptedPassword })
-      .where(eq(caldavCredentialsTable.id, target.credentialId));
-
-    await transaction
-      .update(calendarAccountsTable)
-      .set({ needsReauthentication: false, reauthenticationSource: null })
-      .where(eq(calendarAccountsTable.id, target.accountId));
-  });
+  await database.transaction((transaction) =>
+    storeCalDAVPassword(transaction, target, { authMethod, encryptedPassword }));
 };
 
-export { applyCalDAVReconnect, getCalDAVReconnectTarget, ReconnectNotSupportedError };
+export { applyCalDAVReconnect, getCalDAVReconnectTarget, ReconnectNotSupportedError, storeCalDAVPassword };
 export type { CalDAVReconnectTarget };

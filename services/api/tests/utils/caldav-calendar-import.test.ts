@@ -17,12 +17,14 @@ interface FakeStore {
   calendars: ConnectedCalDAVCalendar[];
   reusableAccountId: string | null;
   locks: number;
+  passwordReplacedFor: string[];
 }
 
 const createStore = (overrides: Partial<FakeStore> = {}): FakeStore => ({
   accounts: [],
   calendars: [],
   locks: 0,
+  passwordReplacedFor: [],
   reusableAccountId: null,
   ...overrides,
 });
@@ -53,6 +55,10 @@ const createDependencies = (
       },
       lockUserAccounts: () => {
         store.locks += 1;
+        return Promise.resolve();
+      },
+      replaceAccountPassword: (accountId) => {
+        store.passwordReplacedFor.push(accountId);
         return Promise.resolve();
       },
     }),
@@ -100,6 +106,29 @@ describe("importCalDAVCalendarsWithDependencies", () => {
     expect(result.calendars.every(({ status }) => status === "already_connected")).toBe(true);
     expect(store.accounts).toHaveLength(2);
     expect(store.calendars).toHaveLength(2);
+  });
+
+  it("stores the new password when an account that is already connected is added again", async () => {
+    const store = createStore({
+      accounts: ["account-1"],
+      calendars: [{ ...WORK, accountId: "account-1", id: "calendar-1" }],
+      reusableAccountId: "account-1",
+    });
+
+    await importCalDAVCalendarsWithDependencies([WORK], createDependencies(store));
+
+    expect(store.passwordReplacedFor).toEqual(["account-1"]);
+  });
+
+  it("leaves the password alone when a different login holds the calendar", async () => {
+    const store = createStore({
+      accounts: ["account-1"],
+      calendars: [{ ...WORK, accountId: "account-1", id: "calendar-1" }],
+    });
+
+    await importCalDAVCalendarsWithDependencies([WORK], createDependencies(store));
+
+    expect(store.passwordReplacedFor).toEqual([]);
   });
 
   it("reports a calendar another account of the user already holds as connected instead of copying it", async () => {

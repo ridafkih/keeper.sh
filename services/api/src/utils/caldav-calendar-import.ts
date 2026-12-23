@@ -41,6 +41,7 @@ interface CalDAVImportResult {
 
 interface CalDAVImportTransaction {
   lockUserAccounts: () => Promise<void>;
+  replaceAccountPassword: (accountId: string) => Promise<void>;
   findHeldCalendars: () => Promise<ConnectedCalDAVCalendar[]>;
   findReusableAccountId: () => Promise<string | null>;
   countAccounts: () => Promise<number>;
@@ -121,6 +122,9 @@ const importCalDAVCalendarsWithDependencies = (
 
     const selection = uniqueByCalendarKey(requestedCalendars);
     const reusableAccountId = await transaction.findReusableAccountId();
+    if (reusableAccountId) {
+      await transaction.replaceAccountPassword(reusableAccountId);
+    }
     const held = toCalendarsByKey(await transaction.findHeldCalendars());
     const missing = selection.filter(
       ({ calendarUrl }) => !held.has(normalizeCalDAVCalendarKey(calendarUrl)),
