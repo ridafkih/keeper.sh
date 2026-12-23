@@ -99,6 +99,11 @@ const getSession = async (request: Request): Promise<Session | null> => {
   return session;
 };
 
+const readSessionUserId = async (request: Request): Promise<string | null> => {
+  const session = await getSession(request);
+  return session?.user?.id ?? null;
+};
+
 const withWideEvent =
   (handler: RouteCallback): RouteHandler =>
   (request, params, routePattern) =>
@@ -260,5 +265,5 @@ const withV1Auth =
     return handler({ params, request, userId: session.user.id });
   };
 
-export { resolveOutcome, withAuth, withV1Auth, withWideEvent };
+export { readSessionUserId, resolveOutcome, withAuth, withV1Auth, withWideEvent };
 export type { AuthenticatedRouteCallback, RouteHandler };
