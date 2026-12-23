@@ -41,6 +41,7 @@ import { normalizeGoogleEvent } from "./normalize-event";
 import { serializeGoogleEvent } from "./serialize-event";
 import {
   createEditableEventContentSnapshot,
+  fingerprintEditableEventContent,
   hashEditableEventContentSnapshot,
 } from "../../../core/events/content-hash";
 import { comparePushEchoObservations } from "../../../core/events/push-echo";
@@ -81,6 +82,8 @@ const createFailedSubResponseResult = (response: BatchSubResponse): PushResult &
   }
   return result;
 };
+
+const GOOGLE_REMOTE_EVENT_LIST_FIELDS = "items(id,iCalUID,start,end,summary,description,location,transparency),nextPageToken";
 
 const parseGoogleAvailability = (
   resource: GoogleEvent,
@@ -124,7 +127,7 @@ const toGoogleRemoteEvent = (event: GoogleEvent): RemoteEvent | null => {
   return {
     deleteId: event.id ?? event.iCalUID,
     editableAvailability: parseGoogleAvailability(event),
-    editableContent: observation.content,
+    editableContent: fingerprintEditableEventContent(observation.content),
     editableContentHash: hashEditableEventContentSnapshot(observation.content),
     endTime: observation.endTime,
     isKeeperEvent: true,
@@ -534,6 +537,7 @@ const createGoogleSyncProvider = (config: GoogleSyncProviderConfig) => {
     url.searchParams.set("maxResults", String(GOOGLE_CALENDAR_MAX_RESULTS));
     url.searchParams.set("timeMin", options.timeMin.toISOString());
     url.searchParams.set("timeMax", options.timeMax.toISOString());
+    url.searchParams.set("fields", GOOGLE_REMOTE_EVENT_LIST_FIELDS);
     if (pageToken) {
       url.searchParams.set("pageToken", pageToken);
     }

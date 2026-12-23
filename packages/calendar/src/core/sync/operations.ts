@@ -9,7 +9,9 @@ import {
   createEditableEventContentHash,
   createEditableEventContentSnapshot,
   createSyncEventContentHash,
+  fingerprintEditableEventContent,
 } from "../events/content-hash";
+import type { EditableTextFingerprint } from "../events/content-hash";
 import { overlapsTimeWindow } from "../events/time-range";
 import type { SyncWindow } from "./sync-range";
 
@@ -277,12 +279,15 @@ const matchRemoteEventsToMappings = (
   return matches;
 };
 
+const isSameText = (local: EditableTextFingerprint, remote: EditableTextFingerprint): boolean =>
+  local.hash === remote.hash && local.length === remote.length;
+
 const divergedContentLengths = (
   field: "description" | "location" | "summary",
-  local: string,
-  remote: string,
+  local: EditableTextFingerprint,
+  remote: EditableTextFingerprint,
 ): RemoteContentFieldChanges["lengths"] => {
-  if (local === remote) {
+  if (isSameText(local, remote)) {
     return {};
   }
   return { [field]: { local: local.length, remote: remote.length } };
@@ -311,18 +316,20 @@ const getRemoteStateChanges = (
     && remoteEvent.editableContentHash !== expectedRemoteContentHash;
   let contentFields: RemoteContentFieldChanges | null = null;
   if (remoteContentChanged && remoteEvent.editableContent) {
-    const localContent = createEditableEventContentSnapshot(localEvent);
+    const localContent = fingerprintEditableEventContent(
+      createEditableEventContentSnapshot(localEvent),
+    );
     const remoteContent = remoteEvent.editableContent;
     contentFields = {
       allDay: remoteContent.isAllDay !== localContent.isAllDay,
-      description: remoteContent.description !== localContent.description,
+      description: !isSameText(localContent.description, remoteContent.description),
       lengths: {
         ...divergedContentLengths("description", localContent.description, remoteContent.description),
         ...divergedContentLengths("location", localContent.location, remoteContent.location),
         ...divergedContentLengths("summary", localContent.summary, remoteContent.summary),
       },
-      location: remoteContent.location !== localContent.location,
-      summary: remoteContent.summary !== localContent.summary,
+      location: !isSameText(localContent.location, remoteContent.location),
+      summary: !isSameText(localContent.summary, remoteContent.summary),
     };
   }
   const expectedRemoteAvailability = mapping.remoteAvailability

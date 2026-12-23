@@ -107,10 +107,53 @@ const hashEditableEventContentSnapshot = (snapshot: EditableEventContentSnapshot
 const createEditableEventContentHash = (event: SyncableEventContent): string =>
   hashEditableEventContentSnapshot(createEditableEventContentSnapshot(event));
 
+interface EditableTextFingerprint {
+  hash: number | bigint;
+  length: number;
+}
+
+interface EditableEventContentFingerprint {
+  description: EditableTextFingerprint;
+  isAllDay: boolean;
+  location: EditableTextFingerprint;
+  summary: EditableTextFingerprint;
+}
+
+const fingerprintEditableText = (value: string): EditableTextFingerprint => ({
+  hash: Bun.hash(value),
+  length: value.length,
+});
+
+const fingerprintEditableEventContent = (
+  snapshot: EditableEventContentSnapshot,
+): EditableEventContentFingerprint => ({
+  description: fingerprintEditableText(snapshot.description),
+  isAllDay: snapshot.isAllDay,
+  location: fingerprintEditableText(snapshot.location),
+  summary: fingerprintEditableText(snapshot.summary),
+});
+
+const observeEditableEventContent = (
+  event: SyncableEventContent,
+): { editableContent: EditableEventContentFingerprint; editableContentHash: string } => {
+  const snapshot = createEditableEventContentSnapshot(event);
+  return {
+    editableContent: fingerprintEditableEventContent(snapshot),
+    editableContentHash: hashEditableEventContentSnapshot(snapshot),
+  };
+};
+
 export {
   createEditableEventContentHash,
   createEditableEventContentSnapshot,
   createSyncEventContentHash,
+  fingerprintEditableEventContent,
   hashEditableEventContentSnapshot,
+  observeEditableEventContent,
 };
-export type { EditableEventContentSnapshot, SyncableEventContent };
+export type {
+  EditableEventContentFingerprint,
+  EditableEventContentSnapshot,
+  EditableTextFingerprint,
+  SyncableEventContent,
+};

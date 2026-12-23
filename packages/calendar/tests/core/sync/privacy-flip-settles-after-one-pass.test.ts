@@ -3,6 +3,7 @@ import { computeSyncOperations } from "../../../src/core/sync/operations";
 import {
   createEditableEventContentSnapshot,
   createSyncEventContentHash,
+  fingerprintEditableEventContent,
   hashEditableEventContentSnapshot,
 } from "../../../src/core/events/content-hash";
 import { generateDeterministicEventUid } from "../../../src/core/events/identity";
@@ -61,7 +62,7 @@ const writeRemoteEvent = (
   return {
     deleteId,
     editableAvailability: event.availability ?? "busy",
-    editableContent,
+    editableContent: fingerprintEditableEventContent(editableContent),
     editableContentHash: hashEditableEventContentSnapshot(editableContent),
     endTime: event.endTime,
     isKeeperEvent: true,
