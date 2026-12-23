@@ -8,6 +8,7 @@ import {
 import type { MaterializedSyncableEvent, SyncableEvent } from "@keeper.sh/calendar";
 
 import type { KeeperEvent, KeeperEventFilters } from "@/types";
+import { feedOrigin } from "@/utils/source-url";
 import { overlapsViewerReadWindow } from "./viewer-read-window";
 
 const API_OCCURRENCE_PREFIX = "occurrence";
@@ -264,7 +265,7 @@ const toKeeperEvent = (
   calendarId: event.calendarId,
   calendarName: source.name,
   calendarProvider: source.provider,
-  calendarUrl: source.url,
+  calendarUrl: feedOrigin(source.url),
   description: event.description,
   endTime: event.endTime.toISOString(),
   eventStateId: event.eventStateId,

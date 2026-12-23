@@ -3,6 +3,7 @@ import { CalendarFetchError } from "@keeper.sh/calendar/ics";
 import type { CalendarFetchFailureReason } from "@keeper.sh/calendar/ics";
 import { UrlSafetyError } from "@keeper.sh/calendar/safe-fetch";
 import type { IcsFeedFailureReason } from "@keeper.sh/data-schemas";
+import { feedOrigin } from "./source-url";
 import type { BackgroundJobFields } from "./background-task";
 
 interface SourceReference {
@@ -160,7 +161,7 @@ const runCreateSource = async <TSource extends SourceReference>(
   await assertAccountCanBeAdded(input.userId, dependencies);
 
   const accountId = await dependencies.createCalendarAccount({
-    displayName: input.url,
+    displayName: feedOrigin(input.url) ?? "ICS Feed",
     userId: input.userId,
   });
   if (!accountId) {

@@ -1,11 +1,6 @@
 import { getProvider } from "@keeper.sh/calendar";
-
-interface AccountDisplayInput {
-  displayName: string | null;
-  email: string | null;
-  accountIdentifier: string | null;
-  provider: string;
-}
+import { redactFeedAccount } from "@/utils/source-url";
+import type { AccountDisplayInput } from "@/utils/source-url";
 
 const toNonEmptyValue = (value: string | null | undefined): string | null => {
   if (typeof value !== "string") {
@@ -31,9 +26,6 @@ const getAccountIdentifier = (input: AccountDisplayInput): string | null =>
   ?? toNonEmptyValue(input.accountIdentifier)
   ?? toNonEmptyValue(input.displayName);
 
-const getAccountLabel = (input: AccountDisplayInput): string =>
-  getAccountIdentifier(input) ?? getProviderName(input.provider);
-
 const withProviderMetadata = <DisplayValue extends { provider: string }>(value: DisplayValue): DisplayValue & {
   providerName: string;
   providerIcon: string | null;
@@ -43,15 +35,14 @@ const withProviderMetadata = <DisplayValue extends { provider: string }>(value: 
   providerIcon: getProviderIcon(value.provider),
 });
 
-const withAccountDisplay = <DisplayValue extends AccountDisplayInput>(value: DisplayValue): DisplayValue & {
-  accountLabel: string;
-  accountIdentifier: string | null;
-  providerName: string;
-  providerIcon: string | null;
-} => ({
-  ...withProviderMetadata(value),
-  accountLabel: getAccountLabel(value),
-  accountIdentifier: getAccountIdentifier(value),
-});
+const withAccountDisplay = <DisplayValue extends AccountDisplayInput>(value: DisplayValue) => {
+  const account = redactFeedAccount(value);
+  const identifier = getAccountIdentifier(account);
+  return {
+    ...withProviderMetadata(account),
+    accountIdentifier: identifier,
+    accountLabel: identifier ?? getProviderName(value.provider),
+  };
+};
 
 export { withProviderMetadata, withAccountDisplay };

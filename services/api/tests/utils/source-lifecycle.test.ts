@@ -194,12 +194,13 @@ describe("runCreateSource", () => {
     ).rejects.toBeInstanceOf(SourceLimitError);
   });
 
-  it("creates source and schedules background fetch-sync callback", async () => {
+  it("keeps the private subscription URL for sync and only stores the origin in the account label", async () => {
+    const feedUrl = "https://alice:password@example.com/private-key/feed.ics?token=secret";
     const createdSource = createSourceRecord({
       accountId: "account-42",
       id: "source-99",
       name: "Team Feed",
-      url: "https://example.com/feed.ics",
+      url: feedUrl,
       userId: "user-42",
     });
     let backgroundCallback: () => Promise<void> = missingSourceLifecycleCallback;
@@ -210,14 +211,17 @@ describe("runCreateSource", () => {
       {
         feedName: "Team Feed",
         name: "Team Feed",
-        url: "https://example.com/feed.ics",
+        url: feedUrl,
         userId: "user-42",
       },
       {
         acquireAccountLock: () => Promise.resolve(),
         canAddAccount: () => Promise.resolve(true),
         countExistingAccounts: () => Promise.resolve(2),
-        createCalendarAccount: () => Promise.resolve("account-42"),
+        createCalendarAccount: ({ displayName }) => {
+          expect(displayName).toBe("https://example.com");
+          return Promise.resolve("account-42");
+        },
         createSourceCalendar: (payload) => Promise.resolve(createSourceRecord({
             accountId: payload.accountId,
             id: "source-99",
@@ -226,6 +230,7 @@ describe("runCreateSource", () => {
             userId: payload.userId,
           })),
         fetchAndSyncSource: (source) => {
+          expect(source.url).toBe(feedUrl);
           fetchSyncedSourceIds.push(source.id);
           return Promise.resolve();
         },

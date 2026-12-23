@@ -34,7 +34,7 @@ const pooledInsertFailure = (driverFields: Record<string, unknown>): DrizzleQuer
     Object.assign(new Error("Connection closed"), { name: "PostgresError" }, driverFields),
   );
 
-const post = async (createSource: () => Promise<unknown>): Promise<Response> =>
+const post = async (createSource: () => Promise<object>): Promise<Response> =>
   await handlePostIcsSourceRoute(
     { body: { name: "Team", url: "https://example.com/team.ics" }, userId: "user-1" },
     {

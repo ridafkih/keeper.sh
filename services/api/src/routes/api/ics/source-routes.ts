@@ -1,6 +1,7 @@
 import { HTTP_STATUS } from "@keeper.sh/constants";
 import type { IcsFeedFailureReason } from "@keeper.sh/data-schemas";
 import { ErrorResponse } from "@/utils/responses";
+import { redactSourceUrls } from "@/utils/source-url";
 import { widelog } from "@/utils/logging";
 import { labelFailureResponse } from "@/utils/error-labelling";
 
@@ -33,12 +34,12 @@ interface DeleteIcsSourceDependencies {
 }
 
 interface GetIcsSourcesDependencies {
-  getUserSources: (userId: string) => Promise<unknown[]>;
+  getUserSources: (userId: string) => Promise<object[]>;
 }
 
 interface PostIcsSourceDependencies {
   parseCreateSourceBody: (body: unknown) => ParsedCreateSourceBody;
-  createSource: (userId: string, name: string | undefined, url: string) => Promise<unknown>;
+  createSource: (userId: string, name: string | undefined, url: string) => Promise<object>;
   isSourceLimitError: (error: unknown) => boolean;
   isInvalidSourceUrlError: (error: unknown) => error is InvalidSourceUrlErrorLike;
 }
@@ -48,7 +49,7 @@ const handleGetIcsSourcesRoute = async (
   dependencies: GetIcsSourcesDependencies,
 ): Promise<Response> => {
   const sources = await dependencies.getUserSources(context.userId);
-  return Response.json(sources);
+  return Response.json(sources.map((source) => redactSourceUrls(source)));
 };
 
 const handlePostIcsSourceRoute = async (
@@ -58,7 +59,7 @@ const handlePostIcsSourceRoute = async (
   try {
     const { name, url } = dependencies.parseCreateSourceBody(context.body);
     const source = await dependencies.createSource(context.userId, name, url);
-    return Response.json(source, { status: HTTP_STATUS.CREATED });
+    return Response.json(redactSourceUrls(source), { status: HTTP_STATUS.CREATED });
   } catch (error) {
     if (dependencies.isSourceLimitError(error)) {
       widelog.errorFields(error, { slug: "source-limit-reached" });
