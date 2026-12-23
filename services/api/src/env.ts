@@ -12,6 +12,7 @@ const schema = {
   GOOGLE_CLIENT_ID: "string?",
   GOOGLE_CLIENT_SECRET: "string?",
   GOOGLE_PROJECT_REQUESTS_PER_MINUTE: "number?",
+  ICS_DEFAULT_TIMEZONE: "string?",
   MICROSOFT_CLIENT_ID: "string?",
   MICROSOFT_CLIENT_SECRET: "string?",
   OIDC_ISSUER_URL: "string.url?",

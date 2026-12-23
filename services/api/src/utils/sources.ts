@@ -34,6 +34,7 @@ import { safeFetchOptions } from "./safe-fetch-options";
 
 import { spawnBackgroundJob } from "./background-task";
 import { database, premiumService, redis } from "@/context";
+import env from "@/env";
 import { widelog } from "@/utils/logging";
 import { createSyncLock } from "@keeper.sh/sync";
 
@@ -125,6 +126,7 @@ const ingestIcsSource = async (source: Source): Promise<void> => {
     calendarId: source.id,
     url: source.url,
     database,
+    defaultTimeZone: env.ICS_DEFAULT_TIMEZONE,
     plan: await buildSourceIngestionPlan(source.id, destinationRangesReader),
     safeFetchOptions,
   });

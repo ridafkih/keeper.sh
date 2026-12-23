@@ -13,6 +13,7 @@ const schema = {
   GOOGLE_CLIENT_ID: "string?",
   GOOGLE_CLIENT_SECRET: "string?",
   GOOGLE_PROJECT_REQUESTS_PER_MINUTE: "number?",
+  ICS_DEFAULT_TIMEZONE: "string?",
   INGEST_CLAIM_BATCH: "number?",
   INGEST_DORMANT_AFTER_DAYS: "number?",
   INGEST_DORMANT_POLL_SECONDS: "number?",
