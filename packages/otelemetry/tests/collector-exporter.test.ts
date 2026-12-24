@@ -25,14 +25,20 @@ const captureRecord = (): ReadableLogRecord => {
 };
 
 const startCollector = () => {
-  const requests: { path: string; authorization: string | null; body: string }[] = [];
+  const requests: {
+    path: string;
+    authorization: string | null;
+    contentEncoding: string | null;
+    body: string;
+  }[] = [];
   const server = Bun.serve({
     port: 0,
     fetch: async (request) => {
       requests.push({
         path: new URL(request.url).pathname,
         authorization: request.headers.get("authorization"),
-        body: await request.text(),
+        contentEncoding: request.headers.get("content-encoding"),
+        body: new TextDecoder().decode(Bun.gunzipSync(await request.bytes())),
       });
       return new Response("{}");
     },
@@ -60,6 +66,7 @@ describe("collector exporter", () => {
     expect(collector.requests).toHaveLength(1);
     expect(collector.requests[0]?.path).toBe("/v1/logs");
     expect(collector.requests[0]?.authorization).toBe("Bearer secret");
+    expect(collector.requests[0]?.contentEncoding).toBe("gzip");
     expect(collector.requests[0]?.body).toContain("hello collector");
   });
 });
