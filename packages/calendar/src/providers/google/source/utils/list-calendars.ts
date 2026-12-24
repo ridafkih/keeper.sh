@@ -4,7 +4,11 @@ import {
 } from "@keeper.sh/data-schemas";
 import type { GoogleCalendarListEntry } from "../types";
 import { GOOGLE_CALENDAR_LIST_URL } from "../../shared/api";
-import { isSimpleAuthError } from "../../shared/errors";
+import {
+  isRateLimitApiError,
+  isSimpleAuthError,
+  parseGoogleApiError,
+} from "../../shared/errors";
 import type { RedisRateLimiter } from "../../../../core/utils/redis-rate-limiter";
 
 class CalendarListError extends Error {
@@ -61,7 +65,10 @@ const fetchCalendarPage = async (
   });
 
   if (!response.ok) {
-    const authRequired = isSimpleAuthError(response.status);
+    const apiError = parseGoogleApiError(await response.text());
+    // Google also answers 403 when throttling, which reconnecting cannot fix.
+    const authRequired = isSimpleAuthError(response.status)
+      && !isRateLimitApiError(response.status, apiError);
     throw new CalendarListError(
       `Failed to list calendars: ${response.status}`,
       response.status,

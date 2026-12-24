@@ -76,6 +76,40 @@ describe("listUserCalendars", () => {
       status: 401,
     });
   });
+
+  it.each(["rateLimitExceeded", "userRateLimitExceeded"])(
+    "does not require reauthentication when Google throttles with a 403 %s",
+    async (reason) => {
+      vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(Response.json({
+        error: {
+          code: 403,
+          errors: [{ domain: "usageLimits", reason }],
+          message: "Rate Limit Exceeded",
+        },
+      }, { status: 403 }))));
+
+      await expect(listUserCalendars("access-token")).rejects.toMatchObject({
+        authRequired: false,
+        status: 403,
+      });
+    },
+  );
+
+  it("requires reauthentication when Google refuses the listing for insufficient permissions", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(Response.json({
+      error: {
+        code: 403,
+        errors: [{ domain: "global", reason: "insufficientPermissions" }],
+        message: "Insufficient Permission",
+        status: "PERMISSION_DENIED",
+      },
+    }, { status: 403 }))));
+
+    await expect(listUserCalendars("access-token")).rejects.toMatchObject({
+      authRequired: true,
+      status: 403,
+    });
+  });
 });
 
 const originalFetch = globalThis.fetch;
