@@ -22,7 +22,7 @@ export const contentSilos: Record<ContentSiloId, ContentSilo> = {
   docs: {
     basePath: "/docs",
     description:
-      "What every Keeper.sh setting does. Linked accounts, sending events to another calendar, which event details travel with a copy, and how far back and ahead the copying reaches.",
+      "What every Keeper.sh setting does: linked accounts, sending events to another calendar, which details travel with a copy, and how far back and ahead it reaches.",
     id: "docs",
     name: "Docs",
     pages: processedDocs,
@@ -31,7 +31,7 @@ export const contentSilos: Record<ContentSiloId, ContentSilo> = {
   guides: {
     basePath: "/guides",
     description:
-      "Fixes for calendar sync, each one starting from what you can see. Events that read Busy, copies that have not turned up, the same meeting twice, a subscribed link that lags behind.",
+      "Calendar sync fixes that start from what you can see: events that read Busy, copies that have not turned up, the same meeting twice, a lagging subscribed link.",
     id: "guides",
     name: "Guides",
     pages: processedGuides,
