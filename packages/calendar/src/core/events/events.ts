@@ -5,7 +5,7 @@ import {
 } from "@keeper.sh/database/schema";
 import { resolveSyncRules } from "@keeper.sh/data-schemas";
 import type { SyncRuleOverrides, SyncRules } from "@keeper.sh/data-schemas";
-import { and, asc, eq, gte, inArray, isNotNull, or } from "drizzle-orm";
+import { and, asc, eq, gt, gte, inArray, isNotNull, or } from "drizzle-orm";
 import type { BunSQLClient } from "../database-client";
 import type {
   EventAvailability,
@@ -448,23 +448,22 @@ const readSourceRulePaths = (
   return getSourceRulePathsForDestination(database, options.destinationCalendarId);
 };
 
-const getEventsForCalendarsWithDiagnostics = async (
+const CANDIDATE_EVENT_PAGE_SIZE = 1000;
+
+const afterEventStateId = (eventStateId: string | null) => {
+  if (eventStateId === null) {
+    return;
+  }
+  return gt(eventStatesTable.id, eventStateId);
+};
+
+const selectCandidateEventPage = (
   database: BunSQLClient,
   calendarIds: string[],
   syncWindow: SyncWindow,
-  options: DestinationEventReadOptions = {},
-): Promise<DestinationEventReadResult> => {
-  if (calendarIds.length === EMPTY_SOURCES_COUNT) {
-    return {
-      diagnostics: EMPTY_DESTINATION_EVENT_READ_DIAGNOSTICS,
-      events: [],
-    };
-  }
-
-  const rulePaths = await readSourceRulePaths(database, options);
-  const resolveSourceRules = createSourceRulesResolver(rulePaths);
-
-  const results = await database
+  lastId: string | null,
+) =>
+  database
     .select({
       calendarId: eventStatesTable.calendarId,
       calendarName: calendarsTable.name,
@@ -503,6 +502,7 @@ const getEventsForCalendarsWithDiagnostics = async (
     .where(
       and(
         inArray(eventStatesTable.calendarId, calendarIds),
+        afterEventStateId(lastId),
         // Deliberately a superset of the real lower bound; the shared in-memory predicate decides.
         or(
           gte(eventStatesTable.endTime, syncWindow.timeMin),
@@ -512,15 +512,56 @@ const getEventsForCalendarsWithDiagnostics = async (
         ),
       ),
     )
-    .orderBy(asc(eventStatesTable.startTime));
+    .orderBy(asc(eventStatesTable.id))
+    .limit(CANDIDATE_EVENT_PAGE_SIZE);
+
+/*
+ * A destination can mirror tens of thousands of events, and a single query holds every
+ * raw row alongside the events built from them. Pages let each batch of rows go first.
+ */
+const readCandidateEvents = async function* readCandidateEvents(
+  database: BunSQLClient,
+  calendarIds: string[],
+  syncWindow: SyncWindow,
+) {
+  let lastId: string | null = null;
+  while (true) {
+    const page: Awaited<ReturnType<typeof selectCandidateEventPage>> =
+      await selectCandidateEventPage(database, calendarIds, syncWindow, lastId);
+    yield* page;
+    const lastRow = page.at(-1);
+    if (!lastRow || page.length < CANDIDATE_EVENT_PAGE_SIZE) {
+      return;
+    }
+    lastId = lastRow.id;
+  }
+};
+
+const getEventsForCalendarsWithDiagnostics = async (
+  database: BunSQLClient,
+  calendarIds: string[],
+  syncWindow: SyncWindow,
+  options: DestinationEventReadOptions = {},
+): Promise<DestinationEventReadResult> => {
+  if (calendarIds.length === EMPTY_SOURCES_COUNT) {
+    return {
+      diagnostics: EMPTY_DESTINATION_EVENT_READ_DIAGNOSTICS,
+      events: [],
+    };
+  }
+
+  const rulePaths = await readSourceRulePaths(database, options);
+  const resolveSourceRules = createSourceRulesResolver(rulePaths);
 
   const syncableEvents: SyncableEvent[] = [];
   const excludedOverrides: Pick<SyncableEvent, "calendarId" | "recurrenceId" | "sourceEventUid">[] = [];
+  let candidateEventStateCount = 0;
   let excludedBySyncPolicyCount = 0;
   let missingSourceEventUidCount = 0;
   let outsideReconciliationWindowCount = 0;
 
-  for (const result of results) {
+  for await (const result of readCandidateEvents(database, calendarIds, syncWindow)) {
+    candidateEventStateCount += 1;
     if (result.sourceEventUid === null) {
       missingSourceEventUidCount += 1;
       continue;
@@ -584,6 +625,10 @@ const getEventsForCalendarsWithDiagnostics = async (
     });
   }
 
+  syncableEvents.sort(
+    (first, second) => first.startTime.getTime() - second.startTime.getTime(),
+  );
+
   /*
    * A series can exceed the occurrence budget for a window the user just widened.
    * Skipping it keeps the destination syncing; failing here would back off the whole
@@ -607,7 +652,7 @@ const getEventsForCalendarsWithDiagnostics = async (
 
   return {
     diagnostics: {
-      candidateEventStateCount: results.length,
+      candidateEventStateCount,
       emptyTimeRangeCount,
       excludedBySyncPolicyCount,
       invertedTimeRangeCount,
