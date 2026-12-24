@@ -12,8 +12,7 @@ import {
 } from "../../../core/source/write-event-states";
 import { buildCalDAVSourceEvents } from "./window";
 import type { SourceEvent } from "../../../core/types";
-import { REAUTHENTICATION_SOURCE_CREDENTIALS } from "@keeper.sh/constants";
-import { calendarAccountsTable, calendarsTable, eventStatesTable } from "@keeper.sh/database/schema";
+import { calendarsTable, eventStatesTable } from "@keeper.sh/database/schema";
 import { and, eq, inArray } from "drizzle-orm";
 import type { BunSQLClient } from "../../../core/database-client";
 import { CalDAVClient } from "../shared/client";
@@ -23,11 +22,6 @@ import {
   assertAllResourcesRead,
   parseICalCalendarsToRemoteEvents,
 } from "../shared/ics";
-import { isCalDAVAuthenticationError } from "./auth-error-classification";
-import {
-  readPriorReauthenticationState,
-  recordReauthenticationDemand,
-} from "../../../core/reauthentication/demand-telemetry";
 import { createCalDAVSourceService } from "./sync";
 import {
   DEFAULT_FUTURE_SYNC_RANGE,
@@ -211,26 +205,7 @@ const createCalDAVSourceProvider = (
         const events = await fetchEventsFromCalDAV(account);
         return processEvents(account.calendarId, events, lockedDatabase);
       });
-    } catch (error) {
-      if (isCalDAVAuthenticationError(error)) {
-        const prior = await readPriorReauthenticationState(database, account.calendarAccountId);
-        await database
-          .update(calendarAccountsTable)
-          .set({
-            needsReauthentication: true,
-            reauthenticationSource: REAUTHENTICATION_SOURCE_CREDENTIALS,
-          })
-          .where(eq(calendarAccountsTable.id, account.calendarAccountId));
-        recordReauthenticationDemand({
-          accountId: account.calendarAccountId,
-          action: "raise",
-          previous: prior?.needsReauthentication ?? null,
-          provenance: REAUTHENTICATION_SOURCE_CREDENTIALS,
-          recordedProvenance: prior?.reauthenticationSource,
-          signal: "caldav-authentication-error",
-        });
-      }
-
+    } catch {
       return {
         eventsAdded: EMPTY_COUNT,
         eventsRemoved: EMPTY_COUNT,
