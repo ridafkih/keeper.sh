@@ -1,4 +1,6 @@
 import { type } from "arktype";
+import { microsoftDirectoryTenantSchema } from "./microsoft-oauth";
+import type { MicrosoftDirectoryTenant, MicrosoftOAuthCredentials } from "./microsoft-oauth";
 
 const proxyableMethods = type("'GET' | 'POST' | 'PUT' | 'DELETE' | 'HEAD' | 'OPTIONS'");
 
@@ -763,6 +765,7 @@ export {
   googleTokenResponseSchema,
   googleUserInfoSchema,
   microsoftTokenResponseSchema,
+  microsoftDirectoryTenantSchema,
   microsoftUserInfoSchema,
   outlookEventSchema,
   outlookEventListSchema,
@@ -821,6 +824,8 @@ export type {
   GoogleApiError,
   GoogleTokenResponse,
   GoogleUserInfo,
+  MicrosoftDirectoryTenant,
+  MicrosoftOAuthCredentials,
   MicrosoftTokenResponse,
   MicrosoftUserInfo,
   OutlookEvent,
