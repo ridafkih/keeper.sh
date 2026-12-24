@@ -2,6 +2,7 @@ import { listUserCalendars, CalendarListError } from "@keeper.sh/calendar/outloo
 import { withAuth, withWideEvent } from "@/utils/middleware";
 import { widelog } from "@/utils/logging";
 import { listOAuthCalendars } from "@/utils/oauth-calendar-listing";
+import { toOutlookCalendarListing } from "@/utils/outlook-calendar-listing";
 import {
   refreshMicrosoftAccessToken,
   refreshMicrosoftSourceAccessToken,
@@ -15,14 +16,8 @@ const GET = withWideEvent(
     return listOAuthCalendars(request, userId, {
       isCalendarListError: (error): error is CalendarListError =>
         error instanceof CalendarListError,
-      listCalendars: async (accessToken, ownerEmail) => {
-        const calendars = await listUserCalendars(accessToken, { ownerEmail });
-        return calendars.map(({ id, name, isDefaultCalendar }) => ({
-          id,
-          primary: Boolean(isDefaultCalendar),
-          summary: name,
-        }));
-      },
+      listCalendars: async (accessToken, owner) =>
+        toOutlookCalendarListing(await listUserCalendars(accessToken), owner),
       provider: OUTLOOK_PROVIDER,
       refreshDestinationAccessToken: refreshMicrosoftAccessToken,
       refreshSourceAccessToken: refreshMicrosoftSourceAccessToken,

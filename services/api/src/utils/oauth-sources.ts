@@ -60,9 +60,15 @@ interface OAuthCalendarSource {
   email: string | null;
 }
 
+interface CalendarOwner {
+  email: string | null;
+  providerAccountId: string | null;
+}
+
 interface OAuthAccountWithCredentials {
   accountId: string;
   email: string | null;
+  providerAccountId: string | null;
   accessToken: string;
   refreshToken: string;
   expiresAt: Date;
@@ -71,6 +77,7 @@ interface OAuthAccountWithCredentials {
 interface OAuthSourceWithCredentials {
   credentialId: string;
   email: string | null;
+  providerAccountId: string | null;
   accessToken: string;
   refreshToken: string;
   expiresAt: Date;
@@ -130,6 +137,7 @@ const getOAuthDestinationCredentials = async (
       email: calendarAccountsTable.email,
       expiresAt: oauthCredentialsTable.expiresAt,
       provider: calendarAccountsTable.provider,
+      providerAccountId: calendarAccountsTable.accountId,
       refreshToken: oauthCredentialsTable.refreshToken,
     })
     .from(calendarAccountsTable)
@@ -158,6 +166,7 @@ const getOAuthDestinationCredentials = async (
     accountId: result.accountId,
     email: result.email,
     expiresAt: result.expiresAt,
+    providerAccountId: result.providerAccountId,
     refreshToken: result.refreshToken,
   };
 };
@@ -187,9 +196,14 @@ const getOAuthSourceCredentials = async (
       email: oauthCredentialsTable.email,
       expiresAt: oauthCredentialsTable.expiresAt,
       provider: oauthCredentialsTable.provider,
+      providerAccountId: calendarAccountsTable.accountId,
       refreshToken: oauthCredentialsTable.refreshToken,
     })
     .from(oauthCredentialsTable)
+    .leftJoin(
+      calendarAccountsTable,
+      eq(calendarAccountsTable.oauthCredentialId, oauthCredentialsTable.id),
+    )
     .where(
       and(
         eq(oauthCredentialsTable.id, credentialId),
@@ -211,6 +225,7 @@ const getOAuthSourceCredentials = async (
     credentialId: result.credentialId,
     email: result.email,
     expiresAt: result.expiresAt,
+    providerAccountId: result.providerAccountId,
     refreshToken: result.refreshToken,
   };
 };
@@ -683,7 +698,11 @@ interface ImportOAuthAccountDependencies {
     accountId: string,
     calendars: ExternalCalendar[],
   ) => Promise<void>;
-  listCalendars: (provider: string, accessToken: string, ownerEmail: string | null) => Promise<ExternalCalendar[]>;
+  listCalendars: (
+    provider: string,
+    accessToken: string,
+    owner: CalendarOwner,
+  ) => Promise<ExternalCalendar[]>;
   triggerSync: (userId: string, provider: string, accountId: string) => void;
 }
 
@@ -751,7 +770,7 @@ const createDefaultImportOAuthAccountDependencies = (): ImportOAuthAccountDepend
       calendars.map((calendar) => toOAuthCalendarInsert(userId, accountId, calendar)),
     );
   },
-  listCalendars: async (provider, accessToken, ownerEmail) => {
+  listCalendars: async (provider, accessToken, owner) => {
     try {
       if (provider === "google") {
         const { googleInteractiveRateLimiter } = await import("@/context");
@@ -761,7 +780,10 @@ const createDefaultImportOAuthAccountDependencies = (): ImportOAuthAccountDepend
         return fromGoogleCalendarListEntries(calendars);
       }
       if (provider === "outlook") {
-        return fromOutlookCalendarListEntries(await listOutlookCalendars(accessToken, { ownerEmail }));
+        return fromOutlookCalendarListEntries(await listOutlookCalendars(accessToken, {
+          ownerEmail: owner.email,
+          providerAccountId: owner.providerAccountId,
+        }));
       }
       throw new Error(`No calendar listing support for provider: ${provider}`);
     } catch (error) {
@@ -823,7 +845,10 @@ const importOAuthAccountCalendarsWithDependencies = async (
     });
   }
 
-  const externalCalendars = await dependencies.listCalendars(provider, accessToken, email);
+  const externalCalendars = await dependencies.listCalendars(provider, accessToken, {
+    email,
+    providerAccountId,
+  });
   const newCalendars = await dependencies.getUnimportedExternalCalendars(
     userId,
     accountId,
@@ -928,7 +953,10 @@ const importOAuthAccountCalendars = async (
   const dependencies = createDefaultImportOAuthAccountDependencies();
 
   const plan = await premiumService.getUserPlan(options.userId);
-  const externalCalendars = await dependencies.listCalendars(options.provider, options.accessToken, options.email);
+  const externalCalendars = await dependencies.listCalendars(options.provider, options.accessToken, {
+    email: options.email,
+    providerAccountId: options.providerAccountId,
+  });
 
   return database.transaction(async (tx) => {
     await tx.execute(
@@ -985,3 +1013,4 @@ export {
   importOAuthAccountCalendars,
   importOAuthAccountCalendarsWithDependencies,
 };
+export type { CalendarOwner };

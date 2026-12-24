@@ -98,6 +98,39 @@ describe("importOAuthAccountCalendarsWithDependencies", () => {
   });
 });
 
+describe("importOAuthAccountCalendarsWithDependencies calendar owner", () => {
+  it("lists calendars with the stored email and provider account id as the owner", async () => {
+    const owners: unknown[] = [];
+
+    await importOAuthAccountCalendarsWithDependencies(
+      {
+        accessToken: "token",
+        email: "person@example.com",
+        oauthCredentialId: "credential-1",
+        provider: "outlook",
+        providerAccountId: "00037FFE12345678",
+        userId: "user-1",
+      },
+      {
+        adoptProviderAccountId: () => Promise.resolve(),
+        canAddAccount: () => Promise.resolve(true),
+        countUserAccounts: () => Promise.resolve(0),
+        createAccountId: () => Promise.resolve("account-1"),
+        findExistingAccountId: () => Promise.resolve("account-1"),
+        getUnimportedExternalCalendars: () => Promise.resolve([]),
+        insertCalendars: () => Promise.resolve(),
+        listCalendars: (_provider, _accessToken, owner) => {
+          owners.push(owner);
+          return Promise.resolve([]);
+        },
+        triggerSync: () => null,
+      },
+    );
+
+    expect(owners).toEqual([{ email: "person@example.com", providerAccountId: "00037FFE12345678" }]);
+  });
+});
+
 describe("createOAuthSourceWithDependencies", () => {
   it("allows source credentials whose email is null", async () => {
     const source = await createOAuthSourceWithDependencies(

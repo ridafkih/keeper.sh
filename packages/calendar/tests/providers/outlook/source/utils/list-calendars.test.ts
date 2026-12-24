@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { listUserCalendars } from "../../../../../src/providers/outlook/source/utils/list-calendars";
+import { isOwnedCalendar, listUserCalendars } from "../../../../../src/providers/outlook/source/utils/list-calendars";
 
 const originalFetch = globalThis.fetch;
 
@@ -97,6 +97,50 @@ describe("listUserCalendars", () => {
 
     expect(calendars.map((entry) => entry.id)).toEqual(["cal-no-owner"]);
   });
+
+  it("keeps a personal account's own calendars reported under its synthetic outlook.com owner", async () => {
+    mockCalendarListResponse([
+      { id: "cal-default", name: "Calendar", owner: { address: "outlook_00037FFE12345678@outlook.com" } },
+      { id: "cal-birthdays", name: "Birthdays", owner: { address: "outlook_00037FFE12345678@outlook.com" } },
+      { id: "cal-family", name: "Your Family", owner: { address: "YourFamily_1234@groups.outlook.com" } },
+      { id: "cal-shared", name: "Friend calendar", owner: { address: "friend@example.com" } },
+      { id: "cal-other-msa", name: "Other account", owner: { address: "outlook_00037FFE87654321@outlook.com" } },
+    ]);
+
+    const calendars = await listUserCalendars("test-token", {
+      ownerEmail: "me@example.com",
+      providerAccountId: "00037FFE12345678",
+    });
+
+    expect(calendars.map((entry) => entry.id)).toEqual(["cal-default", "cal-birthdays"]);
+  });
+
+  it("matches the synthetic owner address whatever the case of the provider account id", async () => {
+    mockCalendarListResponse([
+      { id: "cal-default", name: "Calendar", owner: { address: "outlook_00037FFE12345ABC@outlook.com" } },
+    ]);
+
+    const calendars = await listUserCalendars("test-token", {
+      ownerEmail: "me@example.com",
+      providerAccountId: "00037ffe12345abc",
+    });
+
+    expect(calendars.map((entry) => entry.id)).toEqual(["cal-default"]);
+  });
+
+  it("still keeps calendars owned by the stored email when a provider account id is given", async () => {
+    mockCalendarListResponse([
+      { id: "cal-own", name: "Own calendar", owner: { address: "me@example.com" } },
+      { id: "cal-shared", name: "Colleague calendar", owner: { address: "colleague@example.com" } },
+    ]);
+
+    const calendars = await listUserCalendars("test-token", {
+      ownerEmail: "me@example.com",
+      providerAccountId: "2b1f6c0e-0000-4000-8000-000000000000",
+    });
+
+    expect(calendars.map((entry) => entry.id)).toEqual(["cal-own"]);
+  });
 });
 
 const mockGraphResponse = (createResponse: () => Response): void => {
@@ -135,5 +179,20 @@ describe("listUserCalendars on a Graph error", () => {
       providerErrorCode: null,
       status: 503,
     });
+  });
+});
+
+describe("isOwnedCalendar", () => {
+  const identity = { ownerEmail: "me@example.com", providerAccountId: "00037FFE12345678" };
+
+  it("owns calendars under the stored email or the synthetic outlook.com address", () => {
+    expect(isOwnedCalendar({ id: "a", name: "A", owner: { address: "ME@example.com" } }, identity)).toBe(true);
+    expect(isOwnedCalendar({ id: "b", name: "B", owner: { address: "outlook_00037ffe12345678@outlook.com" } }, identity)).toBe(true);
+    expect(isOwnedCalendar({ id: "c", name: "C" }, identity)).toBe(true);
+  });
+
+  it("does not own group or other people's calendars", () => {
+    expect(isOwnedCalendar({ id: "a", name: "A", owner: { address: "YourFamily_1234@groups.outlook.com" } }, identity)).toBe(false);
+    expect(isOwnedCalendar({ id: "b", name: "B", owner: { address: "colleague@example.com" } }, identity)).toBe(false);
   });
 });

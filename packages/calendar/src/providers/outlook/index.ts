@@ -1,5 +1,9 @@
 export { createOutlookSourceFetcher, type OutlookSourceFetcherConfig } from "./source/fetch-adapter";
-export { listUserCalendars, CalendarListError } from "./source/utils/list-calendars";
+export {
+  listUserCalendars,
+  isOwnedCalendar,
+  CalendarListError,
+} from "./source/utils/list-calendars";
 export {
   fetchCalendarEvents,
   parseOutlookEvents,
