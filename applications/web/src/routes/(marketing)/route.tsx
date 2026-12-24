@@ -115,6 +115,9 @@ function MarketingLayout() {
               <MarketingFooterNavItem to="/support">Support</MarketingFooterNavItem>
               <MarketingFooterNavItem to="/tools/ics-generator">ICS File Generator</MarketingFooterNavItem>
               <MarketingFooterNavItem to="/tools/ics-viewer">ICS File Viewer</MarketingFooterNavItem>
+              <MarketingFooterNavItem to="/tools/ics-validator">ICS Validator</MarketingFooterNavItem>
+              <MarketingFooterNavItem to="/tools/ics-to-csv">ICS to CSV</MarketingFooterNavItem>
+              <MarketingFooterNavItem to="/tools/csv-to-ics">CSV to ICS</MarketingFooterNavItem>
               <MarketingFooterNavItem to="/compare">Compare</MarketingFooterNavItem>
               <MarketingFooterNavItem href="https://github.com/ridafkih/keeper.sh">GitHub</MarketingFooterNavItem>
             </MarketingFooterNavGroup>
