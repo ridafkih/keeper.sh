@@ -18,6 +18,7 @@ import {
   withMappingMutationLocks,
 } from "@/utils/source-destination-mappings";
 import { withProviderMetadata } from "@/utils/provider-display";
+import { redactSourceUrls } from "@/utils/source-url";
 import { syncDefaultFeedMembership } from "@/utils/ical-feeds";
 import type { FeedMembershipClient } from "@/utils/ical-feeds";
 import { deleteSourceCalendar } from "@/utils/source-calendars";
@@ -87,7 +88,7 @@ const getSourceCalendar: AuthenticatedRouteCallback = async ({ params, userId })
   ]);
 
   return Response.json({
-    ...withProviderMetadata(source),
+    ...withProviderMetadata(redactSourceUrls(source)),
     destinationIds,
     sourceIds,
   });

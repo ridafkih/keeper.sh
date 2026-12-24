@@ -16,6 +16,7 @@ vi.mock("@/env", () => ({
 }));
 
 vi.mock("@/utils/middleware", () => ({
+  readSessionUserId: () => Promise.resolve("user-1"),
   withWideEvent: (handler: unknown) => handler,
 }));
 

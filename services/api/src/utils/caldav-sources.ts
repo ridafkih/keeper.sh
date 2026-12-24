@@ -12,6 +12,7 @@ import type { CalDAVAuthMethod } from "@keeper.sh/calendar/digest-fetch";
 import { safeFetchOptions } from "./safe-fetch-options";
 import { database, premiumService, encryptionKey } from "@/context";
 import { enqueuePushSync } from "./enqueue-push-sync";
+import { storeCalDAVPassword } from "./reconnect-account";
 import {
   createSourceCalendarInsertDependencies,
   insertSourceCalendars,
@@ -32,7 +33,7 @@ import type {
 const FIRST_RESULT_LIMIT = 1;
 const CALDAV_CALENDAR_TYPE = "caldav";
 const USER_ACCOUNT_LOCK_NAMESPACE = 9002;
-type CaldavImportDatabase = Pick<typeof database, "execute" | "insert" | "select">;
+type CaldavImportDatabase = Pick<typeof database, "execute" | "insert" | "select" | "update">;
 
 interface CalDAVSource {
   id: string;
@@ -133,6 +134,28 @@ const findReusableCalDAVAccountId = async (
     .limit(FIRST_RESULT_LIMIT);
 
   return account?.id ?? null;
+};
+
+const replaceCalDAVAccountPassword = async (
+  client: CaldavImportDatabase,
+  accountId: string,
+  credentials: CalDAVAccountCredentials,
+  resolvedEncryptionKey: string,
+): Promise<void> => {
+  const [account] = await client
+    .select({ credentialId: calendarAccountsTable.caldavCredentialId })
+    .from(calendarAccountsTable)
+    .where(eq(calendarAccountsTable.id, accountId))
+    .limit(FIRST_RESULT_LIMIT);
+
+  if (!account?.credentialId) {
+    throw new Error(`Calendar account ${accountId} has no CalDAV credential`);
+  }
+
+  await storeCalDAVPassword(client, { accountId, credentialId: account.credentialId }, {
+    authMethod: credentials.authMethod,
+    encryptedPassword: encryptPassword(credentials.password, resolvedEncryptionKey),
+  });
 };
 
 const countCalDAVImportAccounts = async (
@@ -257,6 +280,8 @@ const createCalDAVImportTransaction = (
       sql`select pg_advisory_xact_lock(${USER_ACCOUNT_LOCK_NAMESPACE}, hashtext(${userId}))`,
     );
   },
+  replaceAccountPassword: (accountId) =>
+    replaceCalDAVAccountPassword(client, accountId, credentials, resolvedEncryptionKey),
 });
 
 const importCalDAVCalendars = async (

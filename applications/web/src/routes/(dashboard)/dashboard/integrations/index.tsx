@@ -2,7 +2,12 @@ import { createFileRoute, redirect } from "@tanstack/react-router";
 import { BackButton } from "@/components/ui/primitives/back-button";
 import { Heading2 } from "@/components/ui/primitives/heading";
 import { Text } from "@/components/ui/primitives/text";
-import { describeOAuthConnectFailure, isAdminApprovalFailure } from "@/lib/connect-failures";
+import { LinkButton, ButtonText } from "@/components/ui/primitives/button";
+import {
+  describeOAuthConnectFailure,
+  isAccountLimitFailure,
+  isAdminApprovalFailure,
+} from "@/lib/connect-failures";
 import { AdminApproval } from "@/features/onboarding/components/admin-approval";
 
 interface SearchParams {
@@ -42,6 +47,11 @@ function OAuthCallbackErrorPage() {
         <Heading2 as="span" className="text-center">Connection failed</Heading2>
         <Text size="sm" tone="muted" align="center">{describeOAuthConnectFailure(reason)}</Text>
       </div>
+      {isAccountLimitFailure(reason) && (
+        <LinkButton to="/dashboard/upgrade" className="w-full justify-center">
+          <ButtonText>Upgrade to Pro</ButtonText>
+        </LinkButton>
+      )}
     </div>
   );
 }

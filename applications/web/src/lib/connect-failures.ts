@@ -10,6 +10,8 @@ import { HttpError } from "@/lib/fetcher";
 
 const OAUTH_CONNECT_FAILURE_COPY: Record<OAuthConnectFailureReason, string> = {
   "access-declined": "Access wasn't granted, so nothing was connected.",
+  "account-limit":
+    "The free plan includes 2 calendar accounts. Upgrade to Pro to connect more.",
   "admin-approval-required":
     "Your organization needs an admin to approve Keeper.sh before this account can connect.",
   expired: "This connection request expired. Try connecting again.",
@@ -68,6 +70,10 @@ export function describeOAuthConnectFailure(reason: unknown): string {
 
 export function isAdminApprovalFailure(reason: unknown): boolean {
   return reason === "admin-approval-required";
+}
+
+export function isAccountLimitFailure(reason: unknown): boolean {
+  return reason === "account-limit";
 }
 
 export function describeIcsFeedFailure(error: unknown): FeedFailureCopy {

@@ -9,7 +9,7 @@ import type { SyncableEvent } from "@keeper.sh/calendar";
 import { assertSuccessfulResponse } from "@keeper.sh/calendar/caldav";
 import { createDigestAwareFetch, resolveAuthMethod } from "@keeper.sh/calendar/digest-fetch";
 import { buildVtimezone, buildZonedIcsDate, parseIcsEvents } from "@keeper.sh/calendar/ics";
-import { createDAVClient } from "tsdav";
+import { createDAVClient, DAVNamespaceShort } from "tsdav";
 import { safeFetchOptions } from "@/utils/safe-fetch-options";
 import type { EventInput, EventUpdateInput, EventActionResult, RsvpStatus } from "@/types";
 import { resolveRepresentableIsoRange } from "./representable-range";
@@ -159,41 +159,120 @@ const buildUidFilter = (sourceEventUid: string) => [
   },
 ];
 
-const fetchCalendarObject = async (
-  client: Awaited<ReturnType<typeof createDAVClient>>,
-  calendarUrl: string,
-  sourceEventUid: string,
-): Promise<{ url: string; data: string } | null> => {
-  const objectUrl = `${ensureTrailingSlash(calendarUrl)}${sourceEventUid}.ics`;
+// eslint-disable-next-line no-undefined -- convertIcsCalendar requires undefined as first arg for no schema
+const parseIcsString = (icsString: string): IcsCalendar => convertIcsCalendar(undefined, icsString);
 
-  try {
-    const [object] = await client.fetchCalendarObjects({
-      calendar: { url: calendarUrl },
-      objectUrls: [objectUrl],
-    });
+type DAVClient = Awaited<ReturnType<typeof createDAVClient>>;
+type DAVResponseRow = Awaited<ReturnType<DAVClient["calendarQuery"]>>[number];
 
-    if (object?.data) {
-      return { url: object.url, data: object.data };
+interface CalendarObject {
+  url: string;
+  data: string;
+  etag?: string;
+}
+
+const CALENDAR_OBJECT_PROPS = {
+  [`${DAVNamespaceShort.CALDAV}:calendar-data`]: {},
+  [`${DAVNamespaceShort.DAV}:getetag`]: {},
+};
+
+const readCalendarData = (calendarData: unknown): string | null => {
+  if (typeof calendarData === "string") {
+    return calendarData;
+  }
+  if (typeof calendarData === "object" && calendarData !== null && "_cdata" in calendarData) {
+    const { _cdata: data } = calendarData;
+    if (typeof data === "string") {
+      return data;
     }
-  } catch {
-    // Object may not exist at that URL
   }
-
-  // Objects Keeper.sh did not create live at a server-assigned href, so find them by UID.
-  const [object] = await client.fetchCalendarObjects({
-    calendar: { url: calendarUrl },
-    filters: buildUidFilter(sourceEventUid),
-  });
-
-  if (object?.data) {
-    return { url: object.url, data: object.data };
-  }
-
   return null;
 };
 
-// eslint-disable-next-line no-undefined -- convertIcsCalendar requires undefined as first arg for no schema
-const parseIcsString = (icsString: string): IcsCalendar => convertIcsCalendar(undefined, icsString);
+const holdsEventUid = (data: string, sourceEventUid: string): boolean => {
+  try {
+    return (parseIcsString(data).events ?? []).some((event) => event.uid === sourceEventUid);
+  } catch {
+    return false;
+  }
+};
+
+const toCalendarObject = (
+  row: DAVResponseRow,
+  collectionUrl: string,
+  sourceEventUid: string,
+): CalendarObject | null => {
+  const data = readCalendarData(row.props?.calendarData);
+  if (!row.href || data === null || !holdsEventUid(data, sourceEventUid)) {
+    return null;
+  }
+  const etag = row.props?.getetag;
+  return {
+    data,
+    url: new URL(row.href, collectionUrl).href,
+    ...(typeof etag === "string" && { etag }),
+  };
+};
+
+const findCalendarObject = (
+  rows: DAVResponseRow[],
+  collectionUrl: string,
+  sourceEventUid: string,
+): CalendarObject | null => {
+  for (const row of rows) {
+    const object = toCalendarObject(row, collectionUrl, sourceEventUid);
+    if (object) {
+      return object;
+    }
+  }
+  return null;
+};
+
+const fetchCalendarObjectAtKeeperUrl = async (
+  client: DAVClient,
+  collectionUrl: string,
+  sourceEventUid: string,
+): Promise<CalendarObject | null> => {
+  const objectUrl = new URL(`${sourceEventUid}.ics`, collectionUrl);
+  try {
+    const rows = await client.calendarMultiGet({
+      depth: "1",
+      objectUrls: [objectUrl.pathname],
+      props: CALENDAR_OBJECT_PROPS,
+      url: collectionUrl,
+    });
+    return findCalendarObject(rows, collectionUrl, sourceEventUid);
+  } catch {
+    return null;
+  }
+};
+
+const queryCalendarObjectByUid = async (
+  client: DAVClient,
+  collectionUrl: string,
+  sourceEventUid: string,
+): Promise<CalendarObject | null> => {
+  const rows = await client.calendarQuery({
+    depth: "1",
+    filters: buildUidFilter(sourceEventUid),
+    props: CALENDAR_OBJECT_PROPS,
+    url: collectionUrl,
+  });
+  return findCalendarObject(rows, collectionUrl, sourceEventUid);
+};
+
+const fetchCalendarObject = async (
+  client: DAVClient,
+  calendarUrl: string,
+  sourceEventUid: string,
+): Promise<CalendarObject | null> => {
+  const collectionUrl = ensureTrailingSlash(calendarUrl);
+  const keeperObject = await fetchCalendarObjectAtKeeperUrl(client, collectionUrl, sourceEventUid);
+  if (keeperObject) {
+    return keeperObject;
+  }
+  return queryCalendarObjectByUid(client, collectionUrl, sourceEventUid);
+};
 
 const resolveEventIsAllDay = (updates: EventUpdateInput, event: IcsEvent): boolean => {
   if (updates.isAllDay === true || updates.isAllDay === false) {
@@ -275,6 +354,7 @@ const updateCalDAVEvent = async (
       calendarObject: {
         url: existing.url,
         data: icsString,
+        etag: existing.etag,
       },
     });
     await assertSuccessfulResponse(response, "update");
@@ -298,7 +378,7 @@ const deleteCalDAVEvent = async (
     }
 
     const response = await client.deleteCalendarObject({
-      calendarObject: { url: existing.url },
+      calendarObject: { url: existing.url, etag: existing.etag },
     });
     await assertSuccessfulResponse(response, "delete");
 
@@ -494,6 +574,7 @@ const rsvpCalDAVEvent = async (
       calendarObject: {
         url: existing.url,
         data: icsString,
+        etag: existing.etag,
       },
     });
     await assertSuccessfulResponse(response, "update");

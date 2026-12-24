@@ -20,12 +20,18 @@ class TestCalendarListError extends Error {
   }
 }
 
+class TestOAuthSourceLimitError extends Error {}
+
+let errorSlugs: string[] = [];
+
 vi.mock("@/utils/logging", () => ({
   context: async (run: () => Promise<unknown>) => await run(),
   widelog: {
     count: () => null,
     error: () => null,
-    errorFields: () => null,
+    errorFields: (_error: unknown, fields: { slug: string }) => {
+      errorSlugs = [...errorSlugs, fields.slug];
+    },
     flush: () => null,
     max: () => null,
     min: () => null,
@@ -40,6 +46,7 @@ vi.mock("@/env", () => ({
 }));
 
 vi.mock("@/utils/middleware", () => ({
+  readSessionUserId: () => Promise.resolve("user-1"),
   withWideEvent: (handler: unknown) => handler,
 }));
 
@@ -82,6 +89,7 @@ vi.mock("@/utils/user-milestones", () => ({
 
 vi.mock("@/utils/oauth-sources", () => ({
   importOAuthAccountCalendars: () => importResult(),
+  OAuthSourceLimitError: TestOAuthSourceLimitError,
 }));
 
 const { GET: handleCallback } = await import("@/routes/api/sources/callback/[provider]");
@@ -105,6 +113,7 @@ const ADMIN_CONSENT_DESCRIPTION =
 
 beforeEach(() => {
   values = {};
+  errorSlugs = [];
   importResult = () => Promise.resolve("account-1");
   discardedCredentials.length = 0;
   stateStoreFails = false;
@@ -165,6 +174,35 @@ describe("an Outlook connect whose account has no mailbox", () => {
     const location = new URL(response.headers.get("location") ?? "");
 
     expect(location.searchParams.get("reason")).toBe("no-mailbox");
+  });
+
+  it("does not leave the credential behind", async () => {
+    await connect();
+
+    expect(discardedCredentials).toEqual(["credential-1"]);
+  });
+});
+
+describe("an Outlook connect past the free plan's account limit", () => {
+  beforeEach(() => {
+    importResult = () => Promise.reject(new TestOAuthSourceLimitError());
+  });
+
+  const connect = () => runCallback({ code: "auth-code-1", state: "state-1" });
+
+  it("tells the user they hit the account limit", async () => {
+    const response = await connect();
+    const location = new URL(response.headers.get("location") ?? "");
+
+    expect(location.searchParams.get("reason")).toBe("account-limit");
+    expect(isFailedResponse(response)).toBe(true);
+  });
+
+  it("records the failure as an account limit", async () => {
+    await connect();
+
+    expect(errorSlugs).toEqual(["account-limit-reached"]);
+    expect(values["oauth.failure_stage"]).toBe("import");
   });
 
   it("does not leave the credential behind", async () => {

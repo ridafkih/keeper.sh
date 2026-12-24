@@ -10,7 +10,7 @@ const icsFeedFailureReasonSchema = type(
   "'auth-required' | 'not-found' | 'not-calendar' | 'too-large' | 'unreachable'",
 );
 const oauthConnectFailureReasonSchema = type(
-  "'access-declined' | 'admin-approval-required' | 'expired' | 'no-mailbox' | 'unknown'",
+  "'access-declined' | 'account-limit' | 'admin-approval-required' | 'expired' | 'no-mailbox' | 'unknown'",
 );
 type IcsFeedFailureReason = typeof icsFeedFailureReasonSchema.infer;
 type OAuthConnectFailureReason = typeof oauthConnectFailureReasonSchema.infer;

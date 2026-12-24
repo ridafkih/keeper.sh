@@ -415,72 +415,186 @@ const deduplicateOutlookEvents = (events: OutlookCalendarEvent[]): OutlookCalend
   return [...eventsWithoutId, ...eventsById.values()];
 };
 
-const fetchCalendarEvents = async (options: FetchEventsOptions): Promise<FetchEventsResult> => {
-  const { accessToken, calendarId, deltaLink, timeMin, timeMax, rateLimiter, signal } = options;
+const FIND_COUNT_LIMIT_ERROR_CODE = "ErrorExceededFindCountLimit";
+const MIN_SPLIT_RANGE_MS = 24 * 60 * 60 * 1000;
 
-  const changedEventsById = new Map<string, OutlookCalendarEvent>();
-  const changedEventsWithoutId: OutlookCalendarEvent[] = [];
-  const isDeltaSync = Boolean(deltaLink);
+interface CollectedRange {
+  deltaLink?: string;
+  eventsById: Map<string, OutlookCalendarEvent>;
+  eventsWithoutId: OutlookCalendarEvent[];
+  fullSyncRequired: false;
+}
+
+const isFindCountLimitError = (error: unknown): boolean =>
+  error instanceof EventsFetchError && error.apiError.code === FIND_COUNT_LIMIT_ERROR_CODE;
+
+const collectRangePages = async (
+  options: PageFetchOptions,
+): Promise<CollectedRange | FullSyncRequiredResult> => {
+  const collected: CollectedRange = {
+    eventsById: new Map(),
+    eventsWithoutId: [],
+    fullSyncRequired: false,
+  };
   const collectEvents = (pageEvents: OutlookCalendarEvent[]): void => {
     for (const event of pageEvents) {
       if (event.id) {
-        const current = changedEventsById.get(event.id);
+        const current = collected.eventsById.get(event.id);
         if (current && !shouldReplaceOutlookRevision(current, event)) {
           continue;
         }
-        changedEventsById.set(event.id, event);
+        collected.eventsById.set(event.id, event);
       } else if (!event["@removed"]) {
-        changedEventsWithoutId.push(event);
+        collected.eventsWithoutId.push(event);
       }
     }
   };
 
-  const initialResult = await fetchEventsPage({
-    accessToken,
-    calendarId,
-    deltaLink,
-    rateLimiter,
-    timeMax,
-    timeMin,
-    signal,
-  });
+  let nextLink: string | null = null;
+  do {
+    const pageResult = await fetchEventsPage({ ...options, ...nextLink && { nextLink } });
+    if (pageResult.fullSyncRequired) {
+      return pageResult;
+    }
+    collectEvents(pageResult.data.value ?? []);
+    if (pageResult.data["@odata.deltaLink"]) {
+      collected.deltaLink = pageResult.data["@odata.deltaLink"];
+    }
+    nextLink = pageResult.data["@odata.nextLink"] ?? null;
+  } while (nextLink);
+  return collected;
+};
 
-  if (initialResult.fullSyncRequired) {
+const collectWindowRanges = async (
+  options: PageFetchOptions,
+  timeMin: Date,
+  timeMax: Date,
+): Promise<CollectedRange[] | FullSyncRequiredResult> => {
+  try {
+    const collected = await collectRangePages({ ...options, timeMax, timeMin });
+    if (collected.fullSyncRequired) {
+      return collected;
+    }
+    return [collected];
+  } catch (error) {
+    const span = timeMax.getTime() - timeMin.getTime();
+    if (!isFindCountLimitError(error) || span < MIN_SPLIT_RANGE_MS * 2) {
+      throw error;
+    }
+    const midpoint = new Date(timeMin.getTime() + Math.floor(span / 2));
+    const earlier = await collectWindowRanges(options, timeMin, midpoint);
+    if (!Array.isArray(earlier)) {
+      return earlier;
+    }
+    const later = await collectWindowRanges(options, midpoint, timeMax);
+    if (!Array.isArray(later)) {
+      return later;
+    }
+    return [...earlier, ...later];
+  }
+};
+
+const isStringArray = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((entry) => typeof entry === "string");
+
+const decodeDeltaLinks = (deltaLink: string): string[] => {
+  if (!deltaLink.startsWith("[")) {
+    return [deltaLink];
+  }
+  const parsed: unknown = JSON.parse(deltaLink);
+  if (!isStringArray(parsed) || parsed.length === 0) {
+    throw new Error("Stored Outlook delta links are malformed");
+  }
+  return parsed;
+};
+
+const encodeDeltaLinks = (ranges: CollectedRange[]): string | null => {
+  const deltaLinks = ranges.flatMap((range) => {
+    if (!range.deltaLink) {
+      return [];
+    }
+    return [range.deltaLink];
+  });
+  const [onlyDeltaLink] = deltaLinks;
+  if (deltaLinks.length !== ranges.length || !onlyDeltaLink) {
+    return null;
+  }
+  if (deltaLinks.length === 1) {
+    return onlyDeltaLink;
+  }
+  return JSON.stringify(deltaLinks);
+};
+
+const collectDeltaRanges = async (
+  options: PageFetchOptions,
+  deltaLink: string,
+): Promise<CollectedRange[] | FullSyncRequiredResult> => {
+  const ranges: CollectedRange[] = [];
+  for (const rangeDeltaLink of decodeDeltaLinks(deltaLink)) {
+    try {
+      const collected = await collectRangePages({ ...options, deltaLink: rangeDeltaLink });
+      if (collected.fullSyncRequired) {
+        return collected;
+      }
+      ranges.push(collected);
+    } catch (error) {
+      if (isFindCountLimitError(error)) {
+        return { fullSyncRequired: true };
+      }
+      throw error;
+    }
+  }
+  return ranges;
+};
+
+const shouldReplaceAcrossRanges = (
+  current: OutlookCalendarEvent,
+  candidate: OutlookCalendarEvent,
+): boolean => {
+  if (Boolean(current["@removed"]) !== Boolean(candidate["@removed"])) {
+    return !candidate["@removed"];
+  }
+  return shouldReplaceOutlookRevision(current, candidate);
+};
+
+const mergeRangeEvents = (ranges: CollectedRange[]): OutlookCalendarEvent[] => {
+  const eventsById = new Map<string, OutlookCalendarEvent>();
+  const eventsWithoutId: OutlookCalendarEvent[] = [];
+  for (const range of ranges) {
+    eventsWithoutId.push(...range.eventsWithoutId);
+    for (const [id, event] of range.eventsById) {
+      const current = eventsById.get(id);
+      if (!current || shouldReplaceAcrossRanges(current, event)) {
+        eventsById.set(id, event);
+      }
+    }
+  }
+  return [...eventsWithoutId, ...eventsById.values()];
+};
+
+const collectRanges = (options: FetchEventsOptions): Promise<CollectedRange[] | FullSyncRequiredResult> => {
+  const { accessToken, calendarId, deltaLink, timeMin, timeMax, rateLimiter, signal } = options;
+  const pageOptions: PageFetchOptions = { accessToken, calendarId, rateLimiter, signal };
+  if (deltaLink) {
+    return collectDeltaRanges(pageOptions, deltaLink);
+  }
+  if (timeMin && timeMax) {
+    return collectWindowRanges(pageOptions, timeMin, timeMax);
+  }
+  throw new Error("Either deltaLink or timeMin/timeMax is required");
+};
+
+const fetchCalendarEvents = async (options: FetchEventsOptions): Promise<FetchEventsResult> => {
+  const { accessToken, calendarId, deltaLink, timeMin, timeMax, rateLimiter, signal } = options;
+  const isDeltaSync = Boolean(deltaLink);
+
+  const ranges = await collectRanges(options);
+  if (!Array.isArray(ranges)) {
     return { events: [], fullSyncRequired: true };
   }
 
-  collectEvents(initialResult.data.value ?? []);
-
-  let lastDeltaLink = initialResult.data["@odata.deltaLink"];
-  let nextLink = initialResult.data["@odata.nextLink"];
-
-  while (nextLink) {
-    const pageResult = await fetchEventsPage({
-      accessToken,
-      calendarId,
-      nextLink,
-      rateLimiter,
-      timeMax,
-      timeMin,
-      signal,
-    });
-
-    if (pageResult.fullSyncRequired) {
-      return { events: [], fullSyncRequired: true };
-    }
-
-    collectEvents(pageResult.data.value ?? []);
-
-    if (pageResult.data["@odata.deltaLink"]) {
-      lastDeltaLink = pageResult.data["@odata.deltaLink"];
-    }
-    nextLink = pageResult.data["@odata.nextLink"];
-  }
-
-  let latestChangedEvents = [
-    ...changedEventsWithoutId,
-    ...changedEventsById.values(),
-  ];
+  const nextDeltaLink = encodeDeltaLinks(ranges);
+  let latestChangedEvents = mergeRangeEvents(ranges);
   if (isDeltaSync && latestChangedEvents.some((event) => event.type === SERIES_MASTER_TYPE)) {
     return { events: [], fullSyncRequired: true };
   }
@@ -512,7 +626,7 @@ const fetchCalendarEvents = async (options: FetchEventsOptions): Promise<FetchEv
     events: latestChangedEvents.filter((event) => !event["@removed"] && !event.isCancelled),
     fullSyncRequired: false,
     isDeltaSync,
-    nextDeltaLink: lastDeltaLink,
+    ...nextDeltaLink && { nextDeltaLink },
     unexpandedSeriesMasterCount,
   };
 

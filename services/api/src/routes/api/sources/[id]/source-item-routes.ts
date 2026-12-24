@@ -3,6 +3,7 @@ import type { SourcePatchBody } from "@/utils/request-body";
 import { sourcePatchBodySchema } from "@/utils/request-body";
 import { idParamSchema } from "@/utils/request-query";
 import { ErrorResponse } from "@/utils/responses";
+import { redactSourceUrls } from "@/utils/source-url";
 
 const EVENT_FILTER_FIELDS = [
   "excludeAllDayEvents",
@@ -193,7 +194,7 @@ const handlePatchSourceRoute = async (
     return ErrorResponse.notFound().toResponse();
   }
 
-  return Response.json(updated);
+  return Response.json(redactSourceUrls(updated));
 };
 
 export { handlePatchSourceRoute };
