@@ -11,6 +11,7 @@ import {
 
 const user = pgTable("user", {
   agentFeedbackEnabled: boolean().notNull().default(true),
+  weekStartsOn: integer().notNull().default(0),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   email: text().notNull().unique(),
   emailVerified: boolean().notNull().default(false),

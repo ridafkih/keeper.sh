@@ -862,6 +862,13 @@
       "when": 1796976306130,
       "tag": "0122_meeting_links_default_on",
       "breakpoints": true
+    },
+    {
+      "idx": 123,
+      "version": "7",
+      "when": 1796976307130,
+      "tag": "0123_user_week_starts_on",
+      "breakpoints": true
     }
   ]
 }

@@ -13,6 +13,7 @@ import { BackButton } from "@/components/ui/primitives/back-button";
 import { useSession } from "@/hooks/use-session";
 import { useApiTokens } from "@/hooks/use-api-tokens";
 import { useAccountSettings } from "@/hooks/use-account-settings";
+import type { WeekStartsOn } from "@/hooks/use-account-settings";
 import { usePasskeys } from "@/hooks/use-passkeys";
 import { useHasPassword } from "@/hooks/use-has-password";
 import { useHasOidcAccount } from "@/hooks/use-has-oidc-account";
@@ -32,6 +33,7 @@ import {
   NavigationMenuItemLabel,
   NavigationMenuItemTrailing,
 } from "@/components/ui/composites/navigation-menu/navigation-menu-items";
+import CalendarDays from "lucide-react/dist/esm/icons/calendar-days";
 import { setAnalyticsConsent, track, ANALYTICS_EVENTS } from "@/lib/analytics";
 import { useEffectiveConsent } from "@/hooks/use-effective-consent";
 import { Text } from "@/components/ui/primitives/text";
@@ -64,7 +66,7 @@ function SettingsPage() {
   const { data: hasOidcAccount = false } = useHasOidcAccount(oidcEnabled);
   const [oidcLinkError, setOidcLinkError] = useState<string | null>(null);
   const [isLinkingOidc, setIsLinkingOidc] = useState(false);
-  const { settings: accountSettings, setAgentFeedbackEnabled } = useAccountSettings();
+  const { settings: accountSettings, setAgentFeedbackEnabled, setWeekStartsOn } = useAccountSettings();
   const analyticsConsent = useEffectiveConsent();
   const handleAnalyticsToggle = useCallback((checked: boolean) => {
     track(ANALYTICS_EVENTS.analytics_consent_changed, { granted: checked });
@@ -178,6 +180,34 @@ function SettingsPage() {
           </NavigationMenuItemIcon>
           <NavigationMenuItemLabel>Agent feedback</NavigationMenuItemLabel>
         </NavigationMenuToggleItem>
+        <NavigationMenuItem>
+          <NavigationMenuItemIcon>
+            <CalendarDays size={15} />
+          </NavigationMenuItemIcon>
+          <NavigationMenuItemLabel>Week starts on</NavigationMenuItemLabel>
+          <NavigationMenuItemTrailing>
+            <select
+              aria-label="Week starts on"
+              className="rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground"
+              value={accountSettings?.weekStartsOn ?? 0}
+              disabled={!accountSettings}
+              onChange={(event) => {
+                const value = Number(event.currentTarget.value);
+                if (value >= 0 && value <= 6) {
+                  setWeekStartsOn(value as WeekStartsOn);
+                }
+              }}
+            >
+              <option value={0}>Sunday</option>
+              <option value={1}>Monday</option>
+              <option value={2}>Tuesday</option>
+              <option value={3}>Wednesday</option>
+              <option value={4}>Thursday</option>
+              <option value={5}>Friday</option>
+              <option value={6}>Saturday</option>
+            </select>
+          </NavigationMenuItemTrailing>
+        </NavigationMenuItem>
       </NavigationMenu>
       <NavigationMenu>
         <NavigationMenuButtonItem onClick={() => setDeleteOpen(true)}>
