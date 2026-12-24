@@ -1747,6 +1747,7 @@ const ingestIcsSources = async (
                   calendarId: source.calendarId,
                   url: currentSource.url,
                   database,
+                  defaultTimeZone: env.ICS_DEFAULT_TIMEZONE,
                   safeFetchOptions: { ...safeFetchOptions, signal },
                   plan: createSourceIngestionPlan(
                     ranges.historicRange,

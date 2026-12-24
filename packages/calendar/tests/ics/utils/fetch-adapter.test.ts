@@ -228,6 +228,69 @@ describe("createIcsSourceFetcher", () => {
     expect(result.unsupportedEventUids).toEqual(["ambiguous-floating-event@test"]);
   });
 
+  it("interprets floating event times without X-WR-TIMEZONE in the configured default timezone", async () => {
+    const { createIcsSourceFetcher } = await import("../../../src/ics/utils/fetch-adapter");
+    const floatingIcs = [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//test//test//EN",
+      "BEGIN:VEVENT",
+      "UID:default-zone-event@test",
+      "DTSTART:20260710T163000",
+      "DTEND:20260710T171000",
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n");
+    mockPullRemoteCalendar.mockResolvedValueOnce({ ical: floatingIcs });
+    mockPrepareCalendarSnapshot.mockResolvedValueOnce({
+      changed: true,
+      snapshot: { contentHash: "hash-default-zone", ical: floatingIcs },
+    });
+
+    const result = await createIcsSourceFetcher({
+      ...buildConfig(),
+      defaultTimeZone: "Europe/London",
+    }).fetchEvents();
+
+    expect(result.events[0]).toMatchObject({
+      startTime: new Date("2026-07-10T15:30:00.000Z"),
+      endTime: new Date("2026-07-10T16:10:00.000Z"),
+      startTimeZone: "Europe/London",
+    });
+    expect(result.unsupportedEventUids ?? []).toEqual([]);
+  });
+
+  it("prefers the feed's X-WR-TIMEZONE over the configured default timezone", async () => {
+    const { createIcsSourceFetcher } = await import("../../../src/ics/utils/fetch-adapter");
+    const floatingIcs = [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//test//test//EN",
+      "X-WR-TIMEZONE:America/Edmonton",
+      "BEGIN:VEVENT",
+      "UID:declared-zone-event@test",
+      "DTSTART:20260310T090000",
+      "DTEND:20260310T100000",
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n");
+    mockPullRemoteCalendar.mockResolvedValueOnce({ ical: floatingIcs });
+    mockPrepareCalendarSnapshot.mockResolvedValueOnce({
+      changed: true,
+      snapshot: { contentHash: "hash-declared-zone", ical: floatingIcs },
+    });
+
+    const result = await createIcsSourceFetcher({
+      ...buildConfig(),
+      defaultTimeZone: "Europe/London",
+    }).fetchEvents();
+
+    expect(result.events[0]).toMatchObject({
+      startTime: new Date("2026-03-10T15:00:00.000Z"),
+      startTimeZone: "America/Edmonton",
+    });
+  });
+
   it("passes calendar timezone metadata to event interpretation", async () => {
     const { createIcsSourceFetcher } = await import("../../../src/ics/utils/fetch-adapter");
     mockPullRemoteCalendar.mockResolvedValueOnce({

@@ -40,6 +40,12 @@ interface IcsSourceFetcherConfig {
   database: BunSQLDatabase;
   safeFetchOptions?: SafeFetchOptions;
   plan: SourceIngestionPlan;
+  /*
+   * Zone for floating times in a feed that declares no X-WR-TIMEZONE. Without
+   * one, those events are withheld as unsupported. A feed's own X-WR-TIMEZONE
+   * always wins.
+   */
+  defaultTimeZone?: string;
 }
 
 interface IcsSourceEventContext {
@@ -400,7 +406,8 @@ const createIcsSourceFetcher = (config: IcsSourceFetcherConfig): IcsSourceFetche
           icsString: ical,
           patches: [coerceCompliantDate],
         });
-        const timeZone = normalizeTimezone(initialCalendar.nonStandard?.wrTimezone);
+        const timeZone = normalizeTimezone(initialCalendar.nonStandard?.wrTimezone)
+          ?? normalizeTimezone(config.defaultTimeZone);
         const normalizedIcal = normalizeFloatingEventDates(ical, timeZone);
         let calendar = initialCalendar;
         if (normalizedIcal.ical !== ical) {

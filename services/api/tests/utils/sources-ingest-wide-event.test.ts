@@ -63,6 +63,7 @@ vi.mock("@keeper.sh/sync", () => ({
 }));
 
 vi.mock("@/context", () => ({ database: {}, premiumService: {}, redis: {} }));
+vi.mock("@/env", () => ({ default: {} }));
 
 vi.mock("../../src/utils/source-ingestion-ranges", () => ({
   buildSourceIngestionPlan: () => Promise.resolve({}),
