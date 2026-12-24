@@ -16,12 +16,16 @@
     "clean": "rimraf --glob **/{.turbo,node_modules,.next/}/",
     "dev": "turbo run dev dev:root",
     "dev:root": "docker compose up --force-recreate",
-    "types": "turbo run types --parallel",
+    "types": "turbo run types",
     "build": "turbo run build",
     "start": "turbo run start",
     "test": "turbo run test",
     "lint": "turbo run lint",
-    "unused": "knip"
+    "unused": "knip",
+    "test:affected": "turbo run test --affected --continue=always",
+    "types:affected": "turbo run types --affected",
+    "lint:affected": "turbo run lint --affected",
+    "check:affected": "turbo run types lint test --affected --continue=always"
   },
   "type": "module",
   "workspaces": {
