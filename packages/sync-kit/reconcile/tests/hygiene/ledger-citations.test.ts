@@ -8,8 +8,14 @@ interface Citation {
 
 const ledgerText = (): Promise<string> => Bun.file(`${packageRoot}../LEARNINGS.md`).text();
 
-const reconcileSectionOf = (ledger: string): string =>
-  ledger.slice(ledger.indexOf("# sync-reconcile learnings ledger"));
+const reconcileSectionOf = (ledger: string): string => {
+  const start = ledger.indexOf("# sync-reconcile learnings ledger");
+  const next = ledger.indexOf("\n# ", start + 1);
+  if (next === -1) {
+    return ledger.slice(start);
+  }
+  return ledger.slice(start, next);
+};
 
 const citationsIn = (section: string): readonly Citation[] =>
   [...section.matchAll(/`(tests\/[^`\s]+\.test(?:-d)?\.ts) :: ([^`]+)`/g)].flatMap((match) => {
