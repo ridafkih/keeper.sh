@@ -97,10 +97,16 @@ const carriesASpan = (event: GraphEvent): boolean => {
 };
 
 const availabilityOf = (event: GraphEvent): Availability => {
-  if (event.showAs === "free" || event.showAs === "workingElsewhere") {
-    return "free";
+  switch (event.showAs) {
+    case "free":
+    case "oof":
+    case "workingElsewhere": {
+      return event.showAs;
+    }
+    default: {
+      return "busy";
+    }
   }
-  return "busy";
 };
 
 const visibilityOf = (event: GraphEvent): Visibility => {

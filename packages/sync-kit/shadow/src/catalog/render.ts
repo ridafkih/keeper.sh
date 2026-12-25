@@ -1,5 +1,11 @@
 import { assertNever } from "@keeper.sh/sync-protocol";
-import { calendarKeyString, tombstoneCauses, unresolvedReasons } from "@keeper.sh/sync-reconcile";
+import {
+  calendarKeyString,
+  conflictCauses,
+  destinationRetirementCauses,
+  tombstoneCauses,
+  unresolvedReasons,
+} from "@keeper.sh/sync-reconcile";
 import { coverageProofRefusals } from "../input/stored-coverage";
 import type { Catalog } from "./catalog";
 import type { DeletionEntry } from "./entries";
@@ -38,6 +44,22 @@ const unresolvedByReason = (catalog: Cataloged): LoggableCatalog =>
     unresolvedReasons.map((reason) => [
       `shadow.unresolved.${reason}.total`,
       catalog.unresolved.filter((entry) => entry.reason === reason).length,
+    ]),
+  );
+
+const conflictsByCause = (catalog: Cataloged): LoggableCatalog =>
+  Object.fromEntries(
+    conflictCauses.map((cause) => [
+      `shadow.conflicts.cause.${cause}`,
+      catalog.conflicts.filter((entry) => entry.cause === cause).length,
+    ]),
+  );
+
+const retirementsByCause = (catalog: Cataloged): LoggableCatalog =>
+  Object.fromEntries(
+    destinationRetirementCauses.map((cause) => [
+      `shadow.retirements.cause.${cause}`,
+      catalog.retirements.filter((entry) => entry.cause === cause).length,
     ]),
   );
 
@@ -114,6 +136,10 @@ const renderCataloged = (catalog: Cataloged, limits: ShadowLimits): LoggableCata
     contextBounds(limits),
   ),
   ...unresolvedByReason(catalog),
+  "shadow.conflicts.total": catalog.conflicts.length,
+  ...conflictsByCause(catalog),
+  "shadow.retirements.total": catalog.retirements.length,
+  ...retirementsByCause(catalog),
   "shadow.coverage.proven_count": countOf(catalog.coverage, (verdict) => verdict.kind === "proven"),
   "shadow.coverage.unproven_count": countOf(
     catalog.coverage,

@@ -30,6 +30,9 @@ const coverageProofRefusals = [
 ] as const;
 type CoverageProofRefusal = (typeof coverageProofRefusals)[number];
 
+const coverageRules = ["everySourceOrNone", "perSource"] as const;
+type CoverageRule = (typeof coverageRules)[number];
+
 type SourceCoverageProof =
   | {
       readonly kind: "proven";
@@ -161,10 +164,11 @@ const sourceCoverageFrom = (request: CoverageProofRequest): SourceCoverageProof 
   };
 };
 
-export { coverageProofRefusals, sourceCoverageFrom };
+export { coverageProofRefusals, coverageRules, sourceCoverageFrom };
 export type {
   CoverageProofRefusal,
   CoverageProofRequest,
+  CoverageRule,
   SourceCoverageProof,
   StoredSourceCoverage,
 };

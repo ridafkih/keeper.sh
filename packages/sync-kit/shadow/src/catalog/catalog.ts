@@ -1,14 +1,16 @@
 import type { CalendarKey } from "@keeper.sh/sync-protocol";
 import { assertNever } from "@keeper.sh/sync-protocol";
-import type { Plan } from "@keeper.sh/sync-reconcile";
-import { ReconcileInternalDataError } from "@keeper.sh/sync-reconcile";
+import type { DestinationRetirement } from "@keeper.sh/sync-reconcile";
+import { ReconcileInternalDataError, calendarKeyString } from "@keeper.sh/sync-reconcile";
 import { ShadowInternalDataError } from "../errors";
 import type { ShadowOptions } from "../options";
 import type { Translation, TranslationUnit } from "../translate/unit";
 import type { TranslationRefusal } from "../translate/refusal";
+import { conflictsOf } from "./conflicts";
 import { deletionsOf, forgottenRowsOf } from "./deletions";
 import type {
   CatalogCaveat,
+  ConflictEntry,
   CoverageVerdict,
   CreationEntry,
   DeletionEntry,
@@ -18,7 +20,9 @@ import type {
   UpdateEntry,
 } from "./entries";
 import { inSignatureOrder, signatureOf } from "./order";
-import { unresolvedOf } from "./unresolved";
+import { retirementsOf, settledAcrossTheDestination } from "./retirements";
+import type { PlannedUnit } from "./retirements";
+import { unattributableCopiesOf, unresolvedOf } from "./unresolved";
 import { creationsOf, replacementsOf, updatesOf } from "./writes";
 
 type Catalog =
@@ -31,6 +35,8 @@ type Catalog =
       readonly updates: readonly UpdateEntry[];
       readonly forgottenLocalRows: readonly ForgottenRowEntry[];
       readonly unresolved: readonly UnresolvedEntry[];
+      readonly conflicts: readonly ConflictEntry[];
+      readonly retirements: readonly DestinationRetirement[];
       readonly coverage: readonly CoverageVerdict[];
       readonly caveats: readonly CatalogCaveat[];
       readonly identitiesConsidered: number;
@@ -60,11 +66,6 @@ type Catalog =
       readonly deletions?: never;
       readonly reason?: never;
     };
-
-interface PlannedUnit {
-  readonly unit: TranslationUnit;
-  readonly plan: Plan;
-}
 
 type Planning =
   | { readonly kind: "planned"; readonly planned: readonly PlannedUnit[] }
@@ -137,43 +138,62 @@ const unresolvedSignatureOf = (entry: UnresolvedEntry): string =>
 const forgottenSignatureOf = (entry: ForgottenRowEntry): string =>
   signatureOf([entry.identityKey, entry.cause]);
 
+const conflictSignatureOf = (entry: ConflictEntry): string =>
+  signatureOf([calendarKeyString(entry.sourceCalendar), entry.identityKey, entry.cause]);
+
 const identitiesConsideredIn = (planned: readonly PlannedUnit[]): number =>
   planned.reduce((total, unit) => total + unit.plan.diagnostics.identitiesConsidered, 0);
 
 const catalogOfPlanned = (
   translation: Extract<Translation, { kind: "translated" }>,
   planned: readonly PlannedUnit[],
-): Catalog => ({
-  kind: "cataloged",
-  destination: translation.destination,
-  deletions: inSignatureOrder(
-    planned.flatMap((entry) => deletionsOf(entry)),
-    (entry) => entry.signature,
-  ),
-  replacements: inSignatureOrder(
-    planned.flatMap((entry) => replacementsOf(entry)),
-    (entry) => entry.signature,
-  ),
-  creations: inSignatureOrder(
-    planned.flatMap((entry) => creationsOf(entry)),
-    (entry) => entry.signature,
-  ),
-  updates: inSignatureOrder(
-    planned.flatMap((entry) => updatesOf(entry)),
-    (entry) => entry.signature,
-  ),
-  forgottenLocalRows: inSignatureOrder(
-    planned.flatMap((entry) => forgottenRowsOf(entry)),
-    forgottenSignatureOf,
-  ),
-  unresolved: inSignatureOrder(
-    planned.flatMap((entry) => unresolvedOf(entry)),
-    unresolvedSignatureOf,
-  ),
-  coverage: planned.map((entry) => verdictOf(entry)),
-  caveats: translation.caveats,
-  identitiesConsidered: identitiesConsideredIn(planned),
-});
+): Catalog => {
+  const retirements = retirementsOf(translation.retirement, planned);
+  return {
+    kind: "cataloged",
+    destination: translation.destination,
+    deletions: inSignatureOrder(
+      planned.flatMap((entry) => deletionsOf(entry)),
+      (entry) => entry.signature,
+    ),
+    replacements: inSignatureOrder(
+      planned.flatMap((entry) => replacementsOf(entry)),
+      (entry) => entry.signature,
+    ),
+    creations: inSignatureOrder(
+      planned.flatMap((entry) => creationsOf(entry)),
+      (entry) => entry.signature,
+    ),
+    updates: inSignatureOrder(
+      planned.flatMap((entry) => updatesOf(entry)),
+      (entry) => entry.signature,
+    ),
+    forgottenLocalRows: inSignatureOrder(
+      planned.flatMap((entry) => forgottenRowsOf(entry)),
+      forgottenSignatureOf,
+    ),
+    unresolved: settledAcrossTheDestination(
+      inSignatureOrder(
+        [
+          ...planned.flatMap((entry) => unresolvedOf(entry)),
+          ...unattributableCopiesOf(translation.retirement),
+        ],
+        unresolvedSignatureOf,
+      ),
+      translation.retirement,
+      planned,
+      retirements,
+    ),
+    conflicts: inSignatureOrder(
+      planned.flatMap((entry) => conflictsOf(entry)),
+      conflictSignatureOf,
+    ),
+    retirements,
+    coverage: planned.map((entry) => verdictOf(entry)),
+    caveats: translation.caveats,
+    identitiesConsidered: identitiesConsideredIn(planned),
+  };
+};
 
 const catalogOrShadowRefusal = (
   translation: Extract<Translation, { kind: "translated" }>,

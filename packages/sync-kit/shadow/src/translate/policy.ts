@@ -22,6 +22,24 @@ const coverageBySourceOf = (
 ): ReadonlyMap<string, ProvenCoverage> =>
   new Map(proofs.map((proof) => [calendarKeyString(proof.calendar), provenCoverageOf(proof)]));
 
+const destinationCoverageOf = (
+  input: DestinationSyncInput,
+): Pick<ReconciliationPolicy, "destinationCoverage"> => {
+  if (!input.destinationRead) {
+    return {};
+  }
+  return { destinationCoverage: input.destinationRead };
+};
+
+const writeExplanationsOf = (
+  options: ShadowOptions,
+): Pick<ReconciliationPolicy, "explainWrites"> => {
+  if (!options.explainWrites) {
+    return {};
+  }
+  return { explainWrites: true };
+};
+
 const buildPolicy = (request: PolicyRequest): ReconciliationPolicy => ({
   installation: request.input.installation,
   destination: request.input.destination,
@@ -30,6 +48,8 @@ const buildPolicy = (request: PolicyRequest): ReconciliationPolicy => ({
   coverageBySource: coverageBySourceOf(request.proofs),
   withinWindow: request.options.withinWindow,
   limits: request.options.planLimits,
+  ...destinationCoverageOf(request.input),
+  ...writeExplanationsOf(request.options),
 });
 
 export { buildPolicy };

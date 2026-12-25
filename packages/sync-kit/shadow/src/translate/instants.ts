@@ -48,6 +48,18 @@ const instantsOfCoverage = (stored: StoredSourceCoverage): readonly Instant[] =>
     stored.futureRange?.end,
   ].filter((instant) => isRecordedInstant(instant));
 
+const instantsOfRetirement = (input: DestinationSyncInput): readonly Instant[] => {
+  if (!input.retirement) {
+    return [];
+  }
+  const { unlinkedMirrors, unclaimedCopyCoverage } = input.retirement;
+  const times = unlinkedMirrors.flatMap((mirror) => instantsOfTime(mirror.time));
+  if (!unclaimedCopyCoverage) {
+    return times;
+  }
+  return [...times, unclaimedCopyCoverage.start, unclaimedCopyCoverage.end];
+};
+
 const instantsOfInput = (
   input: DestinationSyncInput,
   options: ShadowOptions,
@@ -59,6 +71,7 @@ const instantsOfInput = (
   ...input.storedSourceEvents.flatMap((stored) => instantsOfTime(stored.time)),
   ...input.mirrors.flatMap((mirror) => instantsOfIdentity(mirror.sourceIdentity)),
   ...input.mirrors.flatMap((mirror) => instantsOfTime(mirror.mirroredTime)),
+  ...instantsOfRetirement(input),
 ];
 
 const nonCanonicalInstantIn = (

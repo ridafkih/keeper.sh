@@ -54,6 +54,12 @@ const showAsOf = (availability: Availability): FreeBusyStatus => {
     case "busy": {
       return "busy";
     }
+    case "oof": {
+      return "oof";
+    }
+    case "workingElsewhere": {
+      return "workingElsewhere";
+    }
     default: {
       return assertNever(availability);
     }

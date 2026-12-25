@@ -2,6 +2,7 @@ import type {
   IdempotencyKey,
   NormalizedContent,
   RemoteEvent,
+  RemoteEventId,
   WriteIntent,
 } from "@keeper.sh/sync-protocol";
 import { calendarKeyString } from "../identity/calendar-key";
@@ -22,9 +23,10 @@ import { startInstantOf, timeShapeOf } from "../state/event-shape";
 import type { KnownEvent, KnownIndex } from "../state/known";
 import type { Mapping, MappingIndexes } from "../state/mappings";
 import type { MirrorIndex } from "../state/mirrors";
+import { copyProvenMissing } from "../state/mirrors";
 import { revisionOutranks } from "../state/revision";
 import { conflictCauseOf } from "./conflicts";
-import type { Conflict, PlannedWrite, Unresolved } from "./plan";
+import type { Conflict, PlannedWrite, Unresolved, WriteCause, WriteExplanation } from "./plan";
 import { observedPreconditionOf, samePrecondition } from "./preconditions";
 import { pairReassignedOccurrences } from "./reassignment";
 import type { Reassignment, ReassignmentPairing } from "./reassignment";
@@ -61,6 +63,15 @@ const mirrorIdempotencyKey = (
   value: joinOnNul([calendarKeyString(policy.destination.key), sourceIdentityKey(identity)]),
 });
 
+const recreatedMirrorIdempotencyKey = (
+  identity: SourceIdentity,
+  missing: RemoteEventId,
+  policy: ReconciliationPolicy,
+): IdempotencyKey => ({
+  kind: "idempotencyKey",
+  value: joinOnNul([mirrorIdempotencyKey(identity, policy).value, missing.value]),
+});
+
 const normalizedContentOf = (
   event: RemoteEvent,
   policy: ReconciliationPolicy,
@@ -81,6 +92,19 @@ const createIntentFor = (
   content: normalizedContentOf(observation.event, policy),
   provenance: { kind: "ours", installation: policy.installation },
   precondition: { kind: "absent" },
+});
+
+const recreateIntentFor = (
+  observation: IdentifiedEvent,
+  mapping: Mapping,
+  policy: ReconciliationPolicy,
+): Extract<WriteIntent, { kind: "create" }> => ({
+  ...createIntentFor(observation, policy),
+  idempotencyKey: recreatedMirrorIdempotencyKey(
+    observation.identity,
+    mapping.destination.id,
+    policy,
+  ),
 });
 
 const updateIntentFor = (
@@ -154,6 +178,57 @@ const mirrorIsNoLongerTheOneWeWrote = (mapping: Mapping, mirror: RemoteEvent): b
 const observedMirrorFor = (mapping: Mapping, input: WriteInput): RemoteEvent | null =>
   input.mirrors.byId.get(mapping.destination.id.value) ?? null;
 
+const mirrorProvenMissing = (
+  mapping: Mapping,
+  row: KnownEvent | undefined,
+  input: WriteInput,
+): boolean =>
+  copyProvenMissing(
+    { id: mapping.destination.id, placement: row ?? null },
+    input.mirrors,
+    input.policy.destinationCoverage ?? { kind: "unverified" },
+    input.policy.withinWindow,
+  );
+
+const explainedBy = (
+  cause: WriteCause,
+  observation: IdentifiedEvent,
+  mapping: Mapping | null,
+  policy: ReconciliationPolicy,
+): { readonly explanation?: WriteExplanation } => {
+  if (!policy.explainWrites) {
+    return {};
+  }
+  return {
+    explanation: {
+      cause,
+      sourceId: observation.event.id,
+      mirrorId: mapping?.destination.id ?? null,
+    },
+  };
+};
+
+const decideRecreation = (
+  observation: IdentifiedEvent,
+  mapping: Mapping,
+  input: WriteInput,
+): Decision => {
+  if (!writableIntoMirrorWindow(observation.event, input.policy)) {
+    return nothingToDo;
+  }
+  return {
+    kind: "write",
+    write: {
+      kind: "single",
+      at: startInstantOf(observation.event),
+      identity: mapping.sourceIdentity,
+      intent: recreateIntentFor(observation, mapping, input.policy),
+      supersedes: mapping.destination,
+      ...explainedBy("mirrorMissing", observation, mapping, input.policy),
+    },
+  };
+};
+
 const decideMappedWrite = (
   observation: IdentifiedEvent,
   mapping: Mapping,
@@ -175,6 +250,9 @@ const decideMappedWrite = (
   if (row && !sameSource(mapping.sourceFingerprint, baseline)) {
     return { kind: "conflict", conflict: staleMappingConflict(mapping, row) };
   }
+  if (mirrorProvenMissing(mapping, row, input)) {
+    return decideRecreation(observation, mapping, input);
+  }
   const unchanged = sameSource(sourceFingerprintOf(event.fingerprint), baseline);
   if (unchanged && mirror && mirrorDivergedFromTheMapping(mapping, mirror)) {
     return { kind: "conflict", conflict: conflictFor(mapping, event, mirror) };
@@ -192,6 +270,7 @@ const decideMappedWrite = (
       at: startInstantOf(event),
       identity: observation.identity,
       intent: updateIntentFor(event, mapping, input.policy),
+      ...explainedBy("sourceChanged", observation, mapping, input.policy),
     },
   };
 };
@@ -216,6 +295,10 @@ const decideReassignedWrite = (reassignment: Reassignment, input: WriteInput): D
   if (mirror && mirrorIsNoLongerTheOneWeWrote(mapping, mirror)) {
     return { kind: "conflict", conflict: conflictFor(mapping, observation.event, mirror) };
   }
+  const retiredRow = input.known.byIdentity.get(sourceIdentityKey(mapping.sourceIdentity));
+  if (mirrorProvenMissing(mapping, retiredRow, input)) {
+    return decideRecreation(observation, mapping, input);
+  }
   const settledRow = input.known.byIdentity.get(sourceIdentityKey(observation.identity));
   if (
     settledRow &&
@@ -226,7 +309,6 @@ const decideReassignedWrite = (reassignment: Reassignment, input: WriteInput): D
   if (!writableIntoMirrorWindow(observation.event, input.policy)) {
     return nothingToDo;
   }
-  const retiredRow = input.known.byIdentity.get(sourceIdentityKey(mapping.sourceIdentity));
   if (representationChanged(retiredRow, observation.event)) {
     return {
       kind: "write",
@@ -236,6 +318,7 @@ const decideReassignedWrite = (reassignment: Reassignment, input: WriteInput): D
         identity: mapping.sourceIdentity,
         retire: retireIntentFor(mapping, input.mirrors, input.policy),
         recreate: createIntentFor(observation, input.policy),
+        ...explainedBy("representationChanged", observation, mapping, input.policy),
       },
     };
   }
@@ -246,6 +329,7 @@ const decideReassignedWrite = (reassignment: Reassignment, input: WriteInput): D
       at: startInstantOf(observation.event),
       identity: mapping.sourceIdentity,
       intent: updateIntentFor(observation.event, mapping, input.policy),
+      ...explainedBy("occurrenceReidentified", observation, mapping, input.policy),
     },
   };
 };
@@ -261,6 +345,7 @@ const decideCreate = (observation: IdentifiedEvent, input: WriteInput): Decision
       at: startInstantOf(observation.event),
       identity: observation.identity,
       intent: createIntentFor(observation, input.policy),
+      ...explainedBy("sourceIsNew", observation, null, input.policy),
     },
   };
 };
@@ -303,29 +388,18 @@ const unmappedObservations = (input: WriteInput): readonly IdentifiedEvent[] =>
     (observation) => !input.indexes.bySourceIdentity.has(sourceIdentityKey(observation.identity)),
   );
 
-const refusedPairingReported = (pairing: ReassignmentPairing): readonly Unresolved[] => {
-  if (!pairing.refused) {
-    return [];
-  }
-  return pairing.unpairedMappings.map((mapping) => ({
+const refusedPairingReported = (pairing: ReassignmentPairing): readonly Unresolved[] =>
+  pairing.refusedMappings.map((mapping) => ({
     identity: mapping.sourceIdentity,
     id: null,
     reason: "pairingCeilingExceeded",
   }));
-};
 
-const mappingsShieldedFromTombstoning = (pairing: ReassignmentPairing): readonly string[] => {
-  const reassigned = pairing.reassignments.map((reassignment) =>
-    sourceIdentityKey(reassignment.mapping.sourceIdentity),
-  );
-  if (!pairing.refused) {
-    return reassigned;
-  }
-  return [
-    ...reassigned,
-    ...pairing.unpairedMappings.map((mapping) => sourceIdentityKey(mapping.sourceIdentity)),
-  ];
-};
+const mappingsShieldedFromTombstoning = (pairing: ReassignmentPairing): readonly string[] =>
+  [
+    ...pairing.reassignments.map((reassignment) => reassignment.mapping),
+    ...pairing.refusedMappings,
+  ].map((mapping) => sourceIdentityKey(mapping.sourceIdentity));
 
 const deriveWrites = (input: WriteInput): WriteDerivation => {
   const pairing = pairReassignedOccurrences(

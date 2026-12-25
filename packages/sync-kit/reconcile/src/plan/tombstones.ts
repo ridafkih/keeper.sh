@@ -55,7 +55,12 @@ const tombstoneFor = (
   };
 };
 
-const retiredByTheMirrorWindow = (event: KnownEvent, input: TombstoneInput): boolean => {
+type MirrorWindowRetirement = Pick<
+  TombstoneInput,
+  "authority" | "scopeIsTheMirrorWindow" | "indexes" | "policy"
+>;
+
+const retiredByTheMirrorWindow = (event: KnownEvent, input: MirrorWindowRetirement): boolean => {
   if (!mayRetireItsOwnMirrors(input.authority)) {
     return false;
   }
@@ -71,7 +76,10 @@ const retiredByTheMirrorWindow = (event: KnownEvent, input: TombstoneInput): boo
   return !input.policy.withinWindow(input.policy.mirrorWindow, event.time);
 };
 
-const absenceIsProven = (event: KnownEvent, input: TombstoneInput): boolean => {
+const absenceIsProven = (
+  event: KnownEvent,
+  input: Pick<TombstoneInput, "coverage" | "policy">,
+): boolean => {
   if (input.coverage.kind === "unproven") {
     return false;
   }
@@ -194,5 +202,5 @@ const deriveTombstones = (input: TombstoneInput): TombstoneDerivation => {
   return { tombstones, unresolved };
 };
 
-export { deriveTombstones };
-export type { TombstoneDerivation, TombstoneInput };
+export { absenceIsProven, deriveTombstones, retiredByTheMirrorWindow };
+export type { MirrorWindowRetirement, TombstoneDerivation, TombstoneInput };

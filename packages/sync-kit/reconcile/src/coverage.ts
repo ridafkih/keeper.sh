@@ -10,6 +10,11 @@ type ProvenCoverage =
       readonly future: TimeWindow;
     };
 
+type DestinationCoverage =
+  | { readonly kind: "unverified" }
+  | { readonly kind: "wholeWindow" }
+  | { readonly kind: "namedMirrors"; readonly ids: ReadonlySet<string> };
+
 const insideProvenCoverage = (
   coverage: ProvenCoverage,
   time: EventTime,
@@ -29,4 +34,4 @@ const insideProvenCoverage = (
 };
 
 export { insideProvenCoverage };
-export type { ProvenCoverage };
+export type { DestinationCoverage, ProvenCoverage };

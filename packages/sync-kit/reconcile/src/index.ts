@@ -4,7 +4,7 @@ export { defaultPlanLimits, defaultWindowMembership } from "./policy";
 export type { PlanLimits, ReconciliationPolicy } from "./policy";
 
 export { insideProvenCoverage } from "./coverage";
-export type { ProvenCoverage } from "./coverage";
+export type { DestinationCoverage, ProvenCoverage } from "./coverage";
 
 export { sourceIdentityKey } from "./identity/source-identity";
 export type { SourceIdentity } from "./identity/source-identity";
@@ -45,6 +45,7 @@ export {
   cursorResetReasons,
   tombstoneCauses,
   unresolvedReasons,
+  writeCauses,
 } from "./plan/plan";
 export type {
   ApplicablePlan,
@@ -60,6 +61,8 @@ export type {
   TombstoneCause,
   Unresolved,
   UnresolvedReason,
+  WriteCause,
+  WriteExplanation,
 } from "./plan/plan";
 
 export { classifyProvenance, isRetirable, provenanceDispositions } from "./plan/echo";
@@ -74,5 +77,13 @@ export { deriveTombstones } from "./plan/tombstones";
 export type { TombstoneDerivation } from "./plan/tombstones";
 export { pairReassignedOccurrences } from "./plan/reassignment";
 export type { Reassignment, ReassignmentPairing } from "./plan/reassignment";
+
+export { destinationRetirementCauses, planDestinationRetirement } from "./plan/retirement";
+export type {
+  DestinationRetirement,
+  DestinationRetirementCause,
+  DestinationRetirementInput,
+  RetirableMirror,
+} from "./plan/retirement";
 
 export { planReconciliation } from "./plan/plan-reconciliation";

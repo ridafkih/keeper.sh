@@ -30,7 +30,9 @@ const transparencyOf = (availability: Availability): string => {
     case "free": {
       return "transparent";
     }
-    case "busy": {
+    case "busy":
+    case "oof":
+    case "workingElsewhere": {
       return "opaque";
     }
     default: {

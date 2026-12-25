@@ -6,7 +6,7 @@ import type {
   WritableCalendar,
 } from "@keeper.sh/sync-protocol";
 import { withinTimeWindow } from "@keeper.sh/sync-ical";
-import type { ProvenCoverage } from "./coverage";
+import type { DestinationCoverage, ProvenCoverage } from "./coverage";
 
 interface PlanLimits {
   readonly sampleCount: number;
@@ -30,6 +30,8 @@ interface ReconciliationPolicy {
   readonly coverageBySource: ReadonlyMap<string, ProvenCoverage>;
   readonly withinWindow: WindowMembership;
   readonly limits: PlanLimits;
+  readonly destinationCoverage?: DestinationCoverage;
+  readonly explainWrites?: boolean;
 }
 
 export { defaultPlanLimits, defaultWindowMembership };

@@ -44,4 +44,33 @@ describe("the one window predicate this package owns", () => {
       false,
     );
   });
+
+  test.each([
+    { name: "ending exactly at the window start", start: "2025-12-31T23:00:00.000Z", end: "2026-01-01T00:00:00.000Z", member: false },
+    { name: "ending one millisecond after the window start", start: "2025-12-31T23:00:00.000Z", end: "2026-01-01T00:00:00.001Z", member: true },
+    { name: "covering the whole window", start: "2025-12-31T23:00:00.000Z", end: "2027-01-01T01:00:00.000Z", member: true },
+    { name: "starting one millisecond before the window end", start: "2026-12-31T23:59:59.999Z", end: "2027-01-01T01:00:00.000Z", member: true },
+    { name: "zero-length at the window start", start: "2026-01-01T00:00:00.000Z", end: "2026-01-01T00:00:00.000Z", member: true },
+    { name: "zero-length just before the window start", start: "2025-12-31T23:59:59.999Z", end: "2025-12-31T23:59:59.999Z", member: false },
+    { name: "zero-length at the window end", start: "2027-01-01T00:00:00.000Z", end: "2027-01-01T00:00:00.000Z", member: false },
+    { name: "inverted across the window start", start: "2026-01-01T00:30:00.000Z", end: "2025-12-31T23:30:00.000Z", member: true },
+    { name: "inverted across the window end", start: "2027-01-01T00:30:00.000Z", end: "2026-12-31T23:30:00.000Z", member: false },
+  ])("ICAL-I25: a timed event $name has membership $member", ({ start, end, member }) => {
+    expect(withinTimeWindow(testWindow, timed(start, end))).toBe(member);
+  });
+
+  test.each([
+    { name: "the day before the window", startDate: "2025-12-31", endDate: "2026-01-01", member: false },
+    { name: "the first day of the window", startDate: "2026-01-01", endDate: "2026-01-02", member: true },
+    { name: "the last day of the window", startDate: "2026-12-31", endDate: "2027-01-01", member: true },
+    { name: "the day after the window", startDate: "2027-01-01", endDate: "2027-01-02", member: false },
+  ])("ICAL-I25: an all-day event on $name has membership $member", ({ startDate, endDate, member }) => {
+    const allDay: EventTime = {
+      kind: "allDay",
+      startDate: { kind: "calendarDate", value: startDate },
+      endDateExclusive: { kind: "calendarDate", value: endDate },
+    };
+
+    expect(withinTimeWindow(testWindow, allDay)).toBe(member);
+  });
 });

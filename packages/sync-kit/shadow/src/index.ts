@@ -3,10 +3,11 @@ export { ShadowInternalDataError } from "./errors";
 export { compareCanonicalUtcInstants, isCanonicalUtcInstant } from "./time/instant";
 export { epochMillisecondsOf, secondsBetween } from "./time/epoch";
 
-export { coverageProofRefusals, sourceCoverageFrom } from "./input/stored-coverage";
+export { coverageProofRefusals, coverageRules, sourceCoverageFrom } from "./input/stored-coverage";
 export type {
   CoverageProofRefusal,
   CoverageProofRequest,
+  CoverageRule,
   SourceCoverageProof,
   StoredSourceCoverage,
 } from "./input/stored-coverage";
@@ -14,19 +15,23 @@ export type {
 export {
   countsAgreeWithTheWithheldList,
   readIsComplete,
+  readSupportsASnapshot,
   withheldFromSource,
+  withheldRules,
   withheldTotalOf,
   withholdingCounters,
 } from "./input/read-completeness";
 export type {
   LocalReadCompleteness,
+  WithheldRule,
   WithheldSourceEvent,
   WithholdingCounter,
 } from "./input/read-completeness";
 
-export type { SourceReadWitness } from "./input/read-witness";
+export type { LockedSourceReadWitness, SourceReadWitness } from "./input/read-witness";
 export type {
   DestinationNormalizationWitness,
+  DestinationRetirementScope,
   DestinationSyncInput,
   MirrorRow,
   StoredSourceEvent,
@@ -50,6 +55,8 @@ export { buildObservedState } from "./translate/observed";
 export type { ObservedStateRequest } from "./translate/observed";
 export { buildPolicy } from "./translate/policy";
 export type { PolicyRequest } from "./translate/policy";
+export { buildRetirementBasis } from "./translate/retirement";
+export type { RetirementBasis, RetirementRequest } from "./translate/retirement";
 export { partitionBySourceCalendar } from "./translate/partition";
 export type { PartitionRequest, SourcePartition } from "./translate/partition";
 export { translateDestinationSync } from "./translate/translate";
@@ -60,6 +67,7 @@ export type { ShadowLimits } from "./catalog/limits";
 export { catalogCaveats, deleteHandleSources, deletionOrigins } from "./catalog/entries";
 export type {
   CatalogCaveat,
+  ConflictEntry,
   CoverageVerdict,
   CreationEntry,
   DeleteHandleSource,
@@ -73,6 +81,7 @@ export type {
   UpdateEntry,
 } from "./catalog/entries";
 export { deletionsOf, forgottenRowsOf } from "./catalog/deletions";
+export { conflictsOf } from "./catalog/conflicts";
 export { creationsOf, replacementsOf, updatesOf } from "./catalog/writes";
 export { unresolvedOf } from "./catalog/unresolved";
 export { boundedIdentifiers, boundedSampleOf } from "./catalog/sample";

@@ -1,6 +1,7 @@
 import type { RemoteEvent } from "@keeper.sh/sync-protocol";
-import type { Plan, Unresolved } from "@keeper.sh/sync-reconcile";
+import type { Plan, ProvenanceDisposition, Unresolved } from "@keeper.sh/sync-reconcile";
 import { classifyProvenance, sourceIdentityKey } from "@keeper.sh/sync-reconcile";
+import type { RetirementBasis } from "../translate/retirement";
 import type { TranslationUnit } from "../translate/unit";
 import type { UnresolvedEntry } from "./entries";
 import { destinationEventsOf } from "./resolution";
@@ -56,5 +57,27 @@ const unresolvedOf = (request: UnresolvedRequest): readonly UnresolvedEntry[] =>
   ...mirrorsOfAnotherInstallation(request),
 ];
 
-export { unresolvedOf };
+const unattributableDispositions: ReadonlySet<ProvenanceDisposition> = new Set([
+  "indeterminate",
+  "foreignInstallation",
+]);
+
+const unattributableCopiesOf = (basis: RetirementBasis | null): readonly UnresolvedEntry[] => {
+  if (!basis) {
+    return [];
+  }
+  const { destinationEvents, policy } = basis;
+  return destinationEvents
+    .filter((event) =>
+      unattributableDispositions.has(classifyProvenance(event, policy.installation)),
+    )
+    .map((event) => ({
+      reason: "provenanceIndeterminate",
+      identityKey: null,
+      id: event.id,
+      sourceCalendar: null,
+    }));
+};
+
+export { unattributableCopiesOf, unresolvedOf };
 export type { UnresolvedRequest };

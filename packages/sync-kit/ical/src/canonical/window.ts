@@ -24,8 +24,13 @@ const spanOf = (time: EventTime): Span => {
 };
 
 const withinTimeWindow = ((window: TimeWindow, time: EventTime): boolean => {
-  const span = spanOf(time);
-  return span.startMs < Date.parse(window.end.value) && span.endMs >= Date.parse(window.start.value);
+  const { startMs, endMs } = spanOf(time);
+  const windowStartMs = Date.parse(window.start.value);
+  const startsBeforeWindowEnd = startMs < Date.parse(window.end.value);
+  if (endMs <= startMs) {
+    return startMs >= windowStartMs && startsBeforeWindowEnd;
+  }
+  return endMs > windowStartMs && startsBeforeWindowEnd;
 }) satisfies WindowMembership;
 
 export { withinTimeWindow };

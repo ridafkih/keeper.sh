@@ -1,4 +1,5 @@
 import type {
+  Availability,
   EditableContent,
   NormalizedContent,
   RepresentabilityConstraint,
@@ -21,12 +22,19 @@ const canonicalOptionalText = (value: string | null): string | null => {
   return canonicalText(value);
 };
 
+const storableAvailability = (availability: Availability): Availability => {
+  if (availability === "free") {
+    return "free";
+  }
+  return "busy";
+};
+
 const shapedContent = (content: EditableContent): EditableContent => {
   const described = {
     title: canonicalText(content.title),
     description: canonicalOptionalText(content.description),
     location: canonicalOptionalText(content.location),
-    availability: content.availability,
+    availability: storableAvailability(content.availability),
     visibility: content.visibility,
   };
   if (content.recurrence !== null) {

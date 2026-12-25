@@ -1,5 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { IcsInternalDataError, parseStoredCanonicalEvent, projectIcsFeed } from "../../src/index";
+import {
+  IcsInternalDataError,
+  canonicalEventFingerprint,
+  parseStoredCanonicalEvent,
+  projectIcsFeed,
+} from "../../src/index";
 import { calendarWith, testScope, vevent } from "../support/feed";
 import { testOptions } from "../support/options";
 
@@ -32,7 +37,50 @@ const malformedStoredPayloads = [
   },
 ] as const;
 
+const storedWithAvailability = (availability: string) => ({
+  identity: { kind: "master", uid: { kind: "eventUid", value: "evt-1" } },
+  content: {
+    title: "x",
+    description: null,
+    location: null,
+    availability,
+    visibility: "default",
+    recurrence: null,
+    time: {
+      kind: "timed",
+      start: { kind: "instant", value: "2026-03-10T09:00:00.000Z" },
+      end: { kind: "instant", value: "2026-03-10T10:00:00.000Z" },
+      zone: null,
+    },
+  },
+  cancellations: [],
+});
+
 describe("data this package produced itself", () => {
+  test.each(["busy", "free", "oof", "workingElsewhere"])(
+    "ICAL-O41: a stored %s availability is read back unchanged",
+    (availability) => {
+      const parsed = parseStoredCanonicalEvent(storedWithAvailability(availability));
+
+      expect(parsed.content.availability).toBe(availability);
+    },
+  );
+
+  test("ICAL-O41: every stored availability has its own fingerprint", () => {
+    const fingerprints = ["busy", "free", "oof", "workingElsewhere"].map(
+      (availability) =>
+        canonicalEventFingerprint(parseStoredCanonicalEvent(storedWithAvailability(availability))).value,
+    );
+
+    expect(new Set(fingerprints).size).toBe(4);
+  });
+
+  test("ICAL-O41: a stored availability outside the four throws", () => {
+    expect(() => parseStoredCanonicalEvent(storedWithAvailability("tentative"))).toThrow(
+      IcsInternalDataError,
+    );
+  });
+
   for (const payload of malformedStoredPayloads) {
     test(`ICAL-O41: ${payload.name} throws rather than degrading to a one-off`, () => {
       expect(() => parseStoredCanonicalEvent(payload.value)).toThrow(IcsInternalDataError);

@@ -1,6 +1,6 @@
 import type { CatalogCaveat } from "../catalog/entries";
 import type { DestinationSyncInput } from "../input/destination-sync-input";
-import { readIsComplete } from "../input/read-completeness";
+import { readSupportsASnapshot } from "../input/read-completeness";
 import type { SourceCoverageProof } from "../input/stored-coverage";
 import { sourceCoverageFrom } from "../input/stored-coverage";
 import type { ShadowOptions } from "../options";
@@ -14,6 +14,7 @@ import { buildObservedState } from "./observed";
 import { partitionBySourceCalendar } from "./partition";
 import type { SourcePartition } from "./partition";
 import { buildPolicy } from "./policy";
+import { buildRetirementBasis } from "./retirement";
 import type { Translation, TranslationUnit } from "./unit";
 
 interface ProvenPartition {
@@ -33,7 +34,7 @@ const proofFor = (
       refusal: "noRecordedIngestWindow",
     };
   }
-  if (!readIsComplete(input.completeness)) {
+  if (!readSupportsASnapshot(input.completeness, options.withheldRule ?? "partialListing")) {
     return {
       kind: "unproven",
       calendar: partition.sourceCalendar,
@@ -71,6 +72,9 @@ const provenPartitions = (
     partition,
     proof: proofFor(partition, input, options),
   }));
+  if (options.coverageRule === "perSource") {
+    return proven;
+  }
   if (proven.every((entry) => entry.proof.kind === "proven")) {
     return proven;
   }
@@ -83,6 +87,8 @@ const whenTrue = <Item>(condition: boolean, items: readonly Item[]): readonly It
   }
   return items;
 };
+
+const suppressedRetirementCaveats: readonly CatalogCaveat[] = ["mirrorWindowRetirementSuppressed"];
 
 const stalenessCaveats: readonly CatalogCaveat[] = ["coverageStalerThanTheLiveEngineAccepts"];
 
@@ -98,8 +104,11 @@ const recordingWasTooOld = (proven: readonly ProvenPartition[]): boolean =>
 const anySourceIsUnproven = (proven: readonly ProvenPartition[]): boolean =>
   proven.some((entry) => entry.proof.kind === "unproven");
 
-const caveatsFor = (proven: readonly ProvenPartition[]): readonly CatalogCaveat[] => [
-  "mirrorWindowRetirementSuppressed",
+const caveatsFor = (
+  proven: readonly ProvenPartition[],
+  input: DestinationSyncInput,
+): readonly CatalogCaveat[] => [
+  ...whenTrue(!input.retirement, suppressedRetirementCaveats),
   "noSourceRemovalSignal",
   ...whenTrue(recordingWasTooOld(proven), stalenessCaveats),
   ...whenTrue(anySourceIsUnproven(proven), underReportCaveats),
@@ -109,6 +118,7 @@ const caveatsFor = (proven: readonly ProvenPartition[]): readonly CatalogCaveat[
 const unitOf = (
   proven: ProvenPartition,
   input: DestinationSyncInput,
+  options: ShadowOptions,
   policy: TranslationUnit["policy"],
   decodeStored: DecodeStoredEvent,
 ): TranslationUnit => ({
@@ -121,6 +131,7 @@ const unitOf = (
       completeness: input.completeness,
       proof: proven.proof,
       decodeStored,
+      withheldRule: options.withheldRule,
     }),
     destination: input.destinationListing,
   }),
@@ -165,8 +176,11 @@ const translateDestinationSync = (
   return {
     kind: "translated",
     destination,
-    units: proven.map((entry) => unitOf(entry, input, policy, decodeStoredCanonicalEvent)),
-    caveats: caveatsFor(proven),
+    units: proven.map((entry) =>
+      unitOf(entry, input, options, policy, decodeStoredCanonicalEvent),
+    ),
+    caveats: caveatsFor(proven, input),
+    retirement: buildRetirementBasis({ input, policy }),
   };
 };
 

@@ -1,3 +1,4 @@
+import type { Availability } from "@keeper.sh/sync-protocol";
 import { describe, expect, test } from "vitest";
 import { serialiseCalendarResource } from "../../src/index";
 import type { CanonicalEvent } from "../../src/index";
@@ -48,7 +49,36 @@ const overrideWith = (overrideUid: string): CanonicalEvent => ({
   cancellations: [],
 });
 
+const serialisedWithAvailability = (availability: Availability): string => {
+  const serialised = serialiseCalendarResource(
+    {
+      master: { ...master, content: { ...master.content, availability } },
+      overrides: [],
+      sequence: 0,
+    },
+    testOptions(),
+  );
+  if (serialised.kind !== "resource") {
+    return serialised.kind;
+  }
+  return serialised.text;
+};
+
 describe("serialising a recurrence set into one calendar object resource", () => {
+  test("RFC 5545 §3.8.2.7: a free event is written as transparent", () => {
+    expect(serialisedWithAvailability("free")).toContain("\r\nTRANSP:TRANSPARENT\r\n");
+  });
+
+  test.each(["busy", "oof", "workingElsewhere"] as const)(
+    "RFC 5545 §3.8.2.7: a %s event still blocks time and is never written as transparent",
+    (availability) => {
+      const text = serialisedWithAvailability(availability);
+
+      expect(text).toContain("BEGIN:VEVENT");
+      expect(text).not.toContain("TRANSP:TRANSPARENT");
+    },
+  );
+
   test("ICAL-O37: an override carrying a different UID is refused, never written", () => {
     expect(
       serialiseCalendarResource(

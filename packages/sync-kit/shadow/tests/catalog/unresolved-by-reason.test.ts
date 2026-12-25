@@ -60,7 +60,7 @@ describe("unresolved entries are kept per reason", () => {
 
     expect(catalog.unresolved.length).toBe(unresolvedReasons.length);
     for (const entry of catalog.unresolved) {
-      expect(entry.sourceCalendar.calendar.value).toBe("cal-source-a");
+      expect(entry.sourceCalendar?.calendar.value).toBe("cal-source-a");
     }
   });
 });

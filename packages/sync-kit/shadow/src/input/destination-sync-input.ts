@@ -18,12 +18,14 @@ import type {
   WritableCalendar,
 } from "@keeper.sh/sync-protocol";
 import type {
+  DestinationCoverage,
   MirrorFingerprint,
+  RetirableMirror,
   SourceFingerprint,
   SourceIdentity,
 } from "@keeper.sh/sync-reconcile";
 import type { LocalReadCompleteness } from "./read-completeness";
-import type { SourceReadWitness } from "./read-witness";
+import type { LockedSourceReadWitness, SourceReadWitness } from "./read-witness";
 import type { StoredSourceCoverage } from "./stored-coverage";
 
 interface DestinationNormalizationWitness {
@@ -54,9 +56,15 @@ interface MirrorRow {
   readonly mirroredTime: EventTime;
   readonly mirroredRecurring: boolean;
   readonly destination: RemoteRef;
+  readonly destinationUid: EventUid;
   readonly destinationCalendar: CalendarKey;
   readonly mirrorFingerprint: MirrorFingerprint;
   readonly precondition: ObservedPrecondition;
+}
+
+interface DestinationRetirementScope {
+  readonly unlinkedMirrors: readonly RetirableMirror[];
+  readonly unclaimedCopyCoverage: TimeWindow | null;
 }
 
 interface DestinationSyncInput {
@@ -70,12 +78,15 @@ interface DestinationSyncInput {
   readonly destinationListing: ChangeListing;
   readonly storedCoverage: readonly StoredSourceCoverage[];
   readonly completeness: LocalReadCompleteness;
-  readonly witness: SourceReadWitness;
+  readonly witness: SourceReadWitness | LockedSourceReadWitness;
   readonly normalization: DestinationNormalizationWitness;
+  readonly destinationRead?: DestinationCoverage;
+  readonly retirement?: DestinationRetirementScope;
 }
 
 export type {
   DestinationNormalizationWitness,
+  DestinationRetirementScope,
   DestinationSyncInput,
   MirrorRow,
   StoredSourceEvent,

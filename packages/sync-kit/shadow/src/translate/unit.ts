@@ -8,6 +8,7 @@ import type {
 import type { CatalogCaveat } from "../catalog/entries";
 import type { SourceCoverageProof } from "../input/stored-coverage";
 import type { TranslationRefusal } from "./refusal";
+import type { RetirementBasis } from "./retirement";
 
 interface TranslationUnit {
   readonly sourceCalendar: CalendarKey;
@@ -24,6 +25,7 @@ type Translation =
       readonly destination: CalendarKey;
       readonly units: readonly TranslationUnit[];
       readonly caveats: readonly CatalogCaveat[];
+      readonly retirement: RetirementBasis | null;
     }
   | {
       readonly kind: "refused";

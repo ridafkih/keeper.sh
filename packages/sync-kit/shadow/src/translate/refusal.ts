@@ -11,6 +11,7 @@ const translationRefusals = [
   "storedCoverageMissingForMappedSource",
   "withheldCountsDisagreeWithWithheldList",
   "rowOnAnUnmappedSourceCalendar",
+  "mirrorClaimedTwice",
 ] as const;
 type TranslationRefusal = (typeof translationRefusals)[number];
 

@@ -82,6 +82,29 @@ const mirrorOfAnotherDestination = (input: DestinationSyncInput): MirrorRow | nu
   );
 };
 
+const linkedCopyClaimedByTwoSources = (mirrors: readonly MirrorRow[]): boolean =>
+  [...Map.groupBy(mirrors, (mirror) => mirror.destination.id.value).values()].some(
+    (claimants) => calendarKeySet(claimants.map((mirror) => mirror.sourceCalendar)).size > 1,
+  );
+
+const unlinkedCopyClaimedAgain = (input: DestinationSyncInput): boolean => {
+  const unlinked = (input.retirement?.unlinkedMirrors ?? []).map(
+    (mirror) => mirror.destination.id.value,
+  );
+  const linked = new Set(input.mirrors.map((mirror) => mirror.destination.id.value));
+  return new Set(unlinked).size < unlinked.length || unlinked.some((id) => linked.has(id));
+};
+
+const claimRefusal = (input: DestinationSyncInput): Refusal | null => {
+  if (!linkedCopyClaimedByTwoSources(input.mirrors) && !unlinkedCopyClaimedAgain(input)) {
+    return null;
+  }
+  return refusal(
+    "mirrorClaimedTwice",
+    "one destination copy is claimed by mirrors of more than one source",
+  );
+};
+
 const storedEventWithoutAPayload = (input: DestinationSyncInput): string | null =>
   input.storedSourceEvents.find((stored) => (stored.canonical ?? null) === null)?.id.value ?? null;
 
@@ -94,7 +117,7 @@ const witnessRefusal = (input: DestinationSyncInput): Refusal | null => {
   }
   return refusal(
     "sourceCalendarSetChangedDuringRead",
-    "the mapped source calendar set changed between the destination read and the local read",
+    "the mapped source calendar set changed while the run was being read",
   );
 };
 
@@ -128,7 +151,13 @@ const coverageRefusal = (input: DestinationSyncInput): Refusal | null => {
   );
 };
 
-const completenessRefusal = (input: DestinationSyncInput): Refusal | null => {
+const completenessRefusal = (
+  input: DestinationSyncInput,
+  options: ShadowOptions,
+): Refusal | null => {
+  if (options.withheldRule === "shieldNamedUids") {
+    return null;
+  }
   if (countsAgreeWithTheWithheldList(input.completeness)) {
     return null;
   }
@@ -182,7 +211,7 @@ const shapeRefusal = (input: DestinationSyncInput, options: ShadowOptions): Refu
 };
 
 const refusalFor = (input: DestinationSyncInput, options: ShadowOptions): Refusal | null => {
-  if (input.mappedSourceCalendars.length === 0) {
+  if (input.mappedSourceCalendars.length === 0 && !input.retirement) {
     return refusal(
       "noMappedSourceCalendars",
       "the destination has no mapped source calendars to reconcile against",
@@ -200,8 +229,9 @@ const refusalFor = (input: DestinationSyncInput, options: ShadowOptions): Refusa
     destinationRefusal(input) ??
     identityRefusal(input) ??
     membershipRefusal(input) ??
+    claimRefusal(input) ??
     coverageRefusal(input) ??
-    completenessRefusal(input) ??
+    completenessRefusal(input, options) ??
     payloadRefusal(input)
   );
 };

@@ -4,6 +4,7 @@ import type {
   Instant,
   ObservedPrecondition,
   RemoteEventId,
+  RemoteRef,
   SyncCursor,
   WriteIntent,
 } from "@keeper.sh/sync-protocol";
@@ -43,6 +44,21 @@ const conflictCauses = [
 ] as const;
 type ConflictCause = (typeof conflictCauses)[number];
 
+const writeCauses = [
+  "sourceIsNew",
+  "sourceChanged",
+  "occurrenceReidentified",
+  "representationChanged",
+  "mirrorMissing",
+] as const;
+type WriteCause = (typeof writeCauses)[number];
+
+interface WriteExplanation {
+  readonly cause: WriteCause;
+  readonly sourceId: RemoteEventId;
+  readonly mirrorId: RemoteEventId | null;
+}
+
 const cursorHoldReasons = ["listingIncomplete", "noCursorOffered"] as const;
 type CursorHoldReason = (typeof cursorHoldReasons)[number];
 
@@ -55,6 +71,8 @@ type PlannedWrite =
       readonly at: Instant;
       readonly identity: SourceIdentity;
       readonly intent: WriteIntent;
+      readonly supersedes?: RemoteRef;
+      readonly explanation?: WriteExplanation;
       readonly retire?: never;
       readonly recreate?: never;
     }
@@ -64,6 +82,7 @@ type PlannedWrite =
       readonly identity: SourceIdentity;
       readonly retire: Extract<WriteIntent, { kind: "delete" }>;
       readonly recreate: Extract<WriteIntent, { kind: "create" }>;
+      readonly explanation?: WriteExplanation;
       readonly intent?: never;
     };
 
@@ -122,7 +141,14 @@ interface Plan {
 
 type ApplicablePlan = Omit<Plan, "cursor">;
 
-export { conflictCauses, cursorHoldReasons, cursorResetReasons, tombstoneCauses, unresolvedReasons };
+export {
+  conflictCauses,
+  cursorHoldReasons,
+  cursorResetReasons,
+  tombstoneCauses,
+  unresolvedReasons,
+  writeCauses,
+};
 export type {
   ApplicablePlan,
   Conflict,
@@ -137,4 +163,6 @@ export type {
   TombstoneCause,
   Unresolved,
   UnresolvedReason,
+  WriteCause,
+  WriteExplanation,
 };

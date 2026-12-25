@@ -7,7 +7,6 @@ import { joinOnNul } from "../identity/nul";
 import type { SourceIdentity } from "../identity/source-identity";
 import { sourceIdentityKey, uidPresenceKey } from "../identity/source-identity";
 import type { ReconciliationPolicy } from "../policy";
-import type { ListingAuthority } from "../presence/authority";
 import { listingAuthority, speaksForAbsence } from "../presence/authority";
 import type { PresenceBasis } from "../presence/presence-basis";
 import { presenceBasis, withShieldedKeys } from "../presence/presence-basis";
@@ -31,7 +30,8 @@ import { boundedSample } from "./diagnostics";
 import { classifyProvenance } from "./echo";
 import { comparePlannedWrites, compareText } from "./order";
 import type { Plan, Unresolved } from "./plan";
-import { deriveTombstones } from "./tombstones";
+import type { MirrorWindowRetirement } from "./tombstones";
+import { absenceIsProven, deriveTombstones, retiredByTheMirrorWindow } from "./tombstones";
 import { deriveWrites } from "./writes";
 
 const usableObservations = (observations: readonly Observation[]): readonly IdentifiedEvent[] =>
@@ -151,16 +151,32 @@ const provenCoverageOf = (
   return policy.coverageBySource.get(calendarKeyString(known.calendar)) ?? { kind: "unproven" };
 };
 
-const orphanedMappingsIn = (
-  indexes: MappingIndexes,
-  presence: PresenceBasis,
-  authority: ListingAuthority,
-): readonly Mapping[] => {
-  if (!speaksForAbsence(authority)) {
+interface OrphanedMappingInput extends MirrorWindowRetirement {
+  readonly presence: PresenceBasis;
+  readonly known: KnownIndex;
+  readonly coverage: ProvenCoverage;
+  readonly observedSourceIds: ReadonlySet<string>;
+}
+
+const vacatedItsRecordedPlace = (mapping: Mapping, input: OrphanedMappingInput): boolean => {
+  const row = input.known.byIdentity.get(sourceIdentityKey(mapping.sourceIdentity));
+  if (!row) {
+    return true;
+  }
+  if (retiredByTheMirrorWindow(row, input)) {
+    return false;
+  }
+  return input.observedSourceIds.has(row.remoteId.value) || absenceIsProven(row, input);
+};
+
+const orphanedMappingsIn = (input: OrphanedMappingInput): readonly Mapping[] => {
+  if (!speaksForAbsence(input.authority)) {
     return [];
   }
-  return [...indexes.bySourceIdentity.values()].filter(
-    (mapping) => !presence.presentKeys.has(sourceIdentityKey(mapping.sourceIdentity)),
+  return [...input.indexes.bySourceIdentity.values()].filter(
+    (mapping) =>
+      !input.presence.presentKeys.has(sourceIdentityKey(mapping.sourceIdentity)) &&
+      vacatedItsRecordedPlace(mapping, input),
   );
 };
 
@@ -232,9 +248,19 @@ const planReconciliation = (
   const deduped = dedupeObservations(
     usable.filter((observation) => !ambiguity.keys.has(sourceIdentityKey(observation.identity))),
   );
+  const scopeIsTheMirrorWindow = sameTimeWindow(source.scope.window, policy.mirrorWindow);
   const written = deriveWrites({
     observations: deduped.kept,
-    orphanedMappings: orphanedMappingsIn(indexes, presence, authority),
+    orphanedMappings: orphanedMappingsIn({
+      indexes,
+      presence,
+      known: knownIndex,
+      coverage,
+      observedSourceIds: new Set(deduped.kept.map((observation) => observation.event.id.value)),
+      authority,
+      scopeIsTheMirrorWindow,
+      policy,
+    }),
     known: knownIndex,
     indexes,
     mirrors,
@@ -249,7 +275,7 @@ const planReconciliation = (
     coverage,
     claimedMappingKeys: written.claimedMappingKeys,
     authority,
-    scopeIsTheMirrorWindow: sameTimeWindow(source.scope.window, policy.mirrorWindow),
+    scopeIsTheMirrorWindow,
     policy,
   });
   const unresolved = inKeyOrder(

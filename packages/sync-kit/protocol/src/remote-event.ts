@@ -10,7 +10,7 @@ import type {
 } from "./handles";
 import type { EventTime, RecurrenceAnchor } from "./time";
 
-const availabilityKinds = ["busy", "free"] as const;
+const availabilityKinds = ["busy", "free", "oof", "workingElsewhere"] as const;
 type Availability = (typeof availabilityKinds)[number];
 
 const visibilityKinds = ["default", "private", "public"] as const;

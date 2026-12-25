@@ -129,6 +129,22 @@ const inputsByRefusal: ReadonlyMap<TranslationRefusal, () => Parameters<typeof t
         }),
     ],
     [
+      "mirrorClaimedTwice",
+      () =>
+        syncInput({
+          mappedSourceCalendars: [sourceCalendarA, sourceCalendarB],
+          witness: witnessFor([sourceCalendarA, sourceCalendarB]),
+          mirrors: [
+            mirrorRow({ identity, destinationId: "mirror-shared" }),
+            mirrorRow({
+              identity,
+              sourceCalendar: sourceCalendarB,
+              destinationId: "mirror-shared",
+            }),
+          ],
+        }),
+    ],
+    [
       "withheldCountsDisagreeWithWithheldList",
       () =>
         syncInput({

@@ -244,6 +244,7 @@ interface MirrorSpec {
   readonly recurring?: boolean;
   readonly destinationId?: string;
   readonly destinationHandle?: string;
+  readonly destinationUid?: string;
   readonly destinationCalendar?: CalendarKey;
   readonly mirrorFingerprint?: string;
   readonly precondition?: ObservedPrecondition;
@@ -266,6 +267,7 @@ const mirrorRow = (spec: MirrorSpec): MirrorRow => {
     mirroredTime: spec.time ?? inHistoric,
     mirroredRecurring: spec.recurring ?? false,
     destination: remoteRef(destinationId, spec.destinationHandle ?? destinationId),
+    destinationUid: uid(spec.destinationUid ?? key),
     destinationCalendar: spec.destinationCalendar ?? destinationCalendar,
     mirrorFingerprint: mirrorFingerprintOf(fingerprint(spec.mirrorFingerprint ?? `mirror-${key}`)),
     precondition: spec.precondition ?? {

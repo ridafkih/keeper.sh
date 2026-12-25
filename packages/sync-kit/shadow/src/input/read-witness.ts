@@ -6,4 +6,10 @@ interface SourceReadWitness {
   readonly coverageNarrowedAfterRemoteRead: true;
 }
 
-export type { SourceReadWitness };
+interface LockedSourceReadWitness {
+  readonly sourceCalendarsBeforeRemoteRead: readonly CalendarKey[];
+  readonly sourceCalendarsAtLocalRead: readonly CalendarKey[];
+  readonly coverageNarrowedUnderSourceLocks: true;
+}
+
+export type { LockedSourceReadWitness, SourceReadWitness };

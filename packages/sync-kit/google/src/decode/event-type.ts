@@ -26,7 +26,9 @@ const verdictForEventType = (eventType: GoogleEventType): EventTypeVerdict => {
     case "fromGmail": {
       return { kind: "mirrored", availability: "busy" };
     }
-    case "outOfOffice":
+    case "outOfOffice": {
+      return { kind: "mirrored", availability: "oof" };
+    }
     case "birthday": {
       return { kind: "mirrored", availability: "free" };
     }

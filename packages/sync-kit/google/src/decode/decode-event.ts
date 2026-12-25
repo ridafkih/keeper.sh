@@ -73,6 +73,13 @@ const withheld = (
   reason: WithholdReason,
 ): DecodedItem => ({ kind: "undecodable", id, uid, reason });
 
+const blockingAvailabilityOf = (declared: Availability): Availability => {
+  if (declared === "free") {
+    return "busy";
+  }
+  return declared;
+};
+
 const availabilityOf = (
   item: calendar_v3.Schema$Event,
   declared: Availability,
@@ -81,7 +88,7 @@ const availabilityOf = (
     return "free";
   }
   if (item.transparency === "opaque") {
-    return "busy";
+    return blockingAvailabilityOf(declared);
   }
   return availabilityKinds.find((kind) => kind === declared) ?? "busy";
 };

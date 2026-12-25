@@ -81,6 +81,8 @@ const catalogedArms = (): readonly Catalog[] =>
         id: remoteId(`mirror-${reason}`),
         sourceCalendar: sourceCalendarA,
       })),
+      conflicts: [],
+      retirements: [],
       coverage: [
         {
           sourceCalendar: sourceCalendarA,

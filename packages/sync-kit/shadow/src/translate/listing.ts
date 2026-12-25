@@ -10,8 +10,8 @@ import type {
   WithheldEvent,
 } from "@keeper.sh/sync-protocol";
 import { assertNever } from "@keeper.sh/sync-protocol";
-import type { LocalReadCompleteness } from "../input/read-completeness";
-import { readIsComplete, withheldFromSource } from "../input/read-completeness";
+import type { LocalReadCompleteness, WithheldRule } from "../input/read-completeness";
+import { readSupportsASnapshot, withheldFromSource } from "../input/read-completeness";
 import type { SourceCoverageProof } from "../input/stored-coverage";
 import type { StoredSourceEvent } from "../input/destination-sync-input";
 import type { DecodeStoredEvent } from "./decode";
@@ -25,6 +25,7 @@ interface SourceListingRequest {
   readonly completeness: LocalReadCompleteness;
   readonly proof: SourceCoverageProof;
   readonly decodeStored: DecodeStoredEvent;
+  readonly withheldRule?: WithheldRule;
 }
 
 const storedStateContinuation = "storedSourceState";
@@ -87,8 +88,8 @@ const synthesizeSourceListing = (request: SourceListingRequest): SynthesizedSour
   const events = storedRemoteEvents(request);
   const withheld = withheldFromSource(request.completeness, request.sourceCalendar);
   const diagnostics = diagnosticsOf(withheld);
-  const { proof } = request;
-  if (proof.kind === "unproven" || !readIsComplete(request.completeness)) {
+  const { proof, withheldRule = "partialListing" } = request;
+  if (proof.kind === "unproven" || !readSupportsASnapshot(request.completeness, withheldRule)) {
     return {
       kind: "partial",
       scope,

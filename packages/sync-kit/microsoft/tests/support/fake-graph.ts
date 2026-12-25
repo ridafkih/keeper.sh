@@ -117,12 +117,7 @@ const errorResponse = (failure: ScriptedFailure): Response => {
   });
 };
 
-const showAsOf = (availability: Availability): FreeBusyStatus => {
-  if (availability === "free") {
-    return "free";
-  }
-  return "busy";
-};
+const showAsOf = (availability: Availability): FreeBusyStatus => availability;
 
 const sensitivityOf = (visibility: Visibility): Sensitivity => {
   if (visibility === "private") {

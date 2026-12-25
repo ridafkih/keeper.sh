@@ -1,6 +1,6 @@
 import type { WriteIntent } from "@keeper.sh/sync-protocol";
 import { assertNever } from "@keeper.sh/sync-protocol";
-import type { Plan, PlannedWrite, SourceIdentity } from "@keeper.sh/sync-reconcile";
+import type { Plan, PlannedWrite, WriteExplanation } from "@keeper.sh/sync-reconcile";
 import { calendarKeyString, sourceIdentityKey } from "@keeper.sh/sync-reconcile";
 import type { TranslationUnit } from "../translate/unit";
 import type { CreationEntry, ReplacementEntry, UpdateEntry } from "./entries";
@@ -12,17 +12,28 @@ interface WritesRequest {
   readonly plan: Plan;
 }
 
+const explanationOf = (
+  write: PlannedWrite,
+): { readonly explanation?: WriteExplanation } => {
+  if (!write.explanation) {
+    return {};
+  }
+  return { explanation: write.explanation };
+};
+
 const creationOf = (
   intent: Extract<WriteIntent, { kind: "create" }>,
-  identity: SourceIdentity,
+  write: PlannedWrite,
   unit: TranslationUnit,
 ): CreationEntry => {
+  const { identity } = write;
   const identityKey = sourceIdentityKey(identity);
   return {
     identityKey,
     uid: identity.uid,
     recurrence: recurrenceIdentityOf(identity),
     idempotencyKey: intent.idempotencyKey,
+    ...explanationOf(write),
     time: timeOfContent(intent.content.content),
     sourceCalendar: unit.sourceCalendar,
     signature: signatureOf([
@@ -36,9 +47,10 @@ const creationOf = (
 
 const updateOf = (
   intent: Extract<WriteIntent, { kind: "update" }>,
-  identity: SourceIdentity,
+  write: PlannedWrite,
   unit: TranslationUnit,
 ): UpdateEntry => {
+  const { identity } = write;
   const identityKey = sourceIdentityKey(identity);
   return {
     identityKey,
@@ -46,6 +58,7 @@ const updateOf = (
     recurrence: recurrenceIdentityOf(identity),
     target: intent.target,
     preconditionKind: intent.precondition.kind,
+    ...explanationOf(write),
     time: timeOfContent(intent.content.content),
     sourceCalendar: unit.sourceCalendar,
     signature: signatureOf([
@@ -68,6 +81,7 @@ const replacementOf = (
     recurrence: recurrenceIdentityOf(write.identity),
     retireHandle: write.retire.target,
     recreateIdempotencyKey: write.recreate.idempotencyKey,
+    ...explanationOf(write),
     sourceCalendar: unit.sourceCalendar,
     signature: signatureOf([
       calendarKeyString(unit.sourceCalendar),
@@ -83,7 +97,7 @@ const creationsOf = (request: WritesRequest): readonly CreationEntry[] =>
     if (write.kind !== "single" || write.intent.kind !== "create") {
       return [];
     }
-    return [creationOf(write.intent, write.identity, request.unit)];
+    return [creationOf(write.intent, write, request.unit)];
   });
 
 const updatesOf = (request: WritesRequest): readonly UpdateEntry[] =>
@@ -91,7 +105,7 @@ const updatesOf = (request: WritesRequest): readonly UpdateEntry[] =>
     if (write.kind !== "single" || write.intent.kind !== "update") {
       return [];
     }
-    return [updateOf(write.intent, write.identity, request.unit)];
+    return [updateOf(write.intent, write, request.unit)];
   });
 
 const replacementsOf = (request: WritesRequest): readonly ReplacementEntry[] =>

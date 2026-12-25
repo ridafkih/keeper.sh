@@ -13,9 +13,12 @@ interface ReassignmentPairing {
   readonly reassignments: readonly Reassignment[];
   readonly unpairedObservations: readonly IdentifiedEvent[];
   readonly unpairedMappings: readonly Mapping[];
+  readonly refusedMappings: readonly Mapping[];
   readonly comparisons: number;
   readonly refused: boolean;
 }
+
+type SeriesPairing = Omit<ReassignmentPairing, "comparisons" | "refused">;
 
 interface ComparisonTally {
   comparisons: number;
@@ -31,11 +34,39 @@ const sortedByKey = <Item>(
     return compareText(keyOf(left), keyOf(right));
   });
 
+const nothingToPair = (
+  observations: readonly IdentifiedEvent[],
+  orphanedMappings: readonly Mapping[],
+): boolean => observations.length === 0 || orphanedMappings.length === 0;
+
+const beyondTheNamedWidth = (
+  observations: readonly IdentifiedEvent[],
+  orphanedMappings: readonly Mapping[],
+  limits: PlanLimits,
+): boolean => {
+  if (nothingToPair(observations, orphanedMappings)) {
+    return false;
+  }
+  return (
+    observations.length > limits.reassignmentPairingWidth ||
+    orphanedMappings.length > limits.reassignmentPairingWidth
+  );
+};
+
 const pairWithinSeries = (
   observations: readonly IdentifiedEvent[],
   mappings: readonly Mapping[],
+  limits: PlanLimits,
   tally: ComparisonTally,
-): Omit<ReassignmentPairing, "comparisons" | "refused"> => {
+): SeriesPairing => {
+  if (beyondTheNamedWidth(observations, mappings, limits)) {
+    return {
+      reassignments: [],
+      unpairedObservations: observations,
+      unpairedMappings: mappings,
+      refusedMappings: mappings,
+    };
+  }
   const orderedObservations = sortedByKey(
     observations,
     (observation) => sourceIdentityKey(observation.identity),
@@ -57,26 +88,8 @@ const pairWithinSeries = (
     }),
     unpairedObservations: orderedObservations.slice(width),
     unpairedMappings: orderedMappings.slice(width),
+    refusedMappings: [],
   };
-};
-
-const nothingToPair = (
-  observations: readonly IdentifiedEvent[],
-  orphanedMappings: readonly Mapping[],
-): boolean => observations.length === 0 || orphanedMappings.length === 0;
-
-const beyondTheNamedWidth = (
-  observations: readonly IdentifiedEvent[],
-  orphanedMappings: readonly Mapping[],
-  limits: PlanLimits,
-): boolean => {
-  if (nothingToPair(observations, orphanedMappings)) {
-    return false;
-  }
-  return (
-    observations.length > limits.reassignmentPairingWidth ||
-    orphanedMappings.length > limits.reassignmentPairingWidth
-  );
 };
 
 const pairReassignedOccurrences = (
@@ -84,15 +97,6 @@ const pairReassignedOccurrences = (
   orphanedMappings: readonly Mapping[],
   limits: PlanLimits,
 ): ReassignmentPairing => {
-  if (beyondTheNamedWidth(observations, orphanedMappings, limits)) {
-    return {
-      reassignments: [],
-      unpairedObservations: observations,
-      unpairedMappings: orphanedMappings,
-      comparisons: 0,
-      refused: true,
-    };
-  }
   const tally: ComparisonTally = { comparisons: 0 };
   const observationsByUid = Map.groupBy(
     observations,
@@ -103,14 +107,16 @@ const pairReassignedOccurrences = (
     compareText,
   );
   const paired = series.map((uid) =>
-    pairWithinSeries(observationsByUid.get(uid) ?? [], mappingsByUid.get(uid) ?? [], tally),
+    pairWithinSeries(observationsByUid.get(uid) ?? [], mappingsByUid.get(uid) ?? [], limits, tally),
   );
+  const refusedMappings = paired.flatMap((entry) => entry.refusedMappings);
   return {
     reassignments: paired.flatMap((entry) => entry.reassignments),
     unpairedObservations: paired.flatMap((entry) => entry.unpairedObservations),
     unpairedMappings: paired.flatMap((entry) => entry.unpairedMappings),
+    refusedMappings,
     comparisons: tally.comparisons,
-    refused: false,
+    refused: refusedMappings.length > 0,
   };
 };
 

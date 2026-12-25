@@ -15,7 +15,8 @@ const labelOf = (reason: TranslationRefusal): string => {
     case "duplicateSourceIdentityClaim":
     case "storedCoverageMissingForMappedSource":
     case "withheldCountsDisagreeWithWithheldList":
-    case "rowOnAnUnmappedSourceCalendar": {
+    case "rowOnAnUnmappedSourceCalendar":
+    case "mirrorClaimedTwice": {
       return reason;
     }
     default: {

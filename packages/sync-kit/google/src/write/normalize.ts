@@ -1,4 +1,5 @@
 import type {
+  Availability,
   CalendarDate,
   EditableContent,
   EventTime,
@@ -100,12 +101,28 @@ const shapedAnchor = (anchor: RecurrenceAnchor): RecurrenceAnchor => {
   }
 };
 
+const foldedAvailability = (availability: Availability): Availability => {
+  switch (availability) {
+    case "free": {
+      return "free";
+    }
+    case "busy":
+    case "oof":
+    case "workingElsewhere": {
+      return "busy";
+    }
+    default: {
+      return assertNever(availability);
+    }
+  }
+};
+
 const shapeForGoogle = (content: EditableContent): EditableContent => {
   const described = {
     title: content.title,
     description: projectDescription(content.description),
     location: content.location,
-    availability: content.availability,
+    availability: foldedAvailability(content.availability),
     visibility: content.visibility,
   };
   if (content.recurrence === null) {

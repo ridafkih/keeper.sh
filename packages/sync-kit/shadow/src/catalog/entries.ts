@@ -11,10 +11,12 @@ import type {
   RemoteEventId,
 } from "@keeper.sh/sync-protocol";
 import type {
+  ConflictCause,
   CursorDecision,
   ProvenCoverage,
   TombstoneCause,
   UnresolvedReason,
+  WriteExplanation,
 } from "@keeper.sh/sync-reconcile";
 import type { CoverageProofRefusal } from "../input/stored-coverage";
 
@@ -57,6 +59,7 @@ interface ReplacementEntry {
   readonly recurrence: RecurrenceIdentity;
   readonly retireHandle: DeleteHandle;
   readonly recreateIdempotencyKey: IdempotencyKey;
+  readonly explanation?: WriteExplanation;
   readonly sourceCalendar: CalendarKey;
   readonly signature: string;
 }
@@ -66,6 +69,7 @@ interface CreationEntry {
   readonly uid: EventUid;
   readonly recurrence: RecurrenceIdentity;
   readonly idempotencyKey: IdempotencyKey;
+  readonly explanation?: WriteExplanation;
   readonly time: EntryTime;
   readonly sourceCalendar: CalendarKey;
   readonly signature: string;
@@ -77,6 +81,7 @@ interface UpdateEntry {
   readonly recurrence: RecurrenceIdentity;
   readonly target: RemoteEventId;
   readonly preconditionKind: ObservedPrecondition["kind"];
+  readonly explanation?: WriteExplanation;
   readonly time: EntryTime;
   readonly sourceCalendar: CalendarKey;
   readonly signature: string;
@@ -89,11 +94,18 @@ interface ForgottenRowEntry {
   readonly sourceCalendar: CalendarKey;
 }
 
+interface ConflictEntry {
+  readonly cause: ConflictCause;
+  readonly identityKey: string;
+  readonly mirrorId: RemoteEventId;
+  readonly sourceCalendar: CalendarKey;
+}
+
 interface UnresolvedEntry {
   readonly reason: UnresolvedReason;
   readonly identityKey: string | null;
   readonly id: RemoteEventId | null;
-  readonly sourceCalendar: CalendarKey;
+  readonly sourceCalendar: CalendarKey | null;
 }
 
 interface CoverageVerdict {
@@ -118,6 +130,7 @@ type CatalogCaveat = (typeof catalogCaveats)[number];
 export { catalogCaveats, deleteHandleSources, deletionOrigins };
 export type {
   CatalogCaveat,
+  ConflictEntry,
   CoverageVerdict,
   CreationEntry,
   DeleteHandleSource,
