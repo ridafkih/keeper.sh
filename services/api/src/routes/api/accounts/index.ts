@@ -1,7 +1,8 @@
-import { calendarAccountsTable, calendarsTable } from "@keeper.sh/database/schema";
+import { calendarAccountsTable, calendarsTable, sourceIngestScheduleTable } from "@keeper.sh/database/schema";
 import { asc, eq, count } from "drizzle-orm";
 import { withAuth, withWideEvent } from "@/utils/middleware";
 import { database } from "@/context";
+import { hasConnectionProblem } from "@/utils/account-connection-problem";
 import { withAccountDisplay } from "@/utils/provider-display";
 
 const GET = withWideEvent(
@@ -15,12 +16,14 @@ const GET = withWideEvent(
         accountIdentifier: calendarAccountsTable.accountId,
         authType: calendarAccountsTable.authType,
         needsReauthentication: calendarAccountsTable.needsReauthentication,
+        hasConnectionProblem,
         calendarCount: count(calendarsTable.id),
         calendarsRefreshedAt: calendarAccountsTable.calendarsRefreshedAt,
         createdAt: calendarAccountsTable.createdAt,
       })
       .from(calendarAccountsTable)
       .leftJoin(calendarsTable, eq(calendarsTable.accountId, calendarAccountsTable.id))
+      .leftJoin(sourceIngestScheduleTable, eq(sourceIngestScheduleTable.calendarId, calendarsTable.id))
       .where(eq(calendarAccountsTable.userId, userId))
       .groupBy(calendarAccountsTable.id)
       .orderBy(asc(calendarAccountsTable.createdAt));

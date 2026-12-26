@@ -257,14 +257,15 @@ describe("caldav re-authentication demands across failure and recovery", () => {
     accountNeedsReauthentication = false;
   });
 
-  it("raises the demand on a provider 401", async () => {
+  it("backs off without raising the demand on a provider 401", async () => {
     await runTick(transientProviderUnauthorized);
 
     expect(sourceEvent().fields.slug).toBe("provider-auth-failed");
-    expect(accountNeedsReauthentication).toBe(true);
+    expect(accountNeedsReauthentication).toBe(false);
   });
 
   it("clears the demand once the same credentials start working again", async () => {
+    accountNeedsReauthentication = true;
     await runTick(transientProviderUnauthorized);
     expect(accountNeedsReauthentication).toBe(true);
     allowImmediateRetry();
@@ -308,7 +309,7 @@ describe("caldav re-authentication demands across failure and recovery", () => {
     expect(updates.some((values) => values.needsReauthentication === true)).toBe(false);
   });
 
-  it("still raises the demand on a genuine provider 401 after those failures", async () => {
+  it("does not raise the demand on a provider 401 after those failures", async () => {
     await runTick(poolCredentialRejection);
     allowImmediateRetry();
     await runTick(providerTimeout);
@@ -317,7 +318,7 @@ describe("caldav re-authentication demands across failure and recovery", () => {
     await runTick(transientProviderUnauthorized);
 
     expect(sourceEvent().fields.slug).toBe("provider-auth-failed");
-    expect(accountNeedsReauthentication).toBe(true);
+    expect(accountNeedsReauthentication).toBe(false);
   });
 
   it("does not raise the demand when only our own database is failing", async () => {

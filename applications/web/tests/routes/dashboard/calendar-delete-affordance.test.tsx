@@ -59,6 +59,7 @@ const account: CalendarAccount = {
   email: null,
   id: ACCOUNT_ID,
   needsReauthentication: false,
+  hasConnectionProblem: false,
   provider: "outlook",
   providerIcon: null,
   providerName: "Outlook",

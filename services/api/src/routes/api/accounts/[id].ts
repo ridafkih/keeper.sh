@@ -1,9 +1,10 @@
-import { caldavCredentialsTable, calendarAccountsTable, calendarsTable } from "@keeper.sh/database/schema";
+import { caldavCredentialsTable, calendarAccountsTable, calendarsTable, sourceIngestScheduleTable } from "@keeper.sh/database/schema";
 import { and, count, eq } from "drizzle-orm";
 import { withAuth, withWideEvent } from "@/utils/middleware";
 import { ErrorResponse } from "@/utils/responses";
 import { idParamSchema } from "@/utils/request-query";
 import { database } from "@/context";
+import { hasConnectionProblem } from "@/utils/account-connection-problem";
 import { withAccountDisplay } from "@/utils/provider-display";
 import { runDeleteCalendarAccount } from "@/utils/delete-calendar-account";
 import { createDeleteCalendarAccountDependencies } from "@/utils/delete-calendar-account-dependencies";
@@ -24,6 +25,7 @@ const GET = withWideEvent(
         accountIdentifier: calendarAccountsTable.accountId,
         authType: calendarAccountsTable.authType,
         needsReauthentication: calendarAccountsTable.needsReauthentication,
+        hasConnectionProblem,
         calendarCount: count(calendarsTable.id),
         calendarsRefreshedAt: calendarAccountsTable.calendarsRefreshedAt,
         createdAt: calendarAccountsTable.createdAt,
@@ -34,6 +36,7 @@ const GET = withWideEvent(
       })
       .from(calendarAccountsTable)
       .leftJoin(calendarsTable, eq(calendarsTable.accountId, calendarAccountsTable.id))
+      .leftJoin(sourceIngestScheduleTable, eq(sourceIngestScheduleTable.calendarId, calendarsTable.id))
       .leftJoin(
         caldavCredentialsTable,
         eq(calendarAccountsTable.caldavCredentialId, caldavCredentialsTable.id),
