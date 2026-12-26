@@ -86,7 +86,7 @@ const mappingScenarios: readonly (readonly [string, Scenario, ExpectedRow])[] = 
   [
     "a removed source whose copy is already gone",
     { mappings: [mapping] },
-    { action: ["delete", "delete"], end: "already_gone", label: "same" },
+    { action: ["delete", "delete"], end: "not_seen", label: "same" },
   ],
   [
     "a copy that left the requested window",

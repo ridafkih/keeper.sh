@@ -25,11 +25,17 @@ const reasonToken = (value: string): string => {
 
 const errorClassToken = (value: string): string => matchingOrUnlisted(value, ERROR_CLASS);
 
-const providerReasonToken = (value: string): string => {
-  if (providerReasons.has(value)) {
-    return value;
+const failureToken = (reason: string | undefined, errorType: string | undefined): string | null => {
+  if (reason && providerReasons.has(reason)) {
+    return reason;
   }
-  return UNLISTED;
+  if (errorType) {
+    return errorClassToken(errorType);
+  }
+  if (reason) {
+    return UNLISTED;
+  }
+  return null;
 };
 
 const joinKey = (value: string): string => matchingOrUnlisted(value, JOIN_KEY);
@@ -71,10 +77,10 @@ export {
   encodedBytes,
   epochSeconds,
   errorClassToken,
+  failureToken,
   isoInstant,
   joinKey,
   presentFields,
-  providerReasonToken,
   reasonToken,
   recordId,
 };

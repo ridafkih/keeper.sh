@@ -2,7 +2,8 @@ import type { EventMapping, MaterializedSyncableEvent, RemoteEvent } from "@keep
 import type { RemoteEvent as KitEvent } from "@keeper.sh/sync-protocol";
 import type { RetirableMirror } from "@keeper.sh/sync-reconcile";
 import type { MirrorRow, WithheldSourceEvent } from "@keeper.sh/sync-shadow";
-import type { DryRunWork, RowSeed, SetAsideReason } from "../contract";
+import type { DryRunWork, EventLeftOutBy, RowSeed, SetAsideReason } from "../contract";
+import { textOfEvent } from "../event-text";
 import type { CopyComparison } from "./copy-state";
 import { compareCopy } from "./copy-state";
 import { mappingFactsOf } from "./facts";
@@ -78,21 +79,27 @@ const mapMappings = function* mapMappings(
     });
   };
 
+  const textHashedForCopy = (mapping: EventMapping): number => {
+    if (typeof mapping.remoteContentHash === "string") {
+      return 0;
+    }
+    const sourceCalendarId = linkedSourceOf(scope, mapping, run.plannableSources);
+    return textOfEvent(run.writtenEventOf(mapping, sourceCalendarId));
+  };
+
   yield* visitPaced(scope.decision.existingMappings, (mapping) => {
-    const sourceCalendarId = linkedSourceOf(scope, mapping, run.sourceOfEvents);
+    const sourceCalendarId = linkedSourceOf(scope, mapping, run.plannableSources);
     const uid = mirrorUidOf(mapping, run.eventsById);
     const setAside = setAsideReasonOf(run, mapping, sourceCalendarId, uid);
     const event = run.plannableById.get(mapping.syncEventId) ?? null;
     const remote = run.remoteByMappingId.get(mapping.id) ?? null;
-    const comparison = comparisonOf(
-      mapping,
-      run.writtenEventOf(mapping, sourceCalendarId),
-      remote,
-      setAside,
-    );
+    const writtenEvent = run.writtenEventOf(mapping, sourceCalendarId);
+    const comparison = comparisonOf(mapping, writtenEvent, remote, setAside);
     let eventBeyondWindow: MaterializedSyncableEvent | null = null;
+    let leftOutBy: EventLeftOutBy | null = null;
     if (!event) {
       eventBeyondWindow = run.eventsById.get(mapping.syncEventId) ?? null;
+      leftOutBy = eventLeftOutBy(mapping);
     }
     const sourceObserved = run.contentHashById.get(event?.id ?? "") ?? null;
     rows.push({
@@ -105,7 +112,7 @@ const mapMappings = function* mapMappings(
         mapping,
         event,
         remote,
-        sourceObserved,
+        lastWrittenIsKnown: writtenEvent !== null || typeof mapping.remoteContentHash === "string",
         sharesItsCopy: run.sharesItsCopy(mapping),
         wasReadBeyondItsWindow: eventBeyondWindow !== null,
       }),
@@ -115,7 +122,7 @@ const mapMappings = function* mapMappings(
       copyObserved: comparison?.observed ?? null,
       drifted: comparison?.drifted ?? [],
       setAside,
-      leftOutBy: eventLeftOutBy(mapping),
+      leftOutBy,
     });
     if (setAside || !comparison) {
       return;
@@ -132,7 +139,7 @@ const mapMappings = function* mapMappings(
       mirrorRowOf(scope, { mapping, sourceCalendarId, uid, expectedCopy: comparison.expected }),
     );
     shieldWhenWithheld(mapping, sourceCalendarId);
-  });
+  }, textHashedForCopy);
 
   return {
     rows,

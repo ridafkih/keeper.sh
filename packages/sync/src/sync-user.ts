@@ -67,6 +67,7 @@ import type {
   DestinationRunCapture,
   DestinationRunRecorder,
   SourceAuthorityRecord,
+  SuppressedNativeDuplicate,
 } from "./destination-run-recorder";
 
 /*
@@ -449,15 +450,21 @@ const suppressNativeDuplicates = async (
   return filterNativeDuplicateOccurrences(context.events, nativeOccurrences);
 };
 
-const findSuppressedEventIds = (
+const findSuppressedEvents = (
   events: readonly MaterializedSyncableEvent[],
   retained: readonly MaterializedSyncableEvent[],
-): string[] => {
+): SuppressedNativeDuplicate[] => {
   if (events.length === retained.length) {
     return [];
   }
   const retainedEvents = new Set(retained);
-  return events.filter((event) => !retainedEvents.has(event)).map((event) => event.id);
+  return events
+    .filter((event) => !retainedEvents.has(event))
+    .map(({ eventStateId, id, startTime }) => ({
+      eventId: id,
+      eventStateId: eventStateId ?? null,
+      startTime,
+    }));
 };
 
 const haveSourceCalendarsChanged = (
@@ -1133,7 +1140,7 @@ const syncDestinationsForUser = async (
         let localReadDurationMs = 0;
         let remoteReadDurationMs = 0;
         let suppressedNativeDuplicateCount = 0;
-        let suppressedNativeDuplicateEventIds: readonly string[] = [];
+        let suppressedNativeDuplicates: readonly SuppressedNativeDuplicate[] = [];
         let sourceCalendarIdsAtLocalRead = sourceCalendarIds;
         let sourceCalendarsChangedDuringRemoteRead = false;
         let authoritativeMappingIds: ReadonlySet<string> | null = null;
@@ -1222,7 +1229,7 @@ const syncDestinationsForUser = async (
                       });
                       suppressedNativeDuplicateCount = withoutNativeDuplicates.suppressedCount;
                       if (capture) {
-                        suppressedNativeDuplicateEventIds = findSuppressedEventIds(
+                        suppressedNativeDuplicates = findSuppressedEvents(
                           eventRead.events,
                           withoutNativeDuplicates.events,
                         );
@@ -1280,7 +1287,7 @@ const syncDestinationsForUser = async (
           authoritativeMappingIds,
           eventReadDiagnostics,
           suppressedNativeDuplicateCount,
-          suppressedNativeDuplicateEventIds,
+          suppressedNativeDuplicates,
           localReadAt,
         });
         const result = await syncCalendar({

@@ -1,6 +1,7 @@
-import type { SyncRunDecision } from "@keeper.sh/calendar";
+import type { EventMapping, RemoteEvent, SyncRunDecision } from "@keeper.sh/calendar";
 import { matchRemoteEventsToMappings } from "@keeper.sh/calendar";
-import type { DryRunWork, RowSeed } from "../contract";
+import type { DryRunWork, RowFact, RowSeed } from "../contract";
+import { copyWasLookedFor } from "../copy-coverage";
 import { visitPaced } from "./pace";
 
 interface LiveOnlyRows {
@@ -23,6 +24,25 @@ const nothingKnown = {
   sourceObserved: null,
 } as const satisfies Omit<RowSeed, "key">;
 
+const copyFactsOf = (
+  { scope }: SyncRunDecision,
+  mapping: EventMapping,
+  remote: RemoteEvent | null,
+): ReadonlySet<RowFact> => {
+  const facts = new Set<RowFact>();
+  const readScope = {
+    mappingIdsReadById: scope.authoritativeMappingIds ?? null,
+    requestedWindow: scope.requestedWindow,
+  };
+  if (copyWasLookedFor(readScope, mapping, remote)) {
+    facts.add("copy_covered");
+  }
+  if (remote) {
+    facts.add("copy_present");
+  }
+  return facts;
+};
+
 const listLiveOnlyRows = function* listLiveOnlyRows(
   decision: SyncRunDecision,
 ): DryRunWork<LiveOnlyRows> {
@@ -36,12 +56,14 @@ const listLiveOnlyRows = function* listLiveOnlyRows(
   yield;
 
   yield* visitPaced(existingMappings, (mapping) => {
+    const remote = remoteByMappingId.get(mapping.id) ?? null;
     rows.push({
       ...nothingKnown,
       event: eventsById.get(mapping.syncEventId) ?? null,
+      facts: copyFactsOf(decision, mapping, remote),
       key: `mapping:${mapping.id}`,
       mapping,
-      remote: remoteByMappingId.get(mapping.id) ?? null,
+      remote,
       sourceBaseline: mapping.syncEventHash,
     });
   });
@@ -58,7 +80,12 @@ const listLiveOnlyRows = function* listLiveOnlyRows(
       foreignRemoteCount += 1;
       return;
     }
-    rows.push({ ...nothingKnown, key: `copy:${position}`, remote });
+    rows.push({
+      ...nothingKnown,
+      facts: new Set(["copy_present"]),
+      key: `copy:${position}`,
+      remote,
+    });
   });
   return { foreignRemoteCount, rows };
 };

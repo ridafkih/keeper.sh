@@ -141,6 +141,7 @@ describe("what a record may contain", () => {
   it.each([
     ["an element a calendar server made up", "ProjectNightingaleMerger", "unlisted"],
     ["a CalDAV precondition", "no-uid-conflict", "no-uid-conflict"],
+    ["a refused time zone", "valid-timezone", "valid-timezone"],
     ["a Google reason", "quotaExceeded", "quotaExceeded"],
   ])("treats %s as provider text unless it is a known reason", async (_name, reason, logged) => {
     const { rows } = await refusedWith({ reason });

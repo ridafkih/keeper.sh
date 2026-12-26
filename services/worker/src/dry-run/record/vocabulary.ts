@@ -36,7 +36,7 @@ const liveEndStates = [
   "no_copy",
   "duplicate_possible",
   "not_attempted",
-  "already_gone",
+  "not_seen",
   "unknown",
 ] as const;
 type LiveEndState = (typeof liveEndStates)[number];

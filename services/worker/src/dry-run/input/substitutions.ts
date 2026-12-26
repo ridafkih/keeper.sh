@@ -29,7 +29,11 @@ const substitutionsOf = (
     ...standingSubstitutions,
     ...whenTrue(events.foldedAvailabilityCount > 0, "availability_folded_to_destination"),
     ...whenTrue(events.declinedByGoogleCount > 0, "working_elsewhere_planned_for_google"),
-    ...whenTrue(run.ledger.hasDuplicateMappings(), "duplicate_mappings_would_refuse_destination"),
+    ...whenTrue(
+      run.ledger.hasDuplicate("mapping"),
+      "duplicate_mappings_would_refuse_destination",
+    ),
+    ...whenTrue(run.ledger.hasDuplicate("event"), "duplicate_events_would_stay_unwritten"),
     ...whenTrue(
       verified.some((source) => source.recordedAt && source.recordedAt > scope.asOf),
       "coverage_recorded_at_clamped",

@@ -31,6 +31,7 @@ const calDAVPreconditions = [
   "valid-calendar-data",
   "valid-calendar-object-resource",
   "valid-sync-token",
+  "valid-timezone",
 ] as const;
 
 const googleReasons = [

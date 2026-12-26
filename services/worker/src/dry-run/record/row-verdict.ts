@@ -1,10 +1,10 @@
 import type { KitRun, RowSeed } from "../contract";
-import type { KitPlan } from "./kit-plan";
+import type { KitPlan, PlannedSpan } from "./kit-plan";
 import { plansAnotherTime } from "./kit-plan";
 import { labelOf } from "./labels";
 import type { LiveRowOutcome } from "./live-outcomes";
 import type { LivePlan } from "./live-plan";
-import type { EventSpan, RowIndex } from "./row-index";
+import type { RowIndex } from "./row-index";
 import type { JudgedOutcome, JudgementBasis } from "./safety-checks";
 import { checksOf } from "./safety-checks";
 import type {
@@ -27,7 +27,7 @@ interface RowVerdict {
   readonly kitAction: KitAction;
   readonly kitCause: string | null;
   readonly kitPairedEventId: string | null;
-  readonly kitPlannedSpan: EventSpan | null;
+  readonly kitPlannedSpan: PlannedSpan | null;
   readonly kitPlansAnotherTime: boolean;
   readonly sourceObserved: string | null;
   readonly liveChecks: readonly CheckCode[];
@@ -50,7 +50,7 @@ interface KitView {
   readonly action: KitAction;
   readonly cause: string | null;
   readonly pairedEventId: string | null;
-  readonly plannedSpan: EventSpan | null;
+  readonly plannedSpan: PlannedSpan | null;
 }
 
 

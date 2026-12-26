@@ -1,5 +1,6 @@
 import type {
   EventMapping,
+  MappingUpdate,
   MaterializedSyncableEvent,
   RemoteEvent,
   StaleReasonCounts,
@@ -12,6 +13,7 @@ import {
   overlapsTimeWindow,
 } from "@keeper.sh/calendar";
 import type { DryRunWork, RowKey, RowSeed } from "../contract";
+import { textOfEvent } from "../event-text";
 import { visitPaced } from "./pace";
 import type { RowIndex } from "./row-index";
 import type { ContentField, LiveAction, LiveReason } from "./vocabulary";
@@ -107,6 +109,27 @@ const contentFieldsOfCounts = (counts: StaleReasonCounts): readonly ContentField
     }
     return [];
   });
+
+const fieldsUnlikeTheCopy = (
+  mapping: EventMapping,
+  event: MaterializedSyncableEvent | null,
+  remotes: RemoteByMapping,
+  decision: SyncRunDecision,
+): readonly ContentField[] => {
+  if (!event) {
+    return [];
+  }
+  return contentFieldsOfCounts(
+    staleCountsOf({ ...mapping, remoteContentHash: null }, event, remotes, decision),
+  );
+};
+
+const textWrittenBy = (operation: SyncOperation): number => {
+  if (operation.type !== "replace") {
+    return 0;
+  }
+  return textOfEvent(operation.event);
+};
 
 const removalReasonOf = (row: RowSeed, decision: SyncRunDecision): LiveReason => {
   const { mapping } = row;
@@ -242,7 +265,15 @@ const planLiveRows = function* planLiveRows(
         planRemoval(operation);
       }
     }
-  });
+  }, textWrittenBy);
+
+  const eventRecordedBy = ({ id, syncEventId }: MappingUpdate): MaterializedSyncableEvent | null => {
+    const row = index.mappingRow(id);
+    if (row?.mapping?.syncEventId === syncEventId) {
+      return row.event;
+    }
+    return index.eventRow(syncEventId)?.event ?? null;
+  };
 
   yield* visitPaced(decision.mappingUpdates, (update) => {
     const row = index.mappingRow(update.id);
@@ -252,7 +283,12 @@ const planLiveRows = function* planLiveRows(
     }
     const claimed = claim(row, {
       action: "bookkeeping",
-      contentFields: [],
+      contentFields: fieldsUnlikeTheCopy(
+        row.mapping,
+        eventRecordedBy(update),
+        remotes,
+        decision,
+      ),
       operation: null,
       pairedEventId: update.syncEventId,
       reasons: learnedReasonsOf(row.mapping, update),
@@ -260,7 +296,7 @@ const planLiveRows = function* planLiveRows(
     if (claimed && update.syncEventId !== row.mapping.syncEventId) {
       pairedEvents.set(update.syncEventId, "identity_learned");
     }
-  });
+  }, (update) => textOfEvent(eventRecordedBy(update)));
 
   const reasonMismatch = comparedCounts.filter(
     (field) => counts[field] !== decision.staleReasonCounts[field],

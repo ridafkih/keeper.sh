@@ -3,7 +3,7 @@ import type { DryRunWork, RowKey, RowSeed, RunCapture } from "../contract";
 import type { LivePlan, LiveRowPlan } from "./live-plan";
 import { visitPaced } from "./pace";
 import { appendTo } from "./row-index";
-import { errorClassToken, providerReasonToken } from "./safe-values";
+import { errorClassToken, failureToken } from "./safe-values";
 import type { LiveEndState, LiveStep, LiveStepName } from "./vocabulary";
 
 interface LiveRowOutcome {
@@ -79,16 +79,6 @@ const claimsOf = function* claimsOf(plan: LivePlan): DryRunWork<Claims> {
   return claims;
 };
 
-const reasonOfResult = ({ errorType, reason }: ProviderResult): string | null => {
-  if (reason) {
-    return providerReasonToken(reason);
-  }
-  if (errorType) {
-    return errorClassToken(errorType);
-  }
-  return null;
-};
-
 const stepOfResult = (step: LiveStepName, result: ProviderResult | undefined): LiveStep => {
   if (!result) {
     return [step, false, null, "no_result"];
@@ -96,7 +86,7 @@ const stepOfResult = (step: LiveStepName, result: ProviderResult | undefined): L
   if (step === "add" && result.success && !("remoteId" in result && result.remoteId)) {
     return [step, true, result.statusCode ?? null, "no_copy_id"];
   }
-  return [step, result.success, result.statusCode ?? null, reasonOfResult(result)];
+  return [step, result.success, result.statusCode ?? null, failureToken(result.reason, result.errorType)];
 };
 
 const stepNameOf = (write: ObservedProviderWrite): LiveStepName => {
@@ -188,8 +178,22 @@ const endOfCreate = (results: LastResults): LiveEndState => {
   return endOfAddedCopy(results, "unchanged");
 };
 
-const copyWasAlreadyGone = (row: RowSeed): boolean =>
-  row.facts.has("copy_covered") && !row.facts.has("copy_present");
+const endOfAnUntouchedCopy = ({ facts }: RowSeed): LiveEndState => {
+  if (facts.has("copy_present")) {
+    return "old_copy_kept";
+  }
+  if (facts.has("copy_covered")) {
+    return "not_seen";
+  }
+  return "unknown";
+};
+
+const endOfRemovedCopy = (row: RowSeed, results: LastResults): LiveEndState => {
+  if (results.get("delete")) {
+    return "no_copy";
+  }
+  return endOfAnUntouchedCopy(row);
+};
 
 const endOfWrite = (row: RowSeed, results: LastResults): LiveEndState => {
   if (results.get("update")) {
@@ -198,27 +202,22 @@ const endOfWrite = (row: RowSeed, results: LastResults): LiveEndState => {
     }
     return "unknown";
   }
-  if (!results.get("delete") && !copyWasAlreadyGone(row)) {
-    return "old_copy_kept";
+  const withoutANewCopy = endOfRemovedCopy(row, results);
+  if (!results.get("add") || withoutANewCopy === "old_copy_kept") {
+    return withoutANewCopy;
   }
-  if (!results.get("add")) {
-    return "no_copy";
-  }
-  return endOfAddedCopy(results, "no_copy");
+  return endOfAddedCopy(results, withoutANewCopy);
 };
 
 const endOfDelete = (row: RowSeed, results: LastResults): LiveEndState => {
   if (!results.get("delete")) {
-    if (row.mapping && copyWasAlreadyGone(row)) {
-      return "already_gone";
-    }
-    return "old_copy_kept";
+    return endOfAnUntouchedCopy(row);
   }
   if (row.mapping && !results.get("flush")) {
     return "unknown";
   }
-  if (row.mapping && copyWasAlreadyGone(row)) {
-    return "already_gone";
+  if (endOfAnUntouchedCopy(row) === "not_seen") {
+    return "not_seen";
   }
   return "done";
 };

@@ -1,7 +1,8 @@
 import type { EventMapping, MaterializedSyncableEvent, RemoteEvent } from "@keeper.sh/calendar";
 import type { RowFact } from "../contract";
+import type { CopyReadScope } from "../copy-coverage";
+import { copyWasLookedFor } from "../copy-coverage";
 import { isFoldedBy } from "./availability";
-import { recordedCopySpanOf } from "./copy-state";
 import type { RunScope } from "./run-scope";
 import { insideWindow, sourceWindowOf } from "./run-scope";
 import type { TimeSpan } from "./times";
@@ -53,44 +54,36 @@ const isWithheld = (scope: RunScope, eventStateId: string | null | undefined): b
   scope.withheldStateIds.has(eventStateId ?? "")
   || scope.withheldOverrideStateIds.has(eventStateId ?? "");
 
-const copyWasLookedFor = (
-  scope: RunScope,
-  mapping: EventMapping,
-  remote: RemoteEvent | null,
-): boolean =>
-  scope.context.authoritativeMappingIds?.has(mapping.id)
-    ?? (remote !== null || insideWindow(recordedCopySpanOf(mapping), scope.context.requestedWindow));
+const copyReadScopeOf = ({ context }: RunScope): CopyReadScope => ({
+  mappingIdsReadById: context.authoritativeMappingIds,
+  requestedWindow: context.requestedWindow,
+});
 
 interface MappingFactsRequest {
   readonly mapping: EventMapping;
   readonly event: MaterializedSyncableEvent | null;
   readonly remote: RemoteEvent | null;
-  readonly sourceObserved: string | null;
+  readonly lastWrittenIsKnown: boolean;
   readonly wasReadBeyondItsWindow: boolean;
   readonly sharesItsCopy: boolean;
 }
 
 const mappingFactsOf = (scope: RunScope, request: MappingFactsRequest): ReadonlySet<RowFact> => {
-  const { event, mapping, remote, sharesItsCopy, sourceObserved, wasReadBeyondItsWindow } = request;
+  const { event, mapping, remote } = request;
   return factsWhere([
     ...placementChecks(scope, mapping),
     ...sourceChecks(scope, mapping, mapping.sourceCalendarId),
     ["source_present", event !== null],
-    ["source_beyond_window", wasReadBeyondItsWindow],
+    ["source_beyond_window", request.wasReadBeyondItsWindow],
     ["withheld", isWithheld(scope, mapping.eventStateId)],
     ["source_hash_unknown", mapping.syncEventHash === null],
     ["availability_folded", event !== null && isFoldedBy(event, scope.family)],
-    ["copy_covered", copyWasLookedFor(scope, mapping, remote)],
+    ["copy_covered", copyWasLookedFor(copyReadScopeOf(scope), mapping, remote)],
     ["copy_present", remote !== null],
-    ["copy_shared", sharesItsCopy],
+    ["copy_shared", request.sharesItsCopy],
     ["match_exact", remote !== null && matchedExactly(mapping, remote)],
     ["match_legacy_uid", remote !== null && !matchedExactly(mapping, remote)],
-    [
-      "baseline_unknown",
-      typeof mapping.remoteContentHash !== "string"
-        && sourceObserved !== null
-        && sourceObserved !== mapping.syncEventHash,
-    ],
+    ["baseline_unknown", !request.lastWrittenIsKnown],
   ]);
 };
 

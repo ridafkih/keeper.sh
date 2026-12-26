@@ -139,7 +139,9 @@ const contextFields = (
     "dry_run.began_at": isoInstant(capture.beganAt),
     "dry_run.counts.foreign_remote": foreignRemoteCount,
     "dry_run.foreign_remote_reported":
-      foreignRemoteCount > 0 || context.destination.provider === FOREIGN_REPORTING_PROVIDER,
+      foreignRemoteCount > 0
+      || context.destination.provider === FOREIGN_REPORTING_PROVIDER
+        && !decision.scope.authoritativeMappingIds,
     "dry_run.counts.local_events": decision.localEvents.length,
     "dry_run.counts.mappings": decision.existingMappings.length,
     "dry_run.counts.remote_events": decision.remoteEvents.length,

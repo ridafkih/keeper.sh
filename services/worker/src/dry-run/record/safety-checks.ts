@@ -79,20 +79,20 @@ const isPermittedMappingDelete = ({ facts }: RowSeed): boolean => {
   if (!facts.has("in_requested")) {
     return true;
   }
-  if (facts.has("source_present")) {
+  if (facts.has("source_present") || facts.has("withheld")) {
     return false;
   }
   if (!facts.has("source_mapped")) {
     return true;
   }
-  return facts.has("in_source") && facts.has("source_verified") && !facts.has("withheld");
+  return facts.has("in_source") && facts.has("source_verified");
 };
 
 const isPermittedCopyDelete = ({ facts }: RowSeed, basis: JudgementBasis): boolean =>
   basis.readWholeWindow
   && (facts.has("in_aggregate") || facts.has("behind_aggregate") && !facts.has("uid_claimed"));
 
-const isProvenMissing = ({ facts }: RowSeed): boolean =>
+const wasNotSeen = ({ facts }: RowSeed): boolean =>
   facts.has("copy_covered") && !facts.has("copy_present");
 
 const representedEventOf = (
@@ -125,12 +125,15 @@ const keepsItsSlot = (row: RowSeed): boolean =>
     && epochSeconds(row.event.startTime) === epochSeconds(row.mapping.startTime)
     && epochSeconds(row.event.endTime) === epochSeconds(row.mapping.endTime);
 
+const sourceIsKnownFor = (row: RowSeed): boolean =>
+  row.facts.has("in_source") || !keepsItsSlot(row);
+
 const isPointlessWrite = (
   row: RowSeed,
   represented: string | null,
   basis: JudgementBasis,
 ): boolean => {
-  if (row.drifted.length > 0 || isProvenMissing(row)) {
+  if (row.drifted.length > 0 || wasNotSeen(row)) {
     return false;
   }
   if (represented === row.mapping?.syncEventId) {
@@ -150,7 +153,7 @@ const missesAnEdit = (
   represented: string | null,
   basis: JudgementBasis,
 ): boolean => {
-  if (!row.facts.has("in_source") || action === "conflict" || isProvenMissing(row)) {
+  if (!sourceIsKnownFor(row) || action === "conflict" || wasNotSeen(row)) {
     return false;
   }
   if (row.sourceBaseline === null) {
@@ -171,8 +174,8 @@ const missesAnEdit = (
 const missesACreate = (row: RowSeed, action: JudgedAction, represented: string | null): boolean =>
   represented !== null
   && leavesTheCopyAlone(action)
-  && isProvenMissing(row)
-  && row.facts.has("in_source")
+  && wasNotSeen(row)
+  && sourceIsKnownFor(row)
   && row.facts.has("in_requested");
 
 const missesADelete = (
@@ -180,7 +183,7 @@ const missesADelete = (
   action: JudgedAction,
   represented: string | null,
 ): boolean => {
-  if (!leavesTheCopyAlone(action) || !isPermittedMappingDelete(row) || isProvenMissing(row)) {
+  if (!leavesTheCopyAlone(action) || !isPermittedMappingDelete(row)) {
     return false;
   }
   return !row.facts.has("in_requested") || represented === null;
@@ -315,7 +318,7 @@ const checksOfEvent = (
   }
   const covered = creates > 0
     || plan.pairsEvent(id)
-    || holders.some((holder) => !isProvenMissing(holder));
+    || holders.some((holder) => !wasNotSeen(holder));
   if (row.facts.has("in_source") && !covered) {
     return ["missed_create"];
   }

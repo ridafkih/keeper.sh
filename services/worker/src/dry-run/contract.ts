@@ -54,7 +54,12 @@ type RowFact =
   | "match_exact"
   | "match_legacy_uid"
   | "baseline_unknown";
-type EventLeftOutBy = "missing_uid" | "native_duplicate" | "over_budget_series" | "sync_policy";
+type EventLeftOutBy =
+  | "missing_uid"
+  | "native_duplicate"
+  | "native_duplicate_in_series"
+  | "over_budget_series"
+  | "sync_policy";
 type DriftedField = "content" | "availability" | "time";
 
 interface RowSeed {

@@ -1,6 +1,7 @@
 import type { DryRunWork, Fingerprinter } from "../contract";
 import { visitPaced } from "./pace";
-import type { EventSpan, RowIndex } from "./row-index";
+import type { PlannedSpan } from "./kit-plan";
+import type { RowIndex } from "./row-index";
 import type { RowVerdict } from "./row-verdict";
 import type { KitAction, LiveAction } from "./vocabulary";
 
@@ -20,10 +21,13 @@ const comparableActions: Readonly<Partial<Record<KitAction | LiveAction, string>
 
 const writtenSpanOf = (
   action: string,
-  span: EventSpan | null,
-): readonly [start: number, end: number] | null => {
+  span: PlannedSpan | null,
+): readonly [start: number, end: number] | "unreadable" | null => {
   if (!span || action === "delete") {
     return null;
+  }
+  if (span === "unreadable") {
+    return span;
   }
   return [span.start, span.end];
 };

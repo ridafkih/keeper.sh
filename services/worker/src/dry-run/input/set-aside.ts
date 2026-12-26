@@ -19,15 +19,17 @@ const slotKeyOf = (member: SeriesMember): string =>
     member.span.endTime.getTime(),
   ]);
 
+type SeriesSide = "event" | "mapping";
+
 interface SeriesLedger {
-  readonly claim: (side: "mapping" | "event", member: SeriesMember) => void;
-  readonly hasDuplicateMappings: () => boolean;
+  readonly claim: (side: SeriesSide, member: SeriesMember) => void;
+  readonly hasDuplicate: (side: SeriesSide) => boolean;
   readonly reasonFor: (sourceCalendarId: string, uid: string) => SetAsideReason | null;
 }
 
 const createSeriesLedger = (): SeriesLedger => {
   const reasons = new Map<string, SetAsideReason>();
-  let duplicateMappingsSeen = false;
+  const sidesWithDuplicates = new Set<SeriesSide>();
   const claimed = { event: new Set<string>(), mapping: new Set<string>() };
   return {
     claim: (side, member) => {
@@ -38,14 +40,14 @@ const createSeriesLedger = (): SeriesLedger => {
       }
       const slot = slotKeyOf(member);
       if (claimed[side].has(slot)) {
-        duplicateMappingsSeen ||= side === "mapping";
+        sidesWithDuplicates.add(side);
         if (!reasons.has(series)) {
           reasons.set(series, "duplicateIdentity");
         }
       }
       claimed[side].add(slot);
     },
-    hasDuplicateMappings: () => duplicateMappingsSeen,
+    hasDuplicate: (side) => sidesWithDuplicates.has(side),
     reasonFor: (sourceCalendarId, uid) => reasons.get(seriesKeyOf(sourceCalendarId, uid)) ?? null,
   };
 };

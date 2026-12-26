@@ -21,5 +21,6 @@ export type {
   DestinationRunFinish,
   DestinationRunRecorder,
   SourceAuthorityRecord,
+  SuppressedNativeDuplicate,
 } from "./destination-run-recorder";
 export type { OAuthConfig } from "./resolve-provider";

@@ -1,7 +1,8 @@
 import type { EventMapping, MaterializedSyncableEvent, RemoteEvent } from "@keeper.sh/calendar";
 import { createSyncEventContentHash, matchRemoteEventsToMappings } from "@keeper.sh/calendar";
 import type { DryRunWork } from "../contract";
-import { recordedCopySpanOf } from "./copy-state";
+import { recordedCopySpanOf } from "../copy-coverage";
+import { textOfEvent } from "../event-text";
 import { visitPaced } from "./pacing";
 import type { EventSources, RunScope } from "./run-scope";
 import {
@@ -22,7 +23,7 @@ interface ReadRun {
   readonly contentHashById: ReadonlyMap<string, string>;
   readonly remoteByMappingId: ReadonlyMap<string, RemoteEvent>;
   readonly ledger: SeriesLedger;
-  readonly sourceOfEvents: EventSources;
+  readonly plannableSources: EventSources;
   readonly writtenEventOf: (
     mapping: EventMapping,
     sourceCalendarId: string | null,
@@ -59,19 +60,19 @@ const readRun = function* readRun(scope: RunScope): DryRunWork<ReadRun> {
   const sourceByStateId = new Map<string, string>();
   const eventBySlot = new Map<string, MaterializedSyncableEvent>();
   const mappingsByDeleteId = new Map<string, number>();
-  const sourceOfEvents: EventSources = { byEventId: sourceByEventId, byStateId: sourceByStateId };
+  const plannableSources: EventSources = { byEventId: sourceByEventId, byStateId: sourceByStateId };
 
   yield* visitPaced(scope.decision.localEvents, (event) => {
     eventsById.set(event.id, event);
-    sourceByEventId.set(event.id, event.calendarId);
-    if (event.eventStateId) {
-      sourceByStateId.set(event.eventStateId, event.calendarId);
-    }
     if (!liesWhereTheSourceIsKnown(scope, event)) {
       return;
     }
     plannableById.set(event.id, event);
     plannableEvents.add(event);
+    sourceByEventId.set(event.id, event.calendarId);
+    if (event.eventStateId) {
+      sourceByStateId.set(event.eventStateId, event.calendarId);
+    }
     const hasUsableTimes = isCanonicalSpan(event);
     ledger.claim("event", {
       sourceCalendarId: event.calendarId,
@@ -83,7 +84,7 @@ const readRun = function* readRun(scope: RunScope): DryRunWork<ReadRun> {
       contentHashById.set(event.id, createSyncEventContentHash(event));
       eventBySlot.set(slotOf(event.calendarId, event), event);
     }
-  });
+  }, textOfEvent);
 
   const remoteByMappingId = matchRemoteEventsToMappings(
     [...scope.decision.existingMappings],
@@ -108,7 +109,7 @@ const readRun = function* readRun(scope: RunScope): DryRunWork<ReadRun> {
   yield* visitPaced(scope.decision.existingMappings, (mapping) => {
     const deleteId = copyDeleteIdOf(mapping);
     mappingsByDeleteId.set(deleteId, (mappingsByDeleteId.get(deleteId) ?? 0) + 1);
-    const sourceCalendarId = linkedSourceOf(scope, mapping, sourceOfEvents);
+    const sourceCalendarId = linkedSourceOf(scope, mapping, plannableSources);
     if (sourceCalendarId === null) {
       return;
     }
@@ -127,7 +128,7 @@ const readRun = function* readRun(scope: RunScope): DryRunWork<ReadRun> {
     contentHashById,
     remoteByMappingId,
     ledger,
-    sourceOfEvents,
+    plannableSources,
     writtenEventOf,
     sharesItsCopy: (mapping) => (mappingsByDeleteId.get(copyDeleteIdOf(mapping)) ?? 0) > 1,
   };

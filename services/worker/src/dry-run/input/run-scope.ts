@@ -61,15 +61,35 @@ const sourceWindowOf = (scope: RunScope, sourceCalendarId: string | null): SyncW
   return source.window;
 };
 
+const sourceOfSeries = (
+  scope: RunScope,
+  mapping: EventMapping,
+  { byStateId }: EventSources,
+): string | null => {
+  const sourceCalendarId = byStateId.get(mapping.eventStateId ?? "") ?? null;
+  if (!insideWindow(mapping, sourceWindowOf(scope, sourceCalendarId))) {
+    return null;
+  }
+  return sourceCalendarId;
+};
+
+const anySourceThatCanShield = (scope: RunScope, mapping: EventMapping): string | null => {
+  if (!scope.withheldStateIds.has(mapping.eventStateId ?? "")) {
+    return null;
+  }
+  const [firstSource] = scope.sources.keys();
+  return firstSource ?? null;
+};
+
 const linkedSourceOf = (
   scope: RunScope,
   mapping: EventMapping,
-  sourceOfEvents: EventSources,
+  plannableSources: EventSources,
 ): string | null => {
   const sourceCalendarId = mapping.sourceCalendarId
-    ?? sourceOfEvents.byEventId.get(mapping.syncEventId)
-    ?? sourceOfEvents.byStateId.get(mapping.eventStateId ?? "")
-    ?? null;
+    ?? plannableSources.byEventId.get(mapping.syncEventId)
+    ?? sourceOfSeries(scope, mapping, plannableSources)
+    ?? anySourceThatCanShield(scope, mapping);
   if (sourceCalendarId === null || !scope.sources.has(sourceCalendarId)) {
     return null;
   }

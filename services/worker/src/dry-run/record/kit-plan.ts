@@ -11,11 +11,13 @@ import type { KitAction } from "./vocabulary";
 type KitCatalog = Extract<KitRun, { kind: "planned" }>["catalog"];
 type PlannedTime = Extract<Catalog, { kind: "cataloged" }>["updates"][number]["time"];
 
+type PlannedSpan = EventSpan | "unreadable";
+
 interface KitRowPlan {
   readonly action: KitAction;
   readonly cause: string;
   readonly pairedEventId: string | null;
-  readonly plannedSpan: EventSpan | null;
+  readonly plannedSpan: PlannedSpan | null;
 }
 
 interface KitPlan {
@@ -33,14 +35,14 @@ const mergedPlanOf = (known: KitRowPlan, next: KitRowPlan): KitRowPlan | null =>
   return null;
 };
 
-const plannedSpanOf = (planned: PlannedTime): EventSpan | null => {
+const plannedSpanOf = (planned: PlannedTime): PlannedSpan => {
   if (planned.kind !== "occurrence" || planned.time.kind !== "timed") {
-    return null;
+    return "unreadable";
   }
   const start = epochSeconds(new Date(planned.time.start.value));
   const end = epochSeconds(new Date(planned.time.end.value));
   if (start === null || end === null) {
-    return null;
+    return "unreadable";
   }
   return { end, start };
 };
@@ -115,7 +117,7 @@ const planKitRows = function* planKitRows(
     mirrorId: string | null,
     action: KitAction,
     explanation: WriteExplanation | undefined,
-    plannedSpan: EventSpan | null,
+    plannedSpan: PlannedSpan | null,
   ): void => {
     let row: RowSeed | null = null;
     if (mirrorId !== null) {
@@ -273,18 +275,19 @@ const planKitRows = function* planKitRows(
 };
 
 const plansAnotherTime = (
-  planned: Pick<KitRowPlan, "pairedEventId" | "plannedSpan">,
+  { pairedEventId, plannedSpan }: Pick<KitRowPlan, "pairedEventId" | "plannedSpan">,
   { event, mapping }: RowSeed,
   index: RowIndex,
 ): boolean => {
-  const wanted = index.spanOfEvent(
-    planned.pairedEventId ?? mapping?.syncEventId ?? event?.id ?? null,
-  );
-  if (!planned.plannedSpan || !wanted) {
+  if (plannedSpan === "unreadable") {
+    return true;
+  }
+  const wanted = index.spanOfEvent(pairedEventId ?? mapping?.syncEventId ?? event?.id ?? null);
+  if (!plannedSpan || !wanted) {
     return false;
   }
-  return planned.plannedSpan.start !== wanted.start || planned.plannedSpan.end !== wanted.end;
+  return plannedSpan.start !== wanted.start || plannedSpan.end !== wanted.end;
 };
 
 export { planKitRows, plansAnotherTime };
-export type { KitCatalog, KitPlan, KitRowPlan };
+export type { KitCatalog, KitPlan, KitRowPlan, PlannedSpan };

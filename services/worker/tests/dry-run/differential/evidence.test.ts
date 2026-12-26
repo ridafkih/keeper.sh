@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { EventMapping } from "@keeper.sh/calendar";
 import type { DestinationReadContext } from "@keeper.sh/sync";
 import type { KitRun, RunCapture } from "../../../src/dry-run/contract";
 import { dryRunEngine } from "../../../src/dry-run/runtime/engine";
@@ -32,6 +33,8 @@ const NEVER_RECORDED = {
   remoteEndTime: null,
   remoteStartTime: null,
 };
+
+type Mirrored = ReturnType<World["addMirrored"]>;
 
 const mappingRowsOf = ({ rows }: Pick<Comparison, "rows">) => rows.filter((row) => row.k === "m");
 const checksOf = ({ summary }: Pick<Comparison, "summary">) =>
@@ -126,6 +129,43 @@ describe("a mapping without a recorded baseline", () => {
     ]);
   });
 
+  it("says so when every occurrence of the series took a new identity", async () => {
+    const compareMoved = async (changes: Partial<EventMapping>) => {
+      const world = createWorld({ provider: "caldav" });
+      const eventStateId = stableId("series");
+      const { copy, event, mapping } = world.addMirrored("old", { eventStateId, ...slotOn("01") });
+      world.editMapping(mapping, changes);
+      world.editCopy(copy, { editableContentHash: "edited by hand" });
+      world.removeEvent(event);
+      world.addEvent("new", { eventStateId, summary: "Renamed", ...slotOn("02") });
+      return mappingRowsOf(compareCapture(await world.runLive()))[0];
+    };
+
+    const unknown = await compareMoved({ remoteContentHash: null });
+    expect(unknown).toMatchObject({ kp: "update", x: "same" });
+    expect(unknown?.f).toContain("baseline_unknown");
+    const known = await compareMoved({});
+    expect(known).toMatchObject({ dr: ["content"], kp: "conflict" });
+    expect(known?.f).not.toContain("baseline_unknown");
+  });
+
+  it.each([
+    ["kept its text", {}, []],
+    ["was renamed", { summary: "Renamed" }, ["title"]],
+  ])("tells an unhashed event that %s from the copy", async (_name, changes, fields) => {
+    const world = createWorld();
+    const { copy, event, mapping } = world.addMirrored("a", { summary: "Standup" });
+    world.editMapping(mapping, { syncEventHash: null });
+    world.editCopy(copy, {
+      editableContent: { description: "", isAllDay: false, location: "", summary: "Standup" },
+    });
+    world.editEvent(event, { id: stableId("event a again"), ...changes });
+    const [row] = mappingRowsOf(compareCapture(await world.runLive()));
+
+    expect(row).toMatchObject({ kp: "update", lp: "bookkeeping", x: "kit_only" });
+    expect(row?.df ?? []).toEqual(fields);
+  });
+
   it("says when the mapping holds no source hash, and claims no missed edit", async () => {
     const world = createWorld();
     const { mapping } = world.addMirrored("a");
@@ -176,6 +216,99 @@ describe("a kit plan that writes at another time", () => {
       secondsOf(slotOn("02").startTime),
       secondsOf(slotOn("02").endTime),
     ]);
+  });
+});
+
+describe("a planned time that cannot be read", () => {
+  it.each([
+    ["an all-day date", { end: "2031-01-02", kind: "allDay", start: "2031-01-01" }],
+    ["an unrecorded time", { kind: "unrecorded" }],
+    ["an unparsable instant", {
+      end: { kind: "instant", value: "later" },
+      kind: "timed",
+      start: { kind: "instant", value: "soon" },
+      zone: null,
+    }],
+  ])("is never called the same as live: %s", async (_name, time) => {
+    const world = createWorld();
+    world.addEvent("a", slotOn("01"));
+    const capture = await world.runLive();
+    const comparison = compareCapture(capture);
+    const creations = comparison.catalog.creations.map((creation) => ({
+      ...creation,
+      time: { ...creation.time, time },
+    })) as unknown as PlannedCatalog["creations"];
+    const unreadable = recordWith(comparison, capture, { ...comparison.catalog, creations });
+
+    expect(unreadable.rows[0]).toMatchObject({ kt: "unreadable", x: "different_time" });
+    expect(checksOf(unreadable)).toEqual({ "kit.wrong_time": 1 });
+    expect(unreadable.summary["dry_run.digest.kit"])
+      .not.toBe(unreadable.summary["dry_run.digest.live"]);
+  });
+});
+
+describe("the end state of a copy the read did not find", () => {
+  const compareLiveOnly = (capture: RunCapture) => {
+    const record = drain(dryRunEngine.composeLiveOnlyRecord({
+      asOf: AS_OF,
+      capture,
+      detail: "RangeError",
+      fingerprinter: dryRunEngine.createFingerprinter("evidence-test-key"),
+      status: "recorder_failed",
+      timings: { longestSliceMs: 0, mapMs: 0, planMs: 0, queuedMs: 0 },
+    }));
+    return rowsOf(record);
+  };
+
+  it("claims only that it was not seen, also when somebody moved it out of the window", async () => {
+    const world = createWorld();
+    const { copy, event } = world.addMirrored("a", slotOn("01"));
+    world.editCopy(copy, {
+      endTime: at("2026-12-20T10:00:00.000Z"),
+      startTime: at("2026-12-20T09:00:00.000Z"),
+    });
+    world.removeEvent(event);
+    const { rows } = compareCapture(await world.runLive());
+
+    expect(world.copies.size).toBe(0);
+    expect(rows[0]).toMatchObject({ lf: "not_seen", lp: "delete" });
+  });
+
+  it.each([
+    ["an edit", (world: World, { event }: Mirrored) => world.editEvent(event, { summary: "Edited" })],
+    ["a removal", (world: World, { event }: Mirrored) => world.removeEvent(event)],
+  ])("is the same with and without the kit after %s", async (_name, change) => {
+    const world = createWorld();
+    const mirrored = world.addMirrored("a");
+    world.copies.delete(mirrored.copy.deleteId);
+    change(world, mirrored);
+    const capture = await world.runLive({ deleteFails: true, updateFails: true });
+
+    expect(compareCapture(capture).rows.map((row) => row.lf)).toEqual(["not_seen"]);
+    expect(compareLiveOnly(capture).map((row) => row.lf)).toEqual(["not_seen"]);
+    expect(compareLiveOnly(capture)[0]?.f).toEqual(["copy_covered"]);
+  });
+
+  it("is still an old copy when the live-only row saw it", async () => {
+    const world = createWorld();
+    world.removeEvent(world.addMirrored("a").event);
+    const strayed = world.addEvent("strayed");
+    world.addCopy(strayed);
+    world.removeEvent(strayed);
+    const capture = await world.runLive({ deleteFails: true });
+    expect(compareLiveOnly(capture).map((row) => row.lf))
+      .toEqual(["old_copy_kept", "old_copy_kept"]);
+  });
+
+  it("is unknown when a targeted read never looked for it", async () => {
+    const world = createWorld();
+    const { copy, event } = world.addMirrored("a");
+    world.copies.delete(copy.deleteId);
+    world.removeEvent(event);
+    const { rows } = compareCapture(await world.runLive({ deleteFails: true, targeted: true }));
+
+    expect(rows[0]).toMatchObject({ lf: "unknown", lp: "delete" });
+    expect(rows[0]?.f).not.toContain("copy_covered");
   });
 });
 
@@ -241,13 +374,86 @@ describe("why a mapped event is missing", () => {
       withDiagnostics(capture, { excludedBySyncPolicyEventStateIds: [stateId] })],
     ["missing_uid", (capture: RunCapture, _eventId: string, stateId: string) =>
       withDiagnostics(capture, { missingSourceEventUidEventStateIds: [stateId] })],
-    ["native_duplicate", (capture: RunCapture, eventId: string) =>
-      withContext(capture, { suppressedNativeDuplicateEventIds: [eventId] })],
+    ["native_duplicate", (capture: RunCapture, eventId: string, stateId: string) =>
+      withContext(capture, {
+        suppressedNativeDuplicates: [{
+          eventId,
+          eventStateId: stateId,
+          startTime: slotOn("20").startTime,
+        }],
+      })],
   ])("names %s", async (reason, describeRead) => {
     const { rows, summary } = await leftOut(describeRead);
 
     expect(rows.map((row) => row.lo)).toEqual([reason]);
     expect(labelCounts(summary)).toEqual({ same: 1 });
+  });
+
+  it("names the sync policy that excluded one edited occurrence of a series", async () => {
+    const world = createWorld();
+    const [excluded, cancelled] = ["01", "02"].map((day) =>
+      world.addMirrored(`day ${day}`, { eventStateId: stableId("series"), ...slotOn(day) }));
+    if (!excluded || !cancelled) {
+      throw new Error("the series is empty");
+    }
+    world.removeEvent(excluded.event);
+    world.removeEvent(cancelled.event);
+    const { rows } = compareCapture(withDiagnostics(await world.runLive(), {
+      excludedBySyncPolicyEventStateIds: [stableId("edited occurrence")],
+      excludedOverrideSlots: [
+        { eventStateId: stableId("series"), startTime: slotOn("01").startTime },
+      ],
+    }));
+
+    const reasonFor = (mappingId: string) => rows.find((row) => row.m === mappingId)?.lo;
+    expect(rows.map((row) => row.lp)).toEqual(["delete", "delete"]);
+    expect(reasonFor(excluded.mapping.id)).toBe("sync_policy");
+    expect(reasonFor(cancelled.mapping.id)).toBeUndefined();
+  });
+
+  const suppressedAs = (eventId: string, day: string) => ({
+    suppressedNativeDuplicates: [{
+      eventId,
+      eventStateId: stableId("series"),
+      startTime: slotOn(day).startTime,
+    }],
+  });
+
+  it("names a native duplicate that took a new identity in the same slot", async () => {
+    const world = createWorld();
+    reidentifySeries(world, ["01", "02"]);
+    const suppressed = [...world.events.values()].find(({ startTime }) =>
+      startTime.getTime() === slotOn("01").startTime.getTime());
+    if (!suppressed) {
+      throw new Error("the series is empty");
+    }
+    world.removeEvent(suppressed);
+    const { rows } = compareCapture(
+      withContext(await world.runLive(), suppressedAs(suppressed.id, "01")),
+    );
+
+    expect(rows.filter((row) => row.lp === "delete").map((row) => row.lo))
+      .toEqual(["native_duplicate"]);
+    expect(rows.filter((row) => row.lp !== "delete").every((row) => !("lo" in row))).toBe(true);
+  });
+
+  it("says when a moved series lost an occurrence to a native duplicate", async () => {
+    const world = createWorld();
+    const eventStateId = stableId("series");
+    for (const day of ["01", "02", "03"]) {
+      world.removeEvent(world.addMirrored(`old ${day}`, { eventStateId, ...slotOn(day) }).event);
+    }
+    for (const day of ["11", "12"]) {
+      world.addEvent(`new ${day}`, { eventStateId, ...slotOn(day) });
+    }
+    const { rows } = compareCapture(
+      withContext(await world.runLive(), suppressedAs(stableId("new 13"), "13")),
+    );
+
+    const mappingRows = rows.filter((row) => row.k === "m");
+    expect(mappingRows.map((row) => row.lp).toSorted()).toEqual(["delete", "write", "write"]);
+    expect(mappingRows.filter((row) => "lo" in row).map((row) => [row.lp, row.lo]))
+      .toEqual([["delete", "native_duplicate_in_series"]]);
   });
 
   it("gives no reason when live reported none", async () => {
@@ -304,6 +510,91 @@ describe("a mapping that never stored its source calendar", () => {
     expect(comparison.rows[0]?.kp ?? "none").toBe(planned);
     expect(labelCounts(comparison.summary)).toEqual({ same: 1 });
     expect(checksOf(comparison)).toEqual({});
+  });
+});
+
+describe("a mapping that never stored its source calendar, beside live", () => {
+  const twoSources = () =>
+    createWorld({
+      sources: [
+        { id: "source-1", window: REQUESTED_WINDOW },
+        {
+          id: "source-2",
+          window: { timeMax: at("2026-08-01T00:00:00.000Z"), timeMin: at("2026-06-10T00:00:00.000Z") },
+        },
+      ],
+    });
+
+  it("is deleted by both engines when its event lies outside what its own source covers", async () => {
+    const world = twoSources();
+    const { mapping } = world.addMirrored("a", {
+      calendarId: "source-2",
+      endTime: at("2026-10-05T10:00:00.000Z"),
+      startTime: at("2026-10-05T09:00:00.000Z"),
+    });
+    world.editMapping(mapping, { eventStateId: null, sourceCalendarId: null });
+    const comparison = compareCapture(await world.runLive());
+
+    expect(comparison.rows[0]).toMatchObject({ kp: "delete", lp: "delete", x: "same" });
+    expect(checksOf(comparison)).toEqual({});
+  });
+
+  it("is kept by both engines when its series is over budget", async () => {
+    const world = twoSources();
+    const { event, mapping } = world.addMirrored("a");
+    world.editMapping(mapping, { sourceCalendarId: null });
+    world.overBudgetStateIds.add(event.eventStateId ?? "");
+    const comparison = compareCapture(await world.runLive());
+
+    expect(labelCounts(comparison.summary)).toEqual({ same: 1 });
+    expect(comparison.summary).not.toHaveProperty("dry_run.kit.retire_unmapped_source");
+    expect(checksOf(comparison)).toEqual({});
+  });
+});
+
+describe("an event that moved into what its source covers", () => {
+  const movedIn = () => {
+    const world = createWorld({
+      sources: [{
+        id: "source-1",
+        window: { ...REQUESTED_WINDOW, timeMin: at("2026-06-20T00:00:00.000Z") },
+      }],
+    });
+    const mirrored = world.addMirrored("a", {
+      endTime: at("2026-06-05T10:00:00.000Z"),
+      startTime: at("2026-06-05T09:00:00.000Z"),
+    });
+    world.editEvent(mirrored.event, slotOn("01"));
+    return { ...mirrored, world };
+  };
+
+  it("is an edit that live misses and the kit writes", async () => {
+    const { world } = movedIn();
+    const comparison = compareCapture(await world.runLive());
+    expect(comparison.rows[0]).toMatchObject({ kp: "update", x: "kit_only" });
+    expect(checksOf(comparison)).toEqual({ "live.missed_edit": 1 });
+  });
+
+  it("is a missing copy that live never writes again", async () => {
+    const { copy, world } = movedIn();
+    world.copies.delete(copy.deleteId);
+    const comparison = compareCapture(await world.runLive());
+    expect(comparison.rows[0]).toMatchObject({ kp: "recreate", x: "kit_only" });
+    expect(checksOf(comparison)).toEqual({ "live.missed_create": 1 });
+  });
+});
+
+describe("two source events in one slot", () => {
+  it("says that the kit would write neither", async () => {
+    const world = createWorld();
+    const { event } = world.addMirrored("a");
+    world.addEvent("b", { eventStateId: event.eventStateId });
+    const { summary } = compareCapture(await world.runLive());
+
+    expect(nonZeroCounts(summary, "dry_run.set_aside.")).toEqual({ duplicateIdentity: 2 });
+    expect(summary["dry_run.substitutions"]).toContain("duplicate_events_would_stay_unwritten");
+    expect(summary["dry_run.substitutions"])
+      .not.toContain("duplicate_mappings_would_refuse_destination");
   });
 });
 
@@ -382,6 +673,16 @@ describe("copies that belong to nobody", () => {
       expect(summary["dry_run.foreign_remote_reported"]).toBe(isReported);
     },
   );
+});
+
+describe("copies that belong to nobody, after a targeted read", () => {
+  it("does not say that Outlook would have listed them", async () => {
+    const world = createWorld({ provider: "outlook" });
+    world.addMirrored("a");
+    const { summary } = compareCapture(await world.runLive({ targeted: true }));
+    expect(summary["dry_run.read_mode"]).toBe("targeted");
+    expect(summary["dry_run.foreign_remote_reported"]).toBe(false);
+  });
 });
 
 describe("which fields a content write changed", () => {

@@ -138,6 +138,30 @@ const cases: readonly (readonly [string, RowSeed, Judgement, readonly string[]])
     { action: "none" },
     [],
   ],
+  [
+    "an event that moved into its source window ignored",
+    mappingRow({
+      event: eventOf(40),
+      facts: factsWithout("in_source"),
+      sourceObserved: "edited",
+    }),
+    { action: "none" },
+    ["missed_edit"],
+  ],
+  [
+    "an absent source kept although its copy was not listed",
+    orphanRow({ facts: factsWithout("source_present", "copy_present", "match_exact"), remote: null }),
+    { action: "none" },
+    ["missed_delete"],
+  ],
+  [
+    "a withheld series of a mapping without a source kept",
+    orphanRow({
+      facts: new Set([...factsWithout("source_present", "source_mapped"), "withheld"]),
+    }),
+    { action: "none" },
+    [],
+  ],
   ["a missing copy ignored", missingCopyRow, { action: "none" }, ["missed_create"]],
   ["a missing copy recreated", missingCopyRow, { action: "recreate", creates: 1, pairs: event.id }, []],
   [

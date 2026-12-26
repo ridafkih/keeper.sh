@@ -1,6 +1,7 @@
 import type { EventMapping, MaterializedSyncableEvent, RemoteEvent } from "@keeper.sh/calendar";
 import { createEditableEventContentHash } from "@keeper.sh/calendar";
 import type { DriftedField } from "../contract";
+import { recordedCopySpanOf } from "../copy-coverage";
 import { expectedAvailabilityOf } from "./availability";
 import type { TimeSpan } from "./times";
 import { wholeSecondOf } from "./times";
@@ -45,11 +46,6 @@ const expectedContentOf = (
   }
   return createEditableEventContentHash(writtenEvent);
 };
-
-const recordedCopySpanOf = (mapping: EventMapping): TimeSpan => ({
-  startTime: mapping.remoteStartTime ?? mapping.startTime,
-  endTime: mapping.remoteEndTime ?? mapping.endTime,
-});
 
 const reportedStateOf = (remote: RemoteEvent): CopyState => ({
   content: remote.editableContentHash ?? null,
@@ -107,5 +103,5 @@ const compareCopy = (
 const unclaimedCopyFingerprintOf = (remote: RemoteEvent): string =>
   copyFingerprintOf(reportedStateOf(remote));
 
-export { compareCopy, recordedCopySpanOf, unclaimedCopyFingerprintOf };
+export { compareCopy, unclaimedCopyFingerprintOf };
 export type { CopyComparison };

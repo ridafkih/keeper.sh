@@ -1,10 +1,5 @@
 import type { MaterializedSyncableEvent, RemoteEvent, SyncRunDecision } from "@keeper.sh/calendar";
-
-const lengthOf = (texts: readonly (string | null | undefined)[]): number =>
-  texts.reduce((total, text) => total + (text?.length ?? 0), 0);
-
-const textOfEvent = (event: MaterializedSyncableEvent): number =>
-  lengthOf([event.summary, event.description, event.location, event.meetingLink]);
+import { lengthOf, textOfEvent } from "../event-text";
 
 const textOfRemote = ({ editableContent }: RemoteEvent): number =>
   lengthOf([editableContent?.summary, editableContent?.description, editableContent?.location]);

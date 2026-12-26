@@ -30,7 +30,7 @@ const createHarness = (overrides: {
   const time = createFakeClock();
   const lines: LogFields[] = [];
   const lineTimes: number[] = [];
-  const memory = { residentBytes: 0 };
+  const memory = { isUnreadable: false, residentBytes: 0 };
   const redis = {
     reads: 0,
     answer: (): Promise<string | null> => Promise.resolve(null),
@@ -79,7 +79,12 @@ const createHarness = (overrides: {
     },
     limits: { ...DRY_RUN_LIMITS, ...overrides.limits },
     loadEngine: overrides.loadEngine ?? (() => Promise.resolve(engine)),
-    residentBytes: () => memory.residentBytes,
+    residentBytes: () => {
+      if (memory.isUnreadable) {
+        throw new Error("no memory reading");
+      }
+      return memory.residentBytes;
+    },
     settings: {
       encryptionKey: "key",
       includedCalendarIds: new Set(),

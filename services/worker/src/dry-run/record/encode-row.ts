@@ -1,4 +1,4 @@
-import type { Fingerprinter, RowKind, RowSeed } from "../contract";
+import type { EventLeftOutBy, Fingerprinter, RowKind, RowSeed } from "../contract";
 import type { RowIndex } from "./row-index";
 import type { RowVerdict } from "./row-verdict";
 import { epochSeconds, reasonToken, recordId } from "./safe-values";
@@ -34,9 +34,12 @@ const isWorthEncoding = (value: unknown): boolean => {
 
 const plannedTimeOf = (
   { kitPlannedSpan, kitPlansAnotherTime }: RowVerdict,
-): readonly [start: number, end: number] | null => {
+): readonly [start: number, end: number] | "unreadable" | null => {
   if (!kitPlannedSpan || !kitPlansAnotherTime) {
     return null;
+  }
+  if (kitPlannedSpan === "unreadable") {
+    return kitPlannedSpan;
   }
   return [kitPlannedSpan.start, kitPlannedSpan.end];
 };
@@ -62,6 +65,16 @@ const differingFrom = (value: string | null, reference: string | null): string |
     return null;
   }
   return value;
+};
+
+const leftOutReasonOf = (
+  { seed }: RowVerdict,
+  livePairedAnotherEvent: string | null,
+): EventLeftOutBy | null => {
+  if (livePairedAnotherEvent !== null) {
+    return null;
+  }
+  return seed.leftOutBy;
 };
 
 type EncodedField = readonly [name: string, value: unknown];
@@ -129,7 +142,7 @@ const encodeRow = (
     ["ns", moved.start],
     ["ne", moved.end],
     ["f", [...seed.facts]],
-    ["lo", seed.leftOutBy],
+    ["lo", leftOutReasonOf(verdict, livePairedAnotherEvent)],
     ["lp", verdict.liveAction],
     ["lr", verdict.liveReasons],
     ["ls", verdict.live.steps],

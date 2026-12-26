@@ -309,6 +309,7 @@ const scenarios: Scenario[] = [
   {
     name: "mapping outside its source window, event moved inside it",
     labels: { kit_only: 1 }, live: ["none"], kit: ["update"],
+    checks: { "live.missed_edit": 1 },
     shape: narrowSource,
     arrange: (world) => world.editEvent(world.addMirrored("a", BEHIND_COVERAGE).event, MOVED),
   },

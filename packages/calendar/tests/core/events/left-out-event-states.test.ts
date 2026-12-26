@@ -52,6 +52,34 @@ const databaseHolding = (rows: readonly unknown[]) => {
 };
 
 describe("the event states a destination read leaves out", () => {
+  it("names the slot of each excluded override by the series it belongs to", async () => {
+    const slot = new Date("2026-01-12T09:00:00.000Z");
+    const { diagnostics, events } = await getEventsForCalendarsWithDiagnostics(
+      databaseHolding([
+        storedEvent("weekly", {
+          recurrenceRule: JSON.stringify({ frequency: "WEEKLY" }),
+          sourceEventUid: "weekly-series",
+        }),
+        storedEvent("focus-override", {
+          recurrenceId: slot,
+          sourceEventType: "focusTime",
+          sourceEventUid: "weekly-series",
+        }),
+        storedEvent("override-without-series", {
+          recurrenceId: slot,
+          sourceEventType: "focusTime",
+        }),
+      ]),
+      ["source-1"],
+      WINDOW,
+    );
+
+    expect(events.map((event) => event.startTime)).not.toContainEqual(slot);
+    expect(diagnostics.excludedBySyncPolicyEventStateIds)
+      .toEqual(["focus-override", "override-without-series"]);
+    expect(diagnostics.excludedOverrideSlots).toEqual([{ eventStateId: "weekly", startTime: slot }]);
+  });
+
   it("names them beside the counts it already reported", async () => {
     const { diagnostics, events } = await getEventsForCalendarsWithDiagnostics(
       databaseHolding([

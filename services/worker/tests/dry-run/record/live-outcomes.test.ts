@@ -95,10 +95,27 @@ const cases: readonly (readonly [string, Scenario, readonly unknown[], string])[
     "old_copy_kept",
   ],
   [
-    "a delete of a copy that was gone",
+    "a delete refused for a reason that is not on the list",
+    {
+      ...removedRun,
+      provider: {
+        deleteEvents: deleting({ ...refusal, errorType: "CalDAVHttpError", reason: "exception" }),
+      },
+    },
+    [["delete", false, 403, "CalDAVHttpError"]],
+    "old_copy_kept",
+  ],
+  [
+    "a delete refused for an unlisted reason of an unnamed class",
+    { ...removedRun, provider: { deleteEvents: deleting({ ...refusal, reason: "private words" }) } },
+    [["delete", false, 403, "unlisted"]],
+    "old_copy_kept",
+  ],
+  [
+    "a delete of a copy that the read did not find",
     { mappings: [mapping] },
     [["delete", ...accepted], ["flush", ...accepted]],
-    "already_gone",
+    "not_seen",
   ],
 ];
 

@@ -115,9 +115,6 @@ const createCaptureStore = (options: CaptureStoreOptions): CaptureStore => {
   };
 
   const reasonToDrop = ({ rows, textCharacters }: HeldEvidence): DropReason | null => {
-    if (rows > maxRows) {
-      return { detail: null, status: "skipped_size" };
-    }
     if (textCharacters > limits.runTextCharacters) {
       return { detail: "text", status: "skipped_size" };
     }
@@ -141,10 +138,16 @@ const createCaptureStore = (options: CaptureStoreOptions): CaptureStore => {
   };
 
   const settle = (open: OpenCapture): SettledCapture => {
-    const held: HeldEvidence = {
-      rows: rowsOf(open.decision),
-      textCharacters: textCharactersOf(open.decision),
-    };
+    const rows = rowsOf(open.decision);
+    if (rows > maxRows) {
+      return {
+        kind: "dropped",
+        identity: identityOf(open),
+        detail: null,
+        status: "skipped_size",
+      };
+    }
+    const held: HeldEvidence = { rows, textCharacters: textCharactersOf(open.decision) };
     const reason = reasonToDrop(held);
     if (reason) {
       return { kind: "dropped", identity: identityOf(open), ...reason };

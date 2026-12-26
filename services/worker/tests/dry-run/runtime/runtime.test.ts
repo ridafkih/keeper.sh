@@ -236,6 +236,27 @@ describe("limits", () => {
     expect(harness.statuses()).toEqual(["skipped_size"]);
   });
 
+  it("does not read the text of a run it is about to skip for its rows", async () => {
+    const harness = createHarness({ settings: { maxRows: 10 } });
+    await harness.start();
+    let textReads = 0;
+    const event = {
+      get description() {
+        textReads += 1;
+        return "text";
+      },
+    } as unknown as MaterializedSyncableEvent;
+    const capture = harness.begin("job-1");
+    capture.read(createReadContext());
+    capture.syncObserver.decided({
+      ...createDecision(0),
+      localEvents: Array.from({ length: 11 }, () => event),
+    });
+    capture.released();
+
+    expect(textReads).toBe(0);
+  });
+
   it("drops the newest run once four are waiting", async () => {
     const harness = createHarness();
     await harness.start();
@@ -487,6 +508,89 @@ describe("limits", () => {
   });
 });
 
+describe("a memory reading that fails while the switch is polled", () => {
+  it("escapes nowhere and leaves the off switch working", async () => {
+    const escaped: unknown[] = [];
+    const catchEscaped = (error: unknown): void => {
+      escaped.push(error);
+    };
+    process.on("unhandledRejection", catchEscaped);
+    const harness = createHarness({ limits: { lineIntervalMs: 9000 } });
+    await harness.start();
+    for (const jobId of ["job-1", "job-2", "job-3", "job-4"]) {
+      completeRun(harness.begin(jobId));
+      harness.runtime.jobSettled(jobId);
+    }
+    await harness.time.advance(14_999);
+    harness.memory.isUnreadable = true;
+    await harness.time.advance(1);
+    harness.memory.isUnreadable = false;
+    await new Promise((resolve) => {
+      setTimeout(resolve, 5);
+    });
+    process.off("unhandledRejection", catchEscaped);
+    harness.redis.answer = () => Promise.resolve("1");
+    await harness.time.advance(16_000);
+
+    expect(escaped).toEqual([]);
+    expect(harness.states().at(-1)?.slice(0, 2)).toEqual(["off", "switched_off"]);
+  });
+
+  it("trips the breaker like any other failure", async () => {
+    const harness = createHarness();
+    await harness.start();
+    for (const jobId of ["job-1", "job-2", "job-3"]) {
+      completeRun(harness.begin(jobId));
+      harness.runtime.jobSettled(jobId);
+    }
+    harness.memory.isUnreadable = true;
+    await harness.time.advance(20_000);
+    expect(harness.states().at(-1)?.slice(0, 2)).toEqual(["tripped", "consecutive_failures"]);
+  });
+});
+
+const captureRemote = (): RemoteEvent => ({
+  deleteId: "/calendars/one.ics",
+  editableContent: { description: "", isAllDay: false, location: "", summary: "planning" },
+  editableContentHash: "hash",
+  endTime: new Date("2026-01-05T10:00:00.000Z"),
+  isKeeperEvent: true,
+  startTime: new Date("2026-01-05T09:00:00.000Z"),
+  supportedAvailabilities: ["busy", "free"],
+  uid: "one@keeper.sh",
+});
+
+describe("a run that waits", () => {
+  it("is given copies of what the provider answered, without what it does not use", async () => {
+    const replayed: SyncRunDecision[] = [];
+    const harness = createHarness({
+      engine: {
+        composeRunRecord: ({ capture }) => {
+          if (capture.decision) {
+            replayed.push(capture.decision);
+          }
+          return finishedWork({ parts: [], summary: { "dry_run.status": "compared" } });
+        },
+      },
+    });
+    await harness.start();
+    const remote = captureRemote();
+    const listed = { ...remote, unusedCalendarObject: "x".repeat(1000) };
+    for (const jobId of ["job-1", "job-2", "job-3"]) {
+      const capture = harness.begin(jobId);
+      capture.read(createReadContext());
+      capture.syncObserver.decided({ ...createDecision(), remoteEvents: [listed] });
+      capture.released();
+      harness.runtime.jobSettled(jobId);
+    }
+    await harness.time.advance(20_000);
+
+    expect(harness.statuses()).toEqual(["compared", "compared", "compared"]);
+    expect(replayed.at(-1)?.remoteEvents).toEqual([remote]);
+    expect(harness.states()).toHaveLength(1);
+  });
+});
+
 describe("the breaker", () => {
   let harnessTime = createHarness().time;
 
@@ -589,6 +693,29 @@ describe("the breaker", () => {
     expect(harness.summaryOf("recorder_failed")).toMatchObject({
       "dry_run.status_detail": "not_written",
       "sync.run_id": "run-1",
+    });
+  });
+
+  it("counts a run once when its drop notice cannot be written and trips the breaker", async () => {
+    const harness = createHarness({ settings: { maxRows: 10 } });
+    await harness.start();
+    const { push } = harness.lines;
+    harness.lines.push = (...lines) => {
+      if (lines.some((line) => line["dry_run.status"])) {
+        throw new Error("pipe closed");
+      }
+      return push.apply(harness.lines, lines);
+    };
+    for (let run = 0; run < 9; run += 1) {
+      completeRun(harness.begin(`large-${run}`), 11);
+      harness.runtime.jobSettled(`large-${run}`);
+    }
+    await harness.time.advance(20_000);
+
+    expect(harness.lines.at(-1)).toMatchObject({
+      "dry_run.dropped_total": 9,
+      "dry_run.reason": "consecutive_failures",
+      "dry_run.unreported_total": 9,
     });
   });
 

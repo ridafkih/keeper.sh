@@ -11,6 +11,12 @@ interface SourceAuthorityRecord {
   readonly recordedAt: Date | null;
 }
 
+interface SuppressedNativeDuplicate {
+  readonly eventId: string;
+  readonly eventStateId: string | null;
+  readonly startTime: Date;
+}
+
 interface DestinationReadContext {
   readonly destination: {
     readonly accountId: string;
@@ -25,7 +31,7 @@ interface DestinationReadContext {
   readonly authoritativeMappingIds: ReadonlySet<string> | null;
   readonly eventReadDiagnostics: DestinationEventReadDiagnostics;
   readonly suppressedNativeDuplicateCount: number;
-  readonly suppressedNativeDuplicateEventIds?: readonly string[];
+  readonly suppressedNativeDuplicates?: readonly SuppressedNativeDuplicate[];
   readonly localReadAt: Date;
 }
 
@@ -108,4 +114,5 @@ export type {
   DestinationRunFinish,
   DestinationRunRecorder,
   SourceAuthorityRecord,
+  SuppressedNativeDuplicate,
 };

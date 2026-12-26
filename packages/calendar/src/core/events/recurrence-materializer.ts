@@ -525,7 +525,9 @@ const materializeRecurrenceEvents = (
      * reads as a real sparse calendar rather than an omission.
      */
     if (event.recurrenceId && skippedSeriesUids.has(event.sourceEventUid)) {
-      onOverrideWithheld?.(event);
+      if (onOverrideWithheld && overlapsWindow(asOneOffEvent(event), window)) {
+        onOverrideWithheld(event);
+      }
       continue;
     }
     const oneOffEvent = asOneOffEvent(event);
