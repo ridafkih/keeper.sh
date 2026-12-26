@@ -67,6 +67,7 @@ const mapUnclaimedCopies = function* mapUnclaimedCopies(
       key: id,
       mapping: null,
       event: null,
+      eventBeyondWindow: null,
       remote,
       facts: copyFactsOf(scope, remote, claimedUids.has(remote.uid)),
       sourceBaseline: null,
@@ -75,6 +76,7 @@ const mapUnclaimedCopies = function* mapUnclaimedCopies(
       copyObserved: observedStateOf(remote),
       drifted: [],
       setAside,
+      leftOutBy: null,
     });
     if (!setAside) {
       copies.push(unclaimedCopyOf(scope, id, remote));

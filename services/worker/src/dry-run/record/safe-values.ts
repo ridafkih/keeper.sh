@@ -1,8 +1,10 @@
 import type { Fingerprinter, LogFields, LogValue } from "../contract";
+import { providerReasons } from "./provider-reasons";
 
-const RECORD_ID = /^(?:recurrence-)?[0-9a-f-]{32,64}$/;
+const RECORD_ID = /^[0-9a-f-]{32,64}$/;
 const REASON_TOKEN = /^[A-Za-z0-9_.:-]{1,64}$/;
 const JOIN_KEY = /^[A-Za-z0-9_.:-]{1,160}$/;
+const ERROR_CLASS = /^(?:[A-Z][A-Za-z]{0,60})?(?:Error|Exception)$/;
 const OPAQUE_IDENTIFIER = /(?:\d.*){6}/;
 const UNLISTED = "unlisted";
 const MS_PER_SECOND = 1000;
@@ -19,6 +21,15 @@ const reasonToken = (value: string): string => {
     return UNLISTED;
   }
   return matchingOrUnlisted(value, REASON_TOKEN);
+};
+
+const errorClassToken = (value: string): string => matchingOrUnlisted(value, ERROR_CLASS);
+
+const providerReasonToken = (value: string): string => {
+  if (providerReasons.has(value)) {
+    return value;
+  }
+  return UNLISTED;
 };
 
 const joinKey = (value: string): string => matchingOrUnlisted(value, JOIN_KEY);
@@ -56,4 +67,14 @@ const presentFields = (
 
 const encodedBytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value));
 
-export { encodedBytes, epochSeconds, isoInstant, joinKey, presentFields, reasonToken, recordId };
+export {
+  encodedBytes,
+  epochSeconds,
+  errorClassToken,
+  isoInstant,
+  joinKey,
+  presentFields,
+  providerReasonToken,
+  reasonToken,
+  recordId,
+};

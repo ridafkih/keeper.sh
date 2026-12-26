@@ -1,3 +1,8 @@
+import type {
+  MaterializedSyncableEvent,
+  RemoteEvent,
+  SyncRunDecision,
+} from "@keeper.sh/calendar";
 import { describe, expect, it } from "vitest";
 import type { DryRunWork, KitRun, MappedRun } from "../../../src/dry-run/contract";
 import {
@@ -209,6 +214,16 @@ describe("runs that cannot be compared", () => {
     expect(harness.summaryOf("recorder_failed")?.["dry_run.status_detail"]).toBe("RangeError");
     expect(JSON.stringify(harness.lines)).not.toContain("private detail");
   });
+
+  it("falls back to the status alone when the live rows cannot be recorded either", async () => {
+    const harness = createHarness({
+      engine: { composeLiveOnlyRecord: failWork, mapRunCapture: failWork },
+    });
+    await harness.start();
+    await runOnce(harness, "job-1");
+    expect(harness.statuses()).toEqual(["recorder_failed"]);
+    expect(harness.lines.filter((line) => line["operation.name"] === "sync-dry-run.part")).toEqual([]);
+  });
 });
 
 describe("limits", () => {
@@ -284,6 +299,134 @@ describe("limits", () => {
     }
     await harness.time.advance(200_000);
     expect(harness.statuses()).toEqual(["compared", "dropped_stale"]);
+  });
+
+  it("frees waiting runs while another run is still being compared", async () => {
+    const work = { isDone: false };
+    const harness = createHarness({
+      engine: {
+        planMappedRun: function* planMappedRun(): DryRunWork<KitRun> {
+          while (!work.isDone) {
+            harness.time.burn(1);
+            yield;
+          }
+          return { kind: "refused", reason: "x" };
+        },
+      },
+      limits: { heldRows: 100, residentBytes: 100 },
+    });
+    await harness.start();
+    for (const [jobId, rows] of [["job-1", 40], ["job-2", 60]] as const) {
+      completeRun(harness.begin(jobId), rows);
+      harness.runtime.jobSettled(jobId);
+    }
+    await harness.time.advance(1000);
+    harness.memory.residentBytes = 101;
+    await harness.time.advance(1000);
+    harness.memory.residentBytes = 0;
+    completeRun(harness.begin("job-3"), 60);
+    harness.runtime.jobSettled("job-3");
+    work.isDone = true;
+    await harness.time.advance(5000);
+
+    expect(harness.summaryOf("dropped_memory")).toMatchObject({
+      "dry_run.status_detail": "resident_memory",
+      "sync.run_id": "run-2",
+    });
+    expect(harness.statuses().toSorted()).toEqual(["compared", "compared", "dropped_memory"]);
+  });
+
+  it("drops waiting runs that grew stale while a long record was being written", async () => {
+    const harness = createHarness({
+      engine: {
+        composeRunRecord: () => finishedWork({
+          parts: Array.from({ length: 10 }, () => ({ "operation.name": "sync-dry-run.part" })),
+          summary: { "dry_run.status": "compared" },
+        }),
+      },
+      limits: { heldRows: 100, lineIntervalMs: 10_000 },
+    });
+    await harness.start();
+    completeRun(harness.begin("job-1"), 40);
+    harness.runtime.jobSettled("job-1");
+    completeRun(harness.begin("job-2"), 60);
+    harness.runtime.jobSettled("job-2");
+    await harness.time.advance(75_000);
+    expect(harness.statuses()).toEqual([]);
+    completeRun(harness.begin("job-3"), 60);
+    harness.runtime.jobSettled("job-3");
+    await harness.time.advance(400_000);
+    expect(harness.statuses()).toEqual(["compared", "dropped_stale", "compared"]);
+  });
+
+  it("bounds the text one run may hold, counting the text of a series once", async () => {
+    const harness = createHarness({ limits: { heldTextCharacters: 150, runTextCharacters: 100 } });
+    await harness.start();
+    const settle = (jobId: string, decision: Partial<SyncRunDecision>): void => {
+      const capture = harness.begin(jobId);
+      capture.read(createReadContext());
+      capture.syncObserver.decided({ ...createDecision(0), ...decision });
+      capture.released();
+    };
+    const occurrence = (eventStateId: string) =>
+      ({ description: "x".repeat(60), eventStateId }) as unknown as MaterializedSyncableEvent;
+    const listed = {
+      editableContent: { description: "x".repeat(101), isAllDay: false, location: "", summary: "" },
+    } as unknown as RemoteEvent;
+
+    settle("job-1", { localEvents: [occurrence("one"), occurrence("one"), occurrence("one")] });
+    settle("job-2", { localEvents: [occurrence("one"), occurrence("two")] });
+    settle("job-3", { remoteEvents: [listed] });
+    settle("job-4", { localEvents: [occurrence("one"), { ...occurrence("one"), summary: "y" }] });
+    settle("job-5", { localEvents: [occurrence("three")] });
+    for (const jobId of ["job-1", "job-2", "job-3", "job-4", "job-5"]) {
+      harness.runtime.jobSettled(jobId);
+    }
+    await harness.time.advance(20_000);
+    const outcomeOf = (runId: string): unknown[] => {
+      const line = harness.lines.find((candidate) =>
+        candidate["sync.run_id"] === runId && candidate["dry_run.status"]);
+      return [line?.["dry_run.status"], line?.["dry_run.status_detail"] ?? ""];
+    };
+    expect(["run-1", "run-2", "run-3", "run-4", "run-5"].map((runId) => outcomeOf(runId))).toEqual([
+      ["compared", ""],
+      ["skipped_size", "text"],
+      ["skipped_size", "text"],
+      ["compared", ""],
+      ["dropped_memory", "held_text"],
+    ]);
+
+    settle("job-6", { localEvents: [occurrence("four")] });
+    harness.runtime.jobSettled("job-6");
+    await harness.time.advance(5000);
+    expect(outcomeOf("run-6")).toEqual(["compared", ""]);
+  });
+
+  it("keeps comparing while a backlog of dropped runs is reported", async () => {
+    const harness = createHarness({ settings: { maxRows: 10 } });
+    await harness.start();
+    for (let run = 0; run < 200; run += 1) {
+      completeRun(harness.begin(`large-${run}`), 11);
+      harness.runtime.jobSettled(`large-${run}`);
+    }
+    await runOnce(harness, "job-1");
+    expect(harness.statuses()).toContain("compared");
+    expect(harness.statuses()).toContain("skipped_size");
+  });
+
+  it("counts on every summary the dropped runs that never got a line", async () => {
+    const harness = createHarness({ limits: { queuedStatuses: 2 }, settings: { maxRows: 10 } });
+    await harness.start();
+    for (let run = 0; run < 5; run += 1) {
+      completeRun(harness.begin(`large-${run}`), 11);
+      harness.runtime.jobSettled(`large-${run}`);
+    }
+    await runOnce(harness, "job-1");
+    expect(harness.statuses().filter((status) => status === "skipped_size")).toHaveLength(2);
+    expect(harness.summaryOf("compared")).toMatchObject({
+      "dry_run.dropped_total": 5,
+      "dry_run.unreported_total": 3,
+    });
   });
 
   it("expires a capture that never settled, and ignores it afterwards", async () => {
@@ -386,6 +529,18 @@ describe("the breaker", () => {
     expect(thrice.states().at(-1)?.slice(0, 2)).toEqual(["tripped", "repeated_long_slices"]);
   });
 
+  it("forgets a long slice after an hour", async () => {
+    const remaining = [251, 251, 251, 251];
+    const harness = sliceOf(remaining);
+    harnessTime = harness.time;
+    await harness.start();
+    for (let run = 0; run < 4; run += 1) {
+      await runOnce(harness, `job-${run}`);
+      await harness.time.advance(1_800_000);
+    }
+    expect(harness.states()).toHaveLength(1);
+  });
+
   it("trips on three failures in a row and stays off", async () => {
     const harness = createHarness({ engine: { planMappedRun: failWork } });
     await harness.start();
@@ -418,6 +573,23 @@ describe("the breaker", () => {
       await runOnce(harness, `job-${run}`);
     }
     expect(harness.states()).toHaveLength(1);
+  });
+
+  it("names a run whose record could not be written", async () => {
+    const harness = createHarness();
+    await harness.start();
+    const { push } = harness.lines;
+    harness.lines.push = () => {
+      harness.lines.push = push;
+      throw new Error("pipe closed");
+    };
+    await runOnce(harness, "job-1");
+    await runOnce(harness, "job-2");
+    expect(harness.statuses()).toEqual(["recorder_failed", "compared"]);
+    expect(harness.summaryOf("recorder_failed")).toMatchObject({
+      "dry_run.status_detail": "not_written",
+      "sync.run_id": "run-1",
+    });
   });
 
   it("survives a log writer that throws", async () => {
@@ -474,6 +646,20 @@ describe("the off switch", () => {
     await runOnce(harness, "job-6");
     await harness.time.advance(20_000);
     expect(harness.statuses().at(-1)).toBe("compared");
+  });
+
+  it("reports a new reason for being off", async () => {
+    const harness = createHarness();
+    await harness.start();
+    harness.redis.answer = () => Promise.resolve("1");
+    await harness.time.advance(30_000);
+    harness.redis.answer = () => Promise.reject(new Error("redis down"));
+    await harness.time.advance(60_000);
+    expect(harness.states().map((state) => state.slice(0, 2))).toEqual([
+      ["on", "started"],
+      ["off", "switched_off"],
+      ["off", "switch_unreadable"],
+    ]);
   });
 
   it("reports an engine that cannot load and never begins", async () => {

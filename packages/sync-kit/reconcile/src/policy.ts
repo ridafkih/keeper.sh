@@ -17,7 +17,7 @@ interface PlanLimits {
 const defaultPlanLimits: PlanLimits = {
   sampleCount: 32,
   sampleBytes: 4096,
-  reassignmentPairingWidth: 512,
+  reassignmentPairingWidth: 10_000,
 };
 
 const defaultWindowMembership: WindowMembership = withinTimeWindow;

@@ -1,8 +1,16 @@
-import type { Fingerprinter, KitRun, RunCapture, RunRecord, RunStatus } from "../contract";
+import type {
+  DryRunWork,
+  Fingerprinter,
+  KitRun,
+  PhaseTimings,
+  RunCapture,
+  RunRecord,
+  RunStatus,
+} from "../contract";
 import type { DryRunEngine } from "./engine-contract";
 import { errorNameOf } from "./error-name";
 import { DryRunStoppedError, runInSlices, startSliceMeter } from "./slices";
-import type { SliceOptions } from "./slices";
+import type { SliceMeter, SliceOptions } from "./slices";
 
 type UncomparedStatus = Exclude<RunStatus, "compared">;
 
@@ -18,6 +26,11 @@ interface ComparableRun {
 interface RunComparison {
   readonly result: "compared" | "failed" | "uncompared";
   readonly record: RunRecord;
+}
+
+interface PhaseMeters {
+  readonly mapping: SliceMeter;
+  readonly planning: SliceMeter;
 }
 
 interface CompareRunOptions {
@@ -59,47 +72,24 @@ const resultOf = (kit: KitRun): RunComparison["result"] => {
 
 const roundDuration = (durationMs: number): number => Math.round(durationMs * 100) / 100;
 
-const replayCapture = async (
-  capture: RunCapture,
-  comparable: ComparableRun,
+const timedRecordOf = async (
+  compose: (timings: PhaseTimings) => DryRunWork<RunRecord>,
+  meters: PhaseMeters,
   options: CompareRunOptions,
-): Promise<RunComparison> => {
-  const { engine, fingerprinter, queuedMs, slices } = options;
-  const asOf = comparable.context.localReadAt;
-  const mapping = startSliceMeter();
-  const outcome = await runInSlices(engine.mapRunCapture(capture, asOf), mapping, slices);
-  if (outcome.kind === "unmappable") {
-    return {
-      result: "uncompared",
-      record: engine.composeStatusRecord({
-        capture,
-        status: "kit_refused",
-        detail: outcome.reason,
-      }),
-    };
-  }
-  const mapped = outcome.run;
-  const planning = startSliceMeter();
-  const kit = await runInSlices(engine.planMappedRun(mapped), planning, slices);
+): Promise<RunRecord> => {
+  const { mapping, planning } = meters;
   const composing = startSliceMeter();
   const { parts, summary } = await runInSlices(
-    engine.composeRunRecord({
-      capture,
-      mapped,
-      kit,
-      fingerprinter,
-      timings: {
-        mapMs: roundDuration(mapping.workedMs),
-        planMs: roundDuration(planning.workedMs),
-        longestSliceMs: roundDuration(Math.max(mapping.longestMs, planning.longestMs)),
-        queuedMs: roundDuration(queuedMs),
-      },
-      asOf,
+    compose({
+      mapMs: roundDuration(mapping.workedMs),
+      planMs: roundDuration(planning.workedMs),
+      longestSliceMs: roundDuration(Math.max(mapping.longestMs, planning.longestMs)),
+      queuedMs: roundDuration(options.queuedMs),
     }),
     composing,
-    slices,
+    options.slices,
   );
-  const record: RunRecord = {
+  return {
     parts,
     summary: {
       ...summary,
@@ -109,6 +99,54 @@ const replayCapture = async (
       ),
     },
   };
+};
+
+const recordLiveOnly = async (
+  capture: RunCapture,
+  uncompared: UncomparedRun,
+  asOf: Date,
+  meters: PhaseMeters,
+  options: CompareRunOptions,
+): Promise<RunRecord> => {
+  const { engine, fingerprinter } = options;
+  try {
+    return await timedRecordOf(
+      (timings) =>
+        engine.composeLiveOnlyRecord({ ...uncompared, asOf, capture, fingerprinter, timings }),
+      meters,
+      options,
+    );
+  } catch (error) {
+    if (error instanceof DryRunStoppedError) {
+      throw error;
+    }
+    return engine.composeStatusRecord({ ...uncompared, capture });
+  }
+};
+
+const replayCapture = async (
+  capture: RunCapture,
+  asOf: Date,
+  meters: PhaseMeters,
+  options: CompareRunOptions,
+): Promise<RunComparison> => {
+  const { engine, fingerprinter, slices } = options;
+  const outcome = await runInSlices(engine.mapRunCapture(capture, asOf), meters.mapping, slices);
+  if (outcome.kind === "unmappable") {
+    const uncompared: UncomparedRun = { detail: outcome.reason, status: "kit_refused" };
+    return {
+      result: "uncompared",
+      record: await recordLiveOnly(capture, uncompared, asOf, meters, options),
+    };
+  }
+  const mapped = outcome.run;
+  const kit = await runInSlices(engine.planMappedRun(mapped), meters.planning, slices);
+  const record = await timedRecordOf(
+    (timings) =>
+      engine.composeRunRecord({ asOf, capture, fingerprinter, kit, mapped, timings }),
+    meters,
+    options,
+  );
   return { result: resultOf(kit), record };
 };
 
@@ -121,19 +159,18 @@ const compareRun = async (
   if ("status" in examined) {
     return { result: "uncompared", record: composeStatusRecord({ capture, ...examined }) };
   }
+  const asOf = examined.context.localReadAt;
+  const meters: PhaseMeters = { mapping: startSliceMeter(), planning: startSliceMeter() };
   try {
-    return await replayCapture(capture, examined, options);
+    return await replayCapture(capture, asOf, meters, options);
   } catch (error) {
     if (error instanceof DryRunStoppedError) {
       throw error;
     }
+    const uncompared: UncomparedRun = { detail: errorNameOf(error), status: "recorder_failed" };
     return {
       result: "failed",
-      record: composeStatusRecord({
-        capture,
-        status: "recorder_failed",
-        detail: errorNameOf(error),
-      }),
+      record: await recordLiveOnly(capture, uncompared, asOf, meters, options),
     };
   }
 };

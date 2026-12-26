@@ -1,13 +1,15 @@
 import type { KitRun, RowSeed } from "../contract";
 import type { KitPlan } from "./kit-plan";
+import { plansAnotherTime } from "./kit-plan";
 import { labelOf } from "./labels";
 import type { LiveRowOutcome } from "./live-outcomes";
 import type { LivePlan } from "./live-plan";
-import type { RowIndex } from "./row-index";
-import type { JudgedPlan, JudgementBasis } from "./safety-checks";
+import type { EventSpan, RowIndex } from "./row-index";
+import type { JudgedOutcome, JudgementBasis } from "./safety-checks";
 import { checksOf } from "./safety-checks";
 import type {
   CheckCode,
+  ContentField,
   KitAction,
   Label,
   LiveAction,
@@ -19,11 +21,14 @@ interface RowVerdict {
   readonly seed: RowSeed;
   readonly liveAction: LiveAction;
   readonly liveReasons: readonly LiveReason[];
+  readonly liveContentFields: readonly ContentField[];
   readonly livePairedEventId: string | null;
   readonly live: LiveRowOutcome;
   readonly kitAction: KitAction;
   readonly kitCause: string | null;
   readonly kitPairedEventId: string | null;
+  readonly kitPlannedSpan: EventSpan | null;
+  readonly kitPlansAnotherTime: boolean;
   readonly sourceObserved: string | null;
   readonly liveChecks: readonly CheckCode[];
   readonly kitChecks: readonly CheckCode[];
@@ -34,10 +39,10 @@ interface VerdictContext {
   readonly index: RowIndex;
   readonly basis: JudgementBasis;
   readonly livePlan: LivePlan;
-  readonly liveJudged: JudgedPlan;
+  readonly liveJudged: JudgedOutcome | null;
   readonly outcomeOf: (row: RowSeed) => LiveRowOutcome;
   readonly kitPlan: KitPlan | null;
-  readonly kitJudged: JudgedPlan | null;
+  readonly kitJudged: JudgedOutcome | null;
   readonly undecidable: UndecidableCause | null;
 }
 
@@ -45,9 +50,14 @@ interface KitView {
   readonly action: KitAction;
   readonly cause: string | null;
   readonly pairedEventId: string | null;
+  readonly plannedSpan: EventSpan | null;
 }
 
-const undecidableCauseOf = (kit: KitRun): UndecidableCause | null => {
+
+const undecidableCauseOf = (kit: KitRun | null): UndecidableCause | null => {
+  if (!kit) {
+    return "not_mapped";
+  }
   if (kit.kind === "planned") {
     return null;
   }
@@ -56,10 +66,10 @@ const undecidableCauseOf = (kit: KitRun): UndecidableCause | null => {
 
 const kitViewOf = (seed: RowSeed, context: VerdictContext): KitView => {
   if (seed.setAside !== null) {
-    return { action: "none", cause: seed.setAside, pairedEventId: null };
+    return { action: "none", cause: seed.setAside, pairedEventId: null, plannedSpan: null };
   }
   if (!context.kitPlan) {
-    return { action: "none", cause: context.undecidable, pairedEventId: null };
+    return { action: "none", cause: context.undecidable, pairedEventId: null, plannedSpan: null };
   }
   const planned = context.kitPlan.rows.get(seed.key);
   if (planned) {
@@ -69,6 +79,7 @@ const kitViewOf = (seed: RowSeed, context: VerdictContext): KitView => {
     action: "none",
     cause: context.kitPlan.pairedEvents.get(seed.event?.id ?? "") ?? null,
     pairedEventId: null,
+    plannedSpan: null,
   };
 };
 
@@ -85,6 +96,13 @@ const liveReasonsOf = (seed: RowSeed, plan: LivePlan): readonly LiveReason[] => 
     return [];
   }
   return [pairing];
+};
+
+const liveChecksOf = (seed: RowSeed, context: VerdictContext): readonly CheckCode[] => {
+  if (!context.liveJudged) {
+    return [];
+  }
+  return checksOf(seed, context.liveJudged, context.basis);
 };
 
 const kitChecksOf = (seed: RowSeed, context: VerdictContext): readonly CheckCode[] => {
@@ -104,6 +122,7 @@ const verdictOf = (seed: RowSeed, context: VerdictContext): RowVerdict => {
   const kitPairedAnotherEvent = kit.pairedEventId !== null
     && kit.pairedEventId !== livePairedEventId;
   const comparedEventId = planned?.pairedEventId ?? kit.pairedEventId;
+  const kitPlansAnotherTime = plansAnotherTime(kit, seed, context.index);
   let { sourceObserved } = seed;
   if (comparedEventId !== null && comparedEventId !== ownEventId) {
     sourceObserved = context.index.contentOfEvent(comparedEventId) ?? sourceObserved;
@@ -113,17 +132,23 @@ const verdictOf = (seed: RowSeed, context: VerdictContext): RowVerdict => {
     kitCause: kit.cause,
     kitChecks: kitChecksOf(seed, context),
     kitPairedEventId: kit.pairedEventId,
+    kitPlannedSpan: kit.plannedSpan,
+    kitPlansAnotherTime,
     label: labelOf({
       kitAction: kit.action,
       kitCause: kit.cause,
       kitPairedAnotherEvent,
+      kitPlansAnotherTime,
       liveAction,
       liveReasons,
-      sourceChanged: sourceObserved !== null && sourceObserved !== seed.sourceBaseline,
+      sourceChanged: sourceObserved !== null
+        && seed.sourceBaseline !== null
+        && sourceObserved !== seed.sourceBaseline,
     }),
     live: context.outcomeOf(seed),
     liveAction,
-    liveChecks: checksOf(seed, context.liveJudged, context.basis),
+    liveChecks: liveChecksOf(seed, context),
+    liveContentFields: planned?.contentFields ?? [],
     livePairedEventId,
     liveReasons,
     seed,

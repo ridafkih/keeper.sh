@@ -45,6 +45,14 @@ const createHarness = (overrides: {
   let runs = 0;
 
   const engine: DryRunEngine = {
+    composeLiveOnlyRecord: ({ capture, detail, status }) => finishedWork({
+      parts: [{ "operation.name": "sync-dry-run.part", "sync.run_id": capture.runId }],
+      summary: {
+        "dry_run.status": status,
+        "dry_run.status_detail": detail ?? "",
+        "sync.run_id": capture.runId,
+      },
+    }),
     composeRunRecord: ({ capture }) => finishedWork({
       parts: [{ "operation.name": "sync-dry-run.part", "sync.run_id": capture.runId }],
       summary: { "dry_run.status": "compared", "sync.run_id": capture.runId },

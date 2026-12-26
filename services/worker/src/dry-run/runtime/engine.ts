@@ -7,7 +7,12 @@ import {
 import type { Catalog, ShadowOptions, TranslationUnit } from "@keeper.sh/sync-shadow";
 import type { DryRunWork, KitRun, MappedRun } from "../contract";
 import { mapRunCapture } from "../input";
-import { composeRunRecord, composeStatusRecord, createFingerprinter } from "../record";
+import {
+  composeLiveOnlyRecord,
+  composeRunRecord,
+  composeStatusRecord,
+  createFingerprinter,
+} from "../record";
 import type { DryRunEngine } from "./engine-contract";
 import { errorNameOf } from "./error-name";
 
@@ -67,6 +72,7 @@ const planMappedRun = function* planMappedRun(mapped: MappedRun): DryRunWork<Kit
 };
 
 const dryRunEngine: DryRunEngine = {
+  composeLiveOnlyRecord,
   composeRunRecord,
   composeStatusRecord,
   createFingerprinter,

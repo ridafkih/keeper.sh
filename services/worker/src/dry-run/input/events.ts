@@ -33,6 +33,7 @@ const mapEvents = function* mapEvents(scope: RunScope, run: ReadRun): DryRunWork
         key: `event:${event.id}`,
         mapping: null,
         event,
+        eventBeyondWindow: null,
         remote: null,
         facts: eventFactsOf(scope, event, isPlannable),
         sourceBaseline: null,
@@ -41,6 +42,7 @@ const mapEvents = function* mapEvents(scope: RunScope, run: ReadRun): DryRunWork
         copyObserved: null,
         drifted: [],
         setAside,
+        leftOutBy: null,
       });
     }
     if (!isPlannable || setAside || sourceObserved === null) {

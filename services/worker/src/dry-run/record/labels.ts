@@ -7,6 +7,7 @@ interface LabelEvidence {
   readonly kitAction: KitAction;
   readonly kitCause: string | null;
   readonly kitPairedAnotherEvent: boolean;
+  readonly kitPlansAnotherTime: boolean;
   readonly sourceChanged: boolean;
 }
 
@@ -19,14 +20,15 @@ const driftReasons: ReadonlySet<LiveReason> = new Set([
   "copy_availability",
   "copy_time",
 ]);
-const sourceEditReasons: ReadonlySet<LiveReason> = new Set(["local_changed", "reidentified"]);
 
-const labelOfConflictingWrite = (reasons: readonly LiveReason[]): Label => {
-  if (reasons.length > 0 && reasons.every((reason) => driftReasons.has(reason))) {
-    return "drift_only";
-  }
-  if (reasons.some((reason) => sourceEditReasons.has(reason))) {
+const labelOfConflictingWrite = ({ liveReasons, sourceChanged }: LabelEvidence): Label => {
+  const carriesASourceEdit = liveReasons.includes("local_changed")
+    || liveReasons.includes("reidentified") && sourceChanged;
+  if (carriesASourceEdit) {
     return "drift_blocks_source_edit";
+  }
+  if (liveReasons.some((reason) => driftReasons.has(reason))) {
+    return "drift_only";
   }
   return "live_only";
 };
@@ -46,9 +48,9 @@ const labelOfBookkeeping = (evidence: LabelEvidence): Label => {
 };
 
 const labelOfLiveWrite = (evidence: LabelEvidence): Label => {
-  const { kitAction, kitPairedAnotherEvent, liveReasons } = evidence;
+  const { kitAction, kitPairedAnotherEvent } = evidence;
   if (kitAction === "conflict") {
-    return labelOfConflictingWrite(liveReasons);
+    return labelOfConflictingWrite(evidence);
   }
   if (kitInactions.has(kitAction)) {
     return "live_only";
@@ -62,7 +64,7 @@ const labelOfLiveWrite = (evidence: LabelEvidence): Label => {
   return "same";
 };
 
-const labelOf = (evidence: LabelEvidence): Label => {
+const labelOfActions = (evidence: LabelEvidence): Label => {
   const { kitAction, kitCause, liveAction } = evidence;
   if (kitCause !== null && setAsideCauseSet.has(kitCause)) {
     return "set_aside";
@@ -90,6 +92,14 @@ const labelOf = (evidence: LabelEvidence): Label => {
     return "same";
   }
   return "different_action";
+};
+
+const labelOf = (evidence: LabelEvidence): Label => {
+  const label = labelOfActions(evidence);
+  if (label === "same" && evidence.kitPlansAnotherTime) {
+    return "different_time";
+  }
+  return label;
 };
 
 export { labelOf };

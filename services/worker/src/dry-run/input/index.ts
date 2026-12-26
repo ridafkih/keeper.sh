@@ -109,7 +109,7 @@ const mapScope = function* mapScope(scope: RunScope): DryRunWork<MappedRun> {
     options: optionsOf(scope.asOf),
     rows: [...mappings.rows, ...events.rows, ...unclaimed.rows],
     foreignRemoteCount: unclaimed.foreignRemoteCount,
-    substitutions: substitutionsOf(scope, events),
+    substitutions: substitutionsOf(scope, run, events),
   };
 };
 

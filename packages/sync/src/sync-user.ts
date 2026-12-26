@@ -449,6 +449,17 @@ const suppressNativeDuplicates = async (
   return filterNativeDuplicateOccurrences(context.events, nativeOccurrences);
 };
 
+const findSuppressedEventIds = (
+  events: readonly MaterializedSyncableEvent[],
+  retained: readonly MaterializedSyncableEvent[],
+): string[] => {
+  if (events.length === retained.length) {
+    return [];
+  }
+  const retainedEvents = new Set(retained);
+  return events.filter((event) => !retainedEvents.has(event)).map((event) => event.id);
+};
+
 const haveSourceCalendarsChanged = (
   beforeRemoteRead: string[],
   atLocalRead: string[],
@@ -1122,6 +1133,7 @@ const syncDestinationsForUser = async (
         let localReadDurationMs = 0;
         let remoteReadDurationMs = 0;
         let suppressedNativeDuplicateCount = 0;
+        let suppressedNativeDuplicateEventIds: readonly string[] = [];
         let sourceCalendarIdsAtLocalRead = sourceCalendarIds;
         let sourceCalendarsChangedDuringRemoteRead = false;
         let authoritativeMappingIds: ReadonlySet<string> | null = null;
@@ -1209,6 +1221,12 @@ const syncDestinationsForUser = async (
                         localReadWindow,
                       });
                       suppressedNativeDuplicateCount = withoutNativeDuplicates.suppressedCount;
+                      if (capture) {
+                        suppressedNativeDuplicateEventIds = findSuppressedEventIds(
+                          eventRead.events,
+                          withoutNativeDuplicates.events,
+                        );
+                      }
                       localEvents.push(...withoutNativeDuplicates.events);
                     }
                   }
@@ -1262,6 +1280,7 @@ const syncDestinationsForUser = async (
           authoritativeMappingIds,
           eventReadDiagnostics,
           suppressedNativeDuplicateCount,
+          suppressedNativeDuplicateEventIds,
           localReadAt,
         });
         const result = await syncCalendar({

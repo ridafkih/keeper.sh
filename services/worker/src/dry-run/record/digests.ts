@@ -1,5 +1,6 @@
 import type { DryRunWork, Fingerprinter } from "../contract";
 import { visitPaced } from "./pace";
+import type { EventSpan, RowIndex } from "./row-index";
 import type { RowVerdict } from "./row-verdict";
 import type { KitAction, LiveAction } from "./vocabulary";
 
@@ -17,27 +18,47 @@ const comparableActions: Readonly<Partial<Record<KitAction | LiveAction, string>
   write: "write",
 };
 
+const writtenSpanOf = (
+  action: string,
+  span: EventSpan | null,
+): readonly [start: number, end: number] | null => {
+  if (!span || action === "delete") {
+    return null;
+  }
+  return [span.start, span.end];
+};
+
 const digestPlans = function* digestPlans(
   verdicts: readonly RowVerdict[],
+  index: RowIndex,
   fingerprinter: Fingerprinter,
 ): DryRunWork<PlanDigests> {
   const live: string[] = [];
   const kit: string[] = [];
   yield* visitPaced(verdicts, (verdict) => {
-    if (verdict.seed.setAside !== null) {
+    const { key, setAside } = verdict.seed;
+    if (setAside !== null) {
+      kit.push(JSON.stringify([key, "set_aside"]));
       return;
     }
-    const { key } = verdict.seed;
     const liveAction = comparableActions[verdict.liveAction];
     if (liveAction) {
-      live.push(JSON.stringify([key, liveAction, verdict.livePairedEventId]));
+      live.push(JSON.stringify([
+        key,
+        liveAction,
+        verdict.livePairedEventId,
+        writtenSpanOf(liveAction, index.spanOfEvent(verdict.livePairedEventId)),
+      ]));
     }
     const kitAction = comparableActions[verdict.kitAction];
     if (kitAction) {
+      const pairedEventId = verdict.kitPairedEventId ?? verdict.seed.mapping?.syncEventId ?? null;
+      const plannedSpan = verdict.kitPlannedSpan ?? index.spanOfEvent(pairedEventId);
       kit.push(JSON.stringify([
         key,
         kitAction,
-        verdict.kitPairedEventId ?? verdict.seed.mapping?.syncEventId ?? null,
+        pairedEventId,
+        writtenSpanOf(kitAction, plannedSpan),
       ]));
     }
   });

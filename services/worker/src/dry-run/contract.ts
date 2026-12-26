@@ -44,18 +44,24 @@ type RowFact =
   | "source_mapped"
   | "source_verified"
   | "withheld"
+  | "source_beyond_window"
+  | "source_hash_unknown"
+  | "availability_folded"
   | "copy_covered"
   | "copy_present"
+  | "copy_shared"
   | "uid_claimed"
   | "match_exact"
   | "match_legacy_uid"
   | "baseline_unknown";
+type EventLeftOutBy = "missing_uid" | "native_duplicate" | "over_budget_series" | "sync_policy";
 type DriftedField = "content" | "availability" | "time";
 
 interface RowSeed {
   readonly key: RowKey;
   readonly mapping: EventMapping | null;
   readonly event: MaterializedSyncableEvent | null;
+  readonly eventBeyondWindow: MaterializedSyncableEvent | null;
   readonly remote: RemoteEvent | null;
   readonly facts: ReadonlySet<RowFact>;
   readonly sourceBaseline: string | null;
@@ -64,6 +70,7 @@ interface RowSeed {
   readonly copyObserved: string | null;
   readonly drifted: readonly DriftedField[];
   readonly setAside: SetAsideReason | null;
+  readonly leftOutBy: EventLeftOutBy | null;
 }
 
 interface MappedRun {
@@ -118,6 +125,7 @@ interface PhaseTimings {
 export type {
   DriftedField,
   DryRunWork,
+  EventLeftOutBy,
   Fingerprinter,
   KitRun,
   LogFields,

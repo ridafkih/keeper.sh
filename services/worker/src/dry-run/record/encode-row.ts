@@ -32,6 +32,15 @@ const isWorthEncoding = (value: unknown): boolean => {
   return (value ?? false) !== false;
 };
 
+const plannedTimeOf = (
+  { kitPlannedSpan, kitPlansAnotherTime }: RowVerdict,
+): readonly [start: number, end: number] | null => {
+  if (!kitPlannedSpan || !kitPlansAnotherTime) {
+    return null;
+  }
+  return [kitPlannedSpan.start, kitPlannedSpan.end];
+};
+
 const movedSpanOf = (recorded: RecordedSpan | null, current: RecordedSpan | null): MovedSpan => {
   const start = epochSeconds(current?.startTime);
   const end = epochSeconds(current?.endTime);
@@ -104,7 +113,10 @@ const encodeRow = (
   const livePairedAnotherEvent = differingFrom(livePairedEventId, identifiers.eventId);
   const pairedRow = index.eventRow(livePairedAnotherEvent ?? "");
   const recorded = seed.mapping ?? seed.event ?? seed.remote;
-  const moved = movedSpanOf(recorded, pairedRow?.event ?? seed.event ?? recorded);
+  const moved = movedSpanOf(
+    recorded,
+    pairedRow?.event ?? seed.event ?? seed.eventBeyondWindow ?? recorded,
+  );
   const fields: readonly EncodedField[] = [
     ["k", kindCodes[kindOf(seed)]],
     ["m", identified(identifiers.mappingId)],
@@ -117,9 +129,11 @@ const encodeRow = (
     ["ns", moved.start],
     ["ne", moved.end],
     ["f", [...seed.facts]],
+    ["lo", seed.leftOutBy],
     ["lp", verdict.liveAction],
     ["lr", verdict.liveReasons],
     ["ls", verdict.live.steps],
+    ["lx", verdict.live.omittedSteps || null],
     ["lf", verdict.live.endState],
     ["kp", verdict.kitAction],
     ["kr", encodePresent(verdict.kitCause, reasonToken)],
@@ -127,7 +141,9 @@ const encodeRow = (
       "ke",
       identified(differingFrom(verdict.kitPairedEventId ?? livePairedEventId, livePairedEventId)),
     ],
+    ["kt", plannedTimeOf(verdict)],
     ["dr", seed.drifted],
+    ["df", verdict.liveContentFields],
     ["sb", hashed("content", seed.sourceBaseline)],
     ["so", hashed("content", verdict.sourceObserved)],
     ["ce", hashed("content", seed.copyExpected)],

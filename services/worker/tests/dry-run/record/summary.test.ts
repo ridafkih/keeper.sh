@@ -47,9 +47,10 @@ const relabelled = (row: EncodedRow): string =>
     kitAction: row.kp as LabelEvidence["kitAction"],
     kitCause: (row.kr ?? null) as string | null,
     kitPairedAnotherEvent: "ke" in row,
+    kitPlansAnotherTime: "kt" in row,
     liveAction: row.lp as LabelEvidence["liveAction"],
     liveReasons: (row.lr ?? []) as LabelEvidence["liveReasons"],
-    sourceChanged: "so" in row && row.so !== row.sb,
+    sourceChanged: "so" in row && "sb" in row && row.so !== row.sb,
   });
 
 describe("the summary of a compared run", () => {
@@ -120,6 +121,27 @@ describe("the summary of a compared run", () => {
     ]);
     expect(sources[2]?.age).toBeUndefined();
     expect(sources[2]?.refusal).toEqual(expect.any(String));
+  });
+
+  it("logs a refused source even when there are more sources than fit", async () => {
+    const readable = Array.from({ length: 400 }, (_unused, index) => ({
+      recordedAt: asOf,
+      sourceCalendarId: uuidOf("source", index + 1),
+      window: requestedWindow,
+    }));
+    const refusedId = uuidOf("source", 401);
+    const { summary } = await recordScenario({
+      sources: [...readable, { recordedAt: null, sourceCalendarId: refusedId, window: null }],
+    });
+    const logged = summary["dry_run.sources"] as readonly string[];
+
+    expect(summary).toMatchObject({
+      "dry_run.sources_logged": logged.length,
+      "dry_run.sources_refused": 1,
+      "dry_run.sources_total": 401,
+    });
+    expect(logged.length).toBeLessThan(401);
+    expect(logged.at(-1)).toContain(refusedId);
   });
 
   it("lets a reader recompute every label from the row alone", async () => {

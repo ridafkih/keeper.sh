@@ -7,6 +7,7 @@ import type { CopyComparison } from "./copy-state";
 import { compareCopy } from "./copy-state";
 import { mappingFactsOf } from "./facts";
 import { claimedCopyOf, mirrorRowOf, retirableMirrorOf } from "./kit-rows";
+import { leftOutLookupOf } from "./left-out";
 import { visitPaced } from "./pacing";
 import type { ReadRun } from "./read-run";
 import { mappingTimesAreUsable } from "./read-run";
@@ -39,14 +40,14 @@ const setAsideReasonOf = (
 
 const comparisonOf = (
   mapping: EventMapping,
-  event: MaterializedSyncableEvent | null,
+  writtenEvent: MaterializedSyncableEvent | null,
   remote: RemoteEvent | null,
   setAside: SetAsideReason | null,
 ): CopyComparison | null => {
   if (setAside === "invalidTime") {
     return null;
   }
-  return compareCopy(mapping, event, remote);
+  return compareCopy(mapping, writtenEvent, remote);
 };
 
 const mapMappings = function* mapMappings(
@@ -59,6 +60,8 @@ const mapMappings = function* mapMappings(
   const copies: KitEvent[] = [];
   const keptUids = new Set<string>();
   const withheldBySeries = new Map<string, WithheldSourceEvent>();
+
+  const eventLeftOutBy = leftOutLookupOf(scope.context);
 
   const shieldWhenWithheld = (mapping: EventMapping, sourceCalendarId: string): void => {
     const { eventStateId } = mapping;
@@ -76,25 +79,43 @@ const mapMappings = function* mapMappings(
   };
 
   yield* visitPaced(scope.decision.existingMappings, (mapping) => {
-    const sourceCalendarId = linkedSourceOf(scope, mapping);
+    const sourceCalendarId = linkedSourceOf(scope, mapping, run.sourceOfEvents);
     const uid = mirrorUidOf(mapping, run.eventsById);
     const setAside = setAsideReasonOf(run, mapping, sourceCalendarId, uid);
     const event = run.plannableById.get(mapping.syncEventId) ?? null;
     const remote = run.remoteByMappingId.get(mapping.id) ?? null;
-    const comparison = comparisonOf(mapping, event, remote, setAside);
+    const comparison = comparisonOf(
+      mapping,
+      run.writtenEventOf(mapping, sourceCalendarId),
+      remote,
+      setAside,
+    );
+    let eventBeyondWindow: MaterializedSyncableEvent | null = null;
+    if (!event) {
+      eventBeyondWindow = run.eventsById.get(mapping.syncEventId) ?? null;
+    }
     const sourceObserved = run.contentHashById.get(event?.id ?? "") ?? null;
     rows.push({
       key: `mapping:${mapping.id}`,
       mapping,
       event,
+      eventBeyondWindow,
       remote,
-      facts: mappingFactsOf(scope, { mapping, event, remote, sourceObserved }),
+      facts: mappingFactsOf(scope, {
+        mapping,
+        event,
+        remote,
+        sourceObserved,
+        sharesItsCopy: run.sharesItsCopy(mapping),
+        wasReadBeyondItsWindow: eventBeyondWindow !== null,
+      }),
       sourceBaseline: mapping.syncEventHash,
       sourceObserved,
       copyExpected: comparison?.expected ?? null,
       copyObserved: comparison?.observed ?? null,
       drifted: comparison?.drifted ?? [],
       setAside,
+      leftOutBy: eventLeftOutBy(mapping),
     });
     if (setAside || !comparison) {
       return;

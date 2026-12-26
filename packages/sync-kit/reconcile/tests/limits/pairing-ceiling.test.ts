@@ -147,6 +147,8 @@ describe("occurrence pairing is bounded, and the bound is the named one", () => 
 
     expect(paired.tombstones).toEqual([]);
     expect(refused.tombstones).toEqual([]);
+    expect(paired.writes).toHaveLength(shifted.length);
+    expect(refused.writes).toEqual([]);
     expect(refused.unresolved.map((item) => item.reason)).toContain("pairingCeilingExceeded");
   });
 

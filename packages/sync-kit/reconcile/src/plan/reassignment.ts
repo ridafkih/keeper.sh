@@ -13,6 +13,7 @@ interface ReassignmentPairing {
   readonly reassignments: readonly Reassignment[];
   readonly unpairedObservations: readonly IdentifiedEvent[];
   readonly unpairedMappings: readonly Mapping[];
+  readonly refusedObservations: readonly IdentifiedEvent[];
   readonly refusedMappings: readonly Mapping[];
   readonly comparisons: number;
   readonly refused: boolean;
@@ -64,6 +65,7 @@ const pairWithinSeries = (
       reassignments: [],
       unpairedObservations: observations,
       unpairedMappings: mappings,
+      refusedObservations: observations,
       refusedMappings: mappings,
     };
   }
@@ -88,6 +90,7 @@ const pairWithinSeries = (
     }),
     unpairedObservations: orderedObservations.slice(width),
     unpairedMappings: orderedMappings.slice(width),
+    refusedObservations: [],
     refusedMappings: [],
   };
 };
@@ -114,6 +117,7 @@ const pairReassignedOccurrences = (
     reassignments: paired.flatMap((entry) => entry.reassignments),
     unpairedObservations: paired.flatMap((entry) => entry.unpairedObservations),
     unpairedMappings: paired.flatMap((entry) => entry.unpairedMappings),
+    refusedObservations: paired.flatMap((entry) => entry.refusedObservations),
     refusedMappings,
     comparisons: tally.comparisons,
     refused: refusedMappings.length > 0,

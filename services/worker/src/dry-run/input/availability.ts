@@ -29,16 +29,16 @@ const isFoldedBy = (event: MaterializedSyncableEvent, family: ProviderFamily): b
 
 const expectedAvailabilityOf = (
   mapping: EventMapping,
-  event: MaterializedSyncableEvent | null,
+  writtenEvent: MaterializedSyncableEvent | null,
   remote: RemoteEvent | null,
 ): Availability | null => {
   if (mapping.remoteAvailability) {
     return mapping.remoteAvailability;
   }
-  if (!event || !remote) {
+  if (!writtenEvent || !remote) {
     return null;
   }
-  return heldAvailabilityOf(event, remote.supportedAvailabilities ?? []);
+  return heldAvailabilityOf(writtenEvent, remote.supportedAvailabilities ?? []);
 };
 
 export { availabilityHeldBy, expectedAvailabilityOf, isFoldedBy, storableAvailabilities };

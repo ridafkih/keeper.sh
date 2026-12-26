@@ -35,15 +35,15 @@ const secondsOf = (span: TimeSpan): Pick<CopyState, "startSecond" | "endSecond">
 
 const expectedContentOf = (
   mapping: EventMapping,
-  event: MaterializedSyncableEvent | null,
+  writtenEvent: MaterializedSyncableEvent | null,
 ): string | null => {
   if (typeof mapping.remoteContentHash === "string") {
     return mapping.remoteContentHash;
   }
-  if (!event) {
+  if (!writtenEvent) {
     return null;
   }
-  return createEditableEventContentHash(event);
+  return createEditableEventContentHash(writtenEvent);
 };
 
 const recordedCopySpanOf = (mapping: EventMapping): TimeSpan => ({
@@ -75,12 +75,12 @@ const driftBetween = (expected: CopyState, observed: CopyState): readonly Drifte
 
 const compareCopy = (
   mapping: EventMapping,
-  event: MaterializedSyncableEvent | null,
+  writtenEvent: MaterializedSyncableEvent | null,
   remote: RemoteEvent | null,
 ): CopyComparison => {
   const recorded: CopyState = {
-    content: expectedContentOf(mapping, event),
-    availability: expectedAvailabilityOf(mapping, event, remote),
+    content: expectedContentOf(mapping, writtenEvent),
+    availability: expectedAvailabilityOf(mapping, writtenEvent, remote),
     ...secondsOf(recordedCopySpanOf(mapping)),
   };
   if (!remote) {

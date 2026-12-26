@@ -140,3 +140,28 @@ describe("what became of each live operation", () => {
     expect(new Set(ends)).toEqual(new Set(liveEndStates));
   });
 });
+
+describe("a row that live touched very often", () => {
+  it("logs a bounded number of steps, says how many it left out, and keeps the end state", async () => {
+    const mappings = Array.from({ length: 60 }, (_unused, index) =>
+      mappingOf(eventOf(index + 1), index + 1, {
+        deleteIdentifier: "one-shared-copy",
+        destinationEventUid: "one-shared-uid",
+      }));
+    const [first] = mappings;
+    if (!first) {
+      throw new Error("no mapping was made");
+    }
+    const [row] = rowsOf(await recordScenario({ mappings, remotes: [copyOf(first)] }));
+    const steps = row?.ls as readonly unknown[];
+
+    expect(steps).toHaveLength(24);
+    expect(Number(row?.lx)).toBeGreaterThan(0);
+    expect(Buffer.byteLength(JSON.stringify(row))).toBeLessThan(4096);
+  });
+
+  it("leaves the count away when every step fits", async () => {
+    const [row] = rowsOf(await recordScenario(removedRun));
+    expect(row).not.toHaveProperty("lx");
+  });
+});

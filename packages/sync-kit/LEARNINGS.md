@@ -2663,8 +2663,9 @@ lockup obsession.
 **Honoured by.** Every lookup is a `Map` built once; there is no nested scan over `known` or `mappings`.
 Reassignment pairing sorts within one owning series and walks the two sorted lists once. `PlanLimits` bounds
 the sample sizes and the reassignment pairing width, and exceeding a bound is a typed `unresolved` outcome
-(`pairingCeilingExceeded`, one per unpaired mapping), never a slow success and never a degradation into
-delete-plus-create: the mappings the refusal left unpaired are shielded from tombstoning for that run.
+(`pairingCeilingExceeded`, one per unpaired mapping and one per unpaired observation), never a slow success
+and never a degradation into delete-plus-create: the mappings the refusal left unpaired are shielded from
+tombstoning, and the observations it left unpaired are not created, for that run (RECON-L10).
 Refusal only applies when both sides are non-empty, so a mass deletion with nothing to pair against is
 still planned normally. Nothing recurses.
 **Proved by.**
@@ -3303,6 +3304,22 @@ bound the work for one ambiguous series. It is now applied per uid, and a refusa
 `tests/limits/pairing-per-series.test.ts :: RECON-L9: 513 unrelated new events do not refuse one orphaned mapping`;
 `tests/limits/pairing-per-series.test.ts :: RECON-L9: only the oversized series is refused, and its neighbours still pair`;
 `tests/limits/pairing-per-series.test.ts :: RECON-L9: a refusal shields its own series and never a neighbour that vanished`.
+
+### RECON-L10. A refused series is held on both sides, and the default width covers the widest live series
+
+A refusal kept the old mappings but still created every new occurrence, so moving a series of 513 occurrences
+planned 513 copies beside the 513 it kept, and the next run deleted the first set. A refusal now holds both
+sides: nothing is created, updated or deleted for that uid, and each held mapping and each held observation is
+reported as `pairingCeilingExceeded`. The default width was also 512, while a daily event over the default two
+year sync range has about 760 occurrences and the live engine moves all of them in place. The default is now
+10,000, the most occurrences the live materializer expands for one series (`MAX_OCCURRENCES_PER_SERIES` in
+`packages/calendar/src/core/events/recurrence-materializer.ts`). Pairing sorts and walks once, so the wider
+bound stays `O(n log n)`.
+
+**Proved by.**
+`tests/limits/pairing-per-series.test.ts :: RECON-L10: a refused series is never created again beside the copies it kept`;
+`tests/limits/pairing-per-series.test.ts :: RECON-L10: the default width updates every occurrence of the widest series live can expand`;
+`tests/limits/pairing-ceiling.test.ts :: RECON-L4: a refused ceiling is a typed unresolved outcome, never a delete and recreate`.
 
 ### RECON-I86. A copy moves only when its old slot is proven vacant
 

@@ -388,12 +388,23 @@ const unmappedObservations = (input: WriteInput): readonly IdentifiedEvent[] =>
     (observation) => !input.indexes.bySourceIdentity.has(sourceIdentityKey(observation.identity)),
   );
 
-const refusedPairingReported = (pairing: ReassignmentPairing): readonly Unresolved[] =>
-  pairing.refusedMappings.map((mapping) => ({
+const refusedPairingReported = (pairing: ReassignmentPairing): readonly Unresolved[] => [
+  ...pairing.refusedMappings.map((mapping): Unresolved => ({
     identity: mapping.sourceIdentity,
     id: null,
     reason: "pairingCeilingExceeded",
-  }));
+  })),
+  ...pairing.refusedObservations.map((observation): Unresolved => ({
+    identity: observation.identity,
+    id: observation.event.id,
+    reason: "pairingCeilingExceeded",
+  })),
+];
+
+const observationsProvenNew = (pairing: ReassignmentPairing): readonly IdentifiedEvent[] => {
+  const refused = new Set(pairing.refusedObservations);
+  return pairing.unpairedObservations.filter((observation) => !refused.has(observation));
+};
 
 const mappingsShieldedFromTombstoning = (pairing: ReassignmentPairing): readonly string[] =>
   [
@@ -410,7 +421,7 @@ const deriveWrites = (input: WriteInput): WriteDerivation => {
   const decisions = [
     ...mappedObservations(input),
     ...pairing.reassignments.map((reassignment) => decideReassignedWrite(reassignment, input)),
-    ...pairing.unpairedObservations.map((observation) => decideCreate(observation, input)),
+    ...observationsProvenNew(pairing).map((observation) => decideCreate(observation, input)),
   ];
   return {
     writes: writesOf(decisions),

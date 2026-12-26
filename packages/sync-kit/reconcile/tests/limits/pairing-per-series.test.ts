@@ -108,7 +108,46 @@ describe("the pairing width binds one series at a time", () => {
 
     expect(plan.tombstones.map((tombstone) => tombstone.identity.uid.value)).toEqual(["gone"]);
     expect(
-      plan.unresolved.map((item) => [item.reason, item.identity?.uid.value]),
+      plan.unresolved
+        .filter((item) => item.id === null)
+        .map((item) => [item.reason, item.identity?.uid.value]),
     ).toEqual([["pairingCeilingExceeded", "wide"]]);
+    expect(new Set(plan.unresolved.map((item) => item.identity?.uid.value))).toEqual(
+      new Set(["wide"]),
+    );
   });
+
+  test("RECON-L10: a refused series is never created again beside the copies it kept", () => {
+    const moved = countOf(9, (index) => observationIn("wide", index));
+    const kept = countOf(9, (index) => orphanIn("wide", index + 900));
+
+    const plan = planOf([...moved, observationIn("new", 40)], kept, 8);
+
+    expect(plan.tombstones).toEqual([]);
+    expect(plan.writes.map((write) => write.identity.uid.value)).toEqual(["new"]);
+    expect(
+      plan.unresolved.flatMap((item) => {
+        if (!item.id) {
+          return [];
+        }
+        return [[item.reason, item.id.value]];
+      }).toSorted(),
+    ).toEqual(moved.map(({ event }) => ["pairingCeilingExceeded", event.id.value]).toSorted());
+    expect(plan.unresolved).toHaveLength(moved.length + kept.length);
+  });
+
+  test("RECON-L10: the default width updates every occurrence of the widest series live can expand", () => {
+    const widest = 10_000;
+    const moved = countOf(widest, (index) => observationIn("daily", index));
+    const orphans = countOf(widest, (index) => orphanIn("daily", index + widest));
+
+    const plan = planOf(moved, orphans, defaultPlanLimits.reassignmentPairingWidth);
+
+    expect(plan.writes).toHaveLength(widest);
+    expect(new Set(plan.writes.map((write) => write.kind === "single" && write.intent.kind))).toEqual(
+      new Set(["update"]),
+    );
+    expect(plan.tombstones).toEqual([]);
+    expect(plan.unresolved).toEqual([]);
+  }, 60_000);
 });

@@ -25,6 +25,7 @@ interface DestinationReadContext {
   readonly authoritativeMappingIds: ReadonlySet<string> | null;
   readonly eventReadDiagnostics: DestinationEventReadDiagnostics;
   readonly suppressedNativeDuplicateCount: number;
+  readonly suppressedNativeDuplicateEventIds?: readonly string[];
   readonly localReadAt: Date;
 }
 

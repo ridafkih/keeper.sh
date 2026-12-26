@@ -3,9 +3,14 @@ import type { Fingerprinter, LogFields, RunRecord } from "../contract";
 import type { DryRunSettings } from "../settings";
 import { isCalendarSampled } from "../settings";
 import { createBreaker } from "./breaker";
-import type { TripReason } from "./breaker";
-import { createCaptureStore } from "./captures";
-import type { CaptureAttempt, DropReason, RunIdentity, SettledCapture } from "./captures";
+import { NOTHING_HELD, createCaptureStore } from "./captures";
+import type {
+  CaptureAttempt,
+  DropReason,
+  HeldEvidence,
+  RunIdentity,
+  SettledCapture,
+} from "./captures";
 import type { DryRunClock } from "./clock";
 import { compareRun } from "./compare-run";
 import type { RunComparison } from "./compare-run";
@@ -15,10 +20,11 @@ import { createLineWriter } from "./line-writer";
 import { readSwitch } from "./off-switch";
 import type { SwitchReading, SwitchStore } from "./off-switch";
 import { DryRunStoppedError } from "./slices";
+import { describeState } from "./state-line";
+import type { StateLine } from "./state-line";
 
 type ReadyCapture = Extract<SettledCapture, { kind: "ready" }>;
 type DroppedRun = Extract<SettledCapture, { kind: "dropped" }>;
-type OffReason = "engine_unavailable" | "shutdown" | Exclude<SwitchReading, "on">;
 
 interface DryRunRuntimeOptions {
   readonly clock: DryRunClock;
@@ -39,7 +45,7 @@ interface DryRunHandle {
 
 interface WaitingRun {
   readonly queuedAtMs: number;
-  settled: ReadyCapture | null;
+  readonly settled: ReadyCapture;
 }
 
 interface Replay {
@@ -49,15 +55,9 @@ interface Replay {
 
 interface RunningRun {
   readonly identity: RunIdentity;
-  readonly rows: number;
+  readonly held: HeldEvidence;
 }
 
-interface StateLine {
-  readonly reason: OffReason | TripReason | "started";
-  readonly state: "off" | "on" | "tripped";
-}
-
-const LOG_SCHEMA = 1;
 const BYTES_PER_MEGABYTE = 1024 * 1024;
 
 const identityOfReady = ({ capture }: ReadyCapture): RunIdentity => ({
@@ -81,7 +81,8 @@ const createDryRunRuntime = (options: DryRunRuntimeOptions): DryRunHandle => {
   let phase: "closed" | "off" | "on" | "tripped" = "off";
   let session = 0;
   let droppedTotal = 0;
-  let lastReportedState: StateLine["state"] | null = null;
+  let unreportedTotal = 0;
+  let lastReported: StateLine | null = null;
   let waitingRuns: WaitingRun[] = [];
   let droppedRuns: DroppedRun[] = [];
   let running: RunningRun | null = null;
@@ -97,32 +98,30 @@ const createDryRunRuntime = (options: DryRunRuntimeOptions): DryRunHandle => {
   };
 
   const reportState = (line: StateLine): void => {
-    if (lastReportedState === line.state) {
+    if (lastReported?.state === line.state && lastReported.reason === line.reason) {
       return;
     }
-    lastReportedState = line.state;
+    lastReported = line;
     writeQuietly({
-      "operation.name": "sync-dry-run.state",
-      "operation.type": "internal",
-      "dry_run.schema": LOG_SCHEMA,
-      "dry_run.state": line.state,
-      "dry_run.reason": line.reason,
+      ...describeState(line),
       "dry_run.sample_rate": settings.sampleRate,
       "dry_run.dropped_total": droppedTotal,
+      "dry_run.unreported_total": unreportedTotal,
     });
   };
 
   const finishRunning = (): void => {
-    captures.releaseRows(running?.rows ?? 0);
+    captures.releaseEvidence(running?.held ?? NOTHING_HELD);
     running = null;
   };
 
   const clearWork = (): void => {
-    droppedTotal += captures.abandonAll() + waitingRuns.length + Number(running !== null);
+    const cleared = captures.abandonAll() + waitingRuns.length + Number(running !== null);
+    droppedTotal += cleared;
+    unreportedTotal += cleared + droppedRuns.length;
     finishRunning();
-    for (const waiting of waitingRuns) {
-      captures.releaseRows(waiting.settled?.rows ?? 0);
-      waiting.settled = null;
+    for (const { settled } of waitingRuns) {
+      captures.releaseEvidence(settled.held);
     }
     waitingRuns = [];
     droppedRuns = [];
@@ -135,7 +134,7 @@ const createDryRunRuntime = (options: DryRunRuntimeOptions): DryRunHandle => {
     reportState(line);
   };
 
-  const breaker = createBreaker(limits, (reason) => {
+  const breaker = createBreaker(limits, clock, (reason) => {
     if (phase === "on") {
       stop("tripped", { state: "tripped", reason });
     }
@@ -143,9 +142,11 @@ const createDryRunRuntime = (options: DryRunRuntimeOptions): DryRunHandle => {
 
   const noteDropped = (identity: RunIdentity, reason: DropReason): void => {
     droppedTotal += 1;
-    if (droppedRuns.length < limits.queuedStatuses) {
-      droppedRuns.push({ kind: "dropped", identity, detail: reason.detail, status: reason.status });
+    if (droppedRuns.length >= limits.queuedStatuses) {
+      unreportedTotal += 1;
+      return;
     }
+    droppedRuns.push({ kind: "dropped", identity, detail: reason.detail, status: reason.status });
   };
 
   const lines = createLineWriter({ clock, limits, write: options.write });
@@ -171,34 +172,45 @@ const createDryRunRuntime = (options: DryRunRuntimeOptions): DryRunHandle => {
     return null;
   };
 
+  const shedWaitingRuns = (): void => {
+    const now = clock.elapsedMs();
+    waitingRuns = waitingRuns.filter(({ queuedAtMs, settled }) => {
+      const reason = reasonToSkip(now - queuedAtMs);
+      if (!reason) {
+        return true;
+      }
+      captures.releaseEvidence(settled.held);
+      noteDropped(identityOfReady(settled), reason);
+      return false;
+    });
+  };
+
+  const noteSlice = (sliceMs: number): void => {
+    breaker.noteSlice(sliceMs);
+    shedWaitingRuns();
+  };
+
   const compareWaitingRun = async (
-    waiting: WaitingRun,
     comparing: Replay,
     isStopped: () => boolean,
   ): Promise<RunComparison | null> => {
-    const { settled } = waiting;
-    if (!settled) {
+    const waiting = waitingRuns.shift();
+    if (!waiting) {
       return null;
     }
-    waiting.settled = null;
-    running = { identity: identityOfReady(settled), rows: settled.rows };
-    const queuedMs = clock.elapsedMs() - waiting.queuedAtMs;
-    const skipped = reasonToSkip(queuedMs);
-    if (skipped) {
-      noteDropped(running.identity, skipped);
-      finishRunning();
-      return null;
-    }
+    const { queuedAtMs, settled } = waiting;
+    const identity = identityOfReady(settled);
+    running = { identity, held: settled.held };
     const comparison = await compareRun(settled.capture, {
       ...comparing,
-      queuedMs,
-      slices: { clock, isStopped, limits, onSlice: breaker.noteSlice },
+      queuedMs: clock.elapsedMs() - queuedAtMs,
+      slices: { clock, isStopped, limits, onSlice: noteSlice },
     });
     if (isStopped()) {
       throw new DryRunStoppedError();
     }
-    captures.releaseRows(settled.rows);
-    running = { identity: running.identity, rows: 0 };
+    captures.releaseEvidence(settled.held);
+    running = { identity, held: NOTHING_HELD };
     return comparison;
   };
 
@@ -207,33 +219,57 @@ const createDryRunRuntime = (options: DryRunRuntimeOptions): DryRunHandle => {
     isStopped: () => boolean,
   ): Promise<void> => {
     for (const part of parts) {
+      shedWaitingRuns();
       await lines.writePaced(part, isStopped);
     }
+    shedWaitingRuns();
     await lines.writePaced({
       ...summary,
+      "dry_run.dropped_total": droppedTotal,
+      "dry_run.unreported_total": unreportedTotal,
       "dry_run.resident_mb": Math.round(residentBytes() / BYTES_PER_MEGABYTE),
     }, isStopped);
   };
 
-  const processNext = async (comparing: Replay, isStopped: () => boolean): Promise<void> => {
-    const dropped = droppedRuns.shift();
-    if (dropped) {
+  const processWaitingRun = async (comparing: Replay, isStopped: () => boolean): Promise<void> => {
+    shedWaitingRuns();
+    const comparison = await compareWaitingRun(comparing, isStopped);
+    if (!comparison) {
+      return;
+    }
+    await writeRecord(comparison.record, isStopped);
+    finishRunning();
+    noteResult(comparison.result);
+  };
+
+  const reportDroppedRun = async (comparing: Replay, isStopped: () => boolean): Promise<void> => {
+    const [dropped] = droppedRuns;
+    if (!dropped) {
+      return;
+    }
+    try {
       await writeRecord(comparing.engine.composeStatusRecord({
         capture: dropped.identity,
         status: dropped.status,
         detail: dropped.detail,
       }), isStopped);
-      return;
+    } catch (error) {
+      if (error instanceof DryRunStoppedError) {
+        throw error;
+      }
+      unreportedTotal += 1;
+      if (dropped.status !== "recorder_failed") {
+        breaker.noteFailure();
+      }
     }
-    const waiting = waitingRuns.shift();
-    if (!waiting) {
-      return;
-    }
-    const comparison = await compareWaitingRun(waiting, comparing, isStopped);
-    if (comparison) {
-      await writeRecord(comparison.record, isStopped);
-      finishRunning();
-      noteResult(comparison.result);
+    droppedRuns = droppedRuns.filter((noted) => noted !== dropped);
+  };
+
+  const noteInterruptedRun = (): void => {
+    const interrupted = running?.identity;
+    finishRunning();
+    if (interrupted) {
+      noteDropped(interrupted, { detail: "not_written", status: "recorder_failed" });
     }
   };
 
@@ -243,12 +279,13 @@ const createDryRunRuntime = (options: DryRunRuntimeOptions): DryRunHandle => {
     const isStopped = hasEnded(startedSession);
     while (!isStopped() && hasWork()) {
       try {
-        await processNext(comparing, isStopped);
+        await processWaitingRun(comparing, isStopped);
+        await reportDroppedRun(comparing, isStopped);
       } catch (error) {
         if (error instanceof DryRunStoppedError || isStopped()) {
           return;
         }
-        finishRunning();
+        noteInterruptedRun();
         breaker.noteFailure();
       }
     }
@@ -273,7 +310,7 @@ const createDryRunRuntime = (options: DryRunRuntimeOptions): DryRunHandle => {
     if (settled.kind === "dropped") {
       noteDropped(settled.identity, settled);
     } else if (waitingRuns.length >= limits.queuedRuns) {
-      captures.releaseRows(settled.rows);
+      captures.releaseEvidence(settled.held);
       noteDropped(identityOfReady(settled), { detail: null, status: "dropped_queue_full" });
     } else {
       waitingRuns.push({ queuedAtMs: clock.elapsedMs(), settled });
@@ -296,6 +333,7 @@ const createDryRunRuntime = (options: DryRunRuntimeOptions): DryRunHandle => {
       phase = "on";
       reportState({ state: "on", reason: "started" });
       reportExpired();
+      shedWaitingRuns();
       return;
     }
     stop("off", { state: "off", reason: reading });
@@ -320,12 +358,7 @@ const createDryRunRuntime = (options: DryRunRuntimeOptions): DryRunHandle => {
     if (!replay) {
       return;
     }
-    const interrupted = waitingRuns.flatMap(({ settled }) => {
-      if (!settled) {
-        return [];
-      }
-      return [identityOfReady(settled)];
-    });
+    const interrupted = waitingRuns.map(({ settled }) => identityOfReady(settled));
     if (running) {
       interrupted.unshift(running.identity);
     }
@@ -336,7 +369,9 @@ const createDryRunRuntime = (options: DryRunRuntimeOptions): DryRunHandle => {
           status: "dropped_shutdown",
           detail: null,
         });
-        writeQuietly(summary);
+        if (writeQuietly(summary)) {
+          unreportedTotal -= 1;
+        }
       } catch {
         return;
       }

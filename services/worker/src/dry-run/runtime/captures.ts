@@ -5,10 +5,12 @@ import type {
   DestinationRunFinish,
 } from "@keeper.sh/sync";
 import type { RunCapture, RunStatus } from "../contract";
+import { textCharactersOf } from "./held-text";
 import type { DryRunLimits } from "./limits";
 
 type DroppedStatus = Extract<
   RunStatus,
+  | "recorder_failed"
   | "dropped_memory"
   | "dropped_queue_full"
   | "dropped_shutdown"
@@ -16,15 +18,20 @@ type DroppedStatus = Extract<
   | "expired"
   | "skipped_size"
 >;
-type MemoryPressure = "held_rows" | "resident_memory";
+type DropDetail = "held_rows" | "held_text" | "not_written" | "resident_memory" | "text";
 type RunIdentity = Pick<RunCapture, "runId" | "jobId" | "calendarId" | "userId" | "skipReason">;
 interface DropReason {
-  readonly detail: MemoryPressure | null;
+  readonly detail: DropDetail | null;
   readonly status: DroppedStatus;
 }
 
+interface HeldEvidence {
+  readonly rows: number;
+  readonly textCharacters: number;
+}
+
 type SettledCapture =
-  | { readonly kind: "ready"; readonly capture: RunCapture; readonly rows: number }
+  | { readonly kind: "ready"; readonly capture: RunCapture; readonly held: HeldEvidence }
   | ({ readonly kind: "dropped"; readonly identity: RunIdentity } & DropReason);
 
 interface CaptureAttempt {
@@ -58,10 +65,12 @@ interface CaptureStoreOptions {
 interface CaptureStore {
   readonly abandonAll: () => number;
   readonly begin: (attempt: CaptureAttempt) => DestinationRunCapture;
-  readonly releaseRows: (rows: number) => void;
+  readonly releaseEvidence: (held: HeldEvidence) => void;
   readonly takeExpired: () => RunIdentity[];
   readonly takeSettled: (jobId: string) => SettledCapture | null;
 }
+
+const NOTHING_HELD: HeldEvidence = { rows: 0, textCharacters: 0 };
 
 const identityOf = (open: OpenCapture): RunIdentity => ({
   ...open.attempt,
@@ -86,11 +95,11 @@ const forgetEvidence = (open: OpenCapture): void => {
   open.writes = [];
 };
 
-const heldRowsOf = (settled: SettledCapture | null): number => {
+const heldEvidenceOf = (settled: SettledCapture | null): HeldEvidence => {
   if (settled?.kind !== "ready") {
-    return 0;
+    return NOTHING_HELD;
   }
-  return settled.rows;
+  return settled.held;
 };
 
 const createCaptureStore = (options: CaptureStoreOptions): CaptureStore => {
@@ -98,13 +107,25 @@ const createCaptureStore = (options: CaptureStoreOptions): CaptureStore => {
   const openByJobId = new Map<string, OpenCapture>();
   let replacedRuns: RunIdentity[] = [];
   let heldRows = 0;
+  let heldTextCharacters = 0;
 
-  const reasonToDrop = (rows: number): DropReason | null => {
+  const releaseEvidence = (held: HeldEvidence): void => {
+    heldRows -= held.rows;
+    heldTextCharacters -= held.textCharacters;
+  };
+
+  const reasonToDrop = ({ rows, textCharacters }: HeldEvidence): DropReason | null => {
     if (rows > maxRows) {
       return { detail: null, status: "skipped_size" };
     }
+    if (textCharacters > limits.runTextCharacters) {
+      return { detail: "text", status: "skipped_size" };
+    }
     if (heldRows + rows > limits.heldRows) {
       return { detail: "held_rows", status: "dropped_memory" };
+    }
+    if (heldTextCharacters + textCharacters > limits.heldTextCharacters) {
+      return { detail: "held_text", status: "dropped_memory" };
     }
     if (residentBytes() > limits.residentBytes) {
       return { detail: "resident_memory", status: "dropped_memory" };
@@ -113,19 +134,23 @@ const createCaptureStore = (options: CaptureStoreOptions): CaptureStore => {
   };
 
   const abandon = (open: OpenCapture): void => {
-    heldRows -= heldRowsOf(open.settled);
+    releaseEvidence(heldEvidenceOf(open.settled));
     open.isAbandoned = true;
     open.settled = null;
     forgetEvidence(open);
   };
 
   const settle = (open: OpenCapture): SettledCapture => {
-    const rows = rowsOf(open.decision);
-    const reason = reasonToDrop(rows);
+    const held: HeldEvidence = {
+      rows: rowsOf(open.decision),
+      textCharacters: textCharactersOf(open.decision),
+    };
+    const reason = reasonToDrop(held);
     if (reason) {
       return { kind: "dropped", identity: identityOf(open), ...reason };
     }
-    heldRows += rows;
+    heldRows += held.rows;
+    heldTextCharacters += held.textCharacters;
     return {
       kind: "ready",
       capture: {
@@ -138,7 +163,7 @@ const createCaptureStore = (options: CaptureStoreOptions): CaptureStore => {
         recorded: open.recorded,
         finish: open.finish,
       },
-      rows,
+      held,
     };
   };
 
@@ -209,9 +234,7 @@ const createCaptureStore = (options: CaptureStoreOptions): CaptureStore => {
       openByJobId.set(attempt.jobId, open);
       return createHandle(open);
     },
-    releaseRows: (rows) => {
-      heldRows -= rows;
-    },
+    releaseEvidence,
     takeExpired: () => {
       const cutoff = now().getTime() - limits.captureLifetimeMs;
       const outlived = [...openByJobId.values()].filter((open) => open.beganAt.getTime() <= cutoff);
@@ -233,5 +256,12 @@ const createCaptureStore = (options: CaptureStoreOptions): CaptureStore => {
   };
 };
 
-export { createCaptureStore };
-export type { CaptureAttempt, CaptureStore, DropReason, RunIdentity, SettledCapture };
+export { NOTHING_HELD, createCaptureStore };
+export type {
+  CaptureAttempt,
+  CaptureStore,
+  DropReason,
+  HeldEvidence,
+  RunIdentity,
+  SettledCapture,
+};

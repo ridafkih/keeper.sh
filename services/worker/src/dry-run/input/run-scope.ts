@@ -17,6 +17,7 @@ interface RunScope {
   readonly asOf: Date;
   readonly sources: ReadonlyMap<string, SourceAuthorityRecord>;
   readonly withheldStateIds: ReadonlySet<string>;
+  readonly withheldOverrideStateIds: ReadonlySet<string>;
 }
 
 interface RunScopeRequest {
@@ -26,10 +27,18 @@ interface RunScopeRequest {
   readonly asOf: Date;
 }
 
+interface EventSources {
+  readonly byEventId: ReadonlyMap<string, string>;
+  readonly byStateId: ReadonlyMap<string, string>;
+}
+
 const runScopeOf = (request: RunScopeRequest): RunScope => ({
   ...request,
   sources: new Map(request.context.sources.map((source) => [source.sourceCalendarId, source])),
   withheldStateIds: new Set(request.context.eventReadDiagnostics.overBudgetSourceEventStateIds),
+  withheldOverrideStateIds: new Set(
+    request.context.eventReadDiagnostics.withheldOverrideEventStateIds,
+  ),
 });
 
 const calendarKeyOf = (scope: RunScope, calendarId: string): CalendarKey => ({
@@ -52,11 +61,19 @@ const sourceWindowOf = (scope: RunScope, sourceCalendarId: string | null): SyncW
   return source.window;
 };
 
-const linkedSourceOf = (scope: RunScope, mapping: EventMapping): string | null => {
-  if (mapping.sourceCalendarId === null || !scope.sources.has(mapping.sourceCalendarId)) {
+const linkedSourceOf = (
+  scope: RunScope,
+  mapping: EventMapping,
+  sourceOfEvents: EventSources,
+): string | null => {
+  const sourceCalendarId = mapping.sourceCalendarId
+    ?? sourceOfEvents.byEventId.get(mapping.syncEventId)
+    ?? sourceOfEvents.byStateId.get(mapping.eventStateId ?? "")
+    ?? null;
+  if (sourceCalendarId === null || !scope.sources.has(sourceCalendarId)) {
     return null;
   }
-  return mapping.sourceCalendarId;
+  return sourceCalendarId;
 };
 
 const eventUidOf = (event: MaterializedSyncableEvent): string => event.eventStateId ?? event.id;
@@ -81,4 +98,4 @@ export {
   runScopeOf,
   sourceWindowOf,
 };
-export type { RunScope };
+export type { EventSources, RunScope };

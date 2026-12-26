@@ -1,16 +1,21 @@
 import type { WriteExplanation } from "@keeper.sh/sync-reconcile";
 import { sourceIdentityKey } from "@keeper.sh/sync-reconcile";
+import type { Catalog } from "@keeper.sh/sync-shadow";
 import type { DryRunWork, KitRun, MappedRun, RowKey, RowSeed } from "../contract";
 import { visitPaced } from "./pace";
-import type { RowIndex } from "./row-index";
+import type { EventSpan, RowIndex } from "./row-index";
+import { seriesKeyOf } from "./row-index";
+import { epochSeconds } from "./safe-values";
 import type { KitAction } from "./vocabulary";
 
 type KitCatalog = Extract<KitRun, { kind: "planned" }>["catalog"];
+type PlannedTime = Extract<Catalog, { kind: "cataloged" }>["updates"][number]["time"];
 
 interface KitRowPlan {
   readonly action: KitAction;
   readonly cause: string;
   readonly pairedEventId: string | null;
+  readonly plannedSpan: EventSpan | null;
 }
 
 interface KitPlan {
@@ -28,11 +33,16 @@ const mergedPlanOf = (known: KitRowPlan, next: KitRowPlan): KitRowPlan | null =>
   return null;
 };
 
-const seriesOf = ({ event, mapping }: RowSeed): string => {
-  if (mapping) {
-    return JSON.stringify([mapping.sourceCalendarId, mapping.eventStateId]);
+const plannedSpanOf = (planned: PlannedTime): EventSpan | null => {
+  if (planned.kind !== "occurrence" || planned.time.kind !== "timed") {
+    return null;
   }
-  return JSON.stringify([event?.calendarId, event?.eventStateId ?? event?.id]);
+  const start = epochSeconds(new Date(planned.time.start.value));
+  const end = epochSeconds(new Date(planned.time.end.value));
+  if (start === null || end === null) {
+    return null;
+  }
+  return { end, start };
 };
 
 const bySlot = (left: RowSeed, right: RowSeed): number => {
@@ -48,6 +58,7 @@ const eventsWithoutKitPlan = function* eventsWithoutKitPlan(
   seeds: readonly RowSeed[],
   rows: ReadonlyMap<RowKey, KitRowPlan>,
   pairedEvents: ReadonlyMap<string, string>,
+  index: RowIndex,
 ): DryRunWork<Map<string, RowSeed[]>> {
   const leftOver: RowSeed[] = [];
   yield* visitPaced(seeds, (row) => {
@@ -57,11 +68,12 @@ const eventsWithoutKitPlan = function* eventsWithoutKitPlan(
       && row.facts.has("source_present")
       && !rows.has(row.key)
       && !pairedEvents.has(row.event.id)
+      && !index.sameSlotMappingOf(row.event.id)
     ) {
       leftOver.push(row);
     }
   });
-  return Map.groupBy(leftOver.toSorted(bySlot), seriesOf);
+  return Map.groupBy(leftOver.toSorted(bySlot), seriesKeyOf);
 };
 
 const planKitRows = function* planKitRows(
@@ -103,6 +115,7 @@ const planKitRows = function* planKitRows(
     mirrorId: string | null,
     action: KitAction,
     explanation: WriteExplanation | undefined,
+    plannedSpan: EventSpan | null,
   ): void => {
     let row: RowSeed | null = null;
     if (mirrorId !== null) {
@@ -110,7 +123,7 @@ const planKitRows = function* planKitRows(
     }
     const cause = explanation?.cause ?? "unexplained";
     const pairedEventId = explanation?.sourceId.value ?? row?.mapping?.syncEventId ?? null;
-    claim(row, { action, cause, pairedEventId });
+    claim(row, { action, cause, pairedEventId, plannedSpan });
     if (pairedEventId !== null) {
       rememberPairing(pairedEventId, cause);
     }
@@ -128,6 +141,7 @@ const planKitRows = function* planKitRows(
       action: "delete",
       cause: deletion.cause,
       pairedEventId: null,
+      plannedSpan: null,
     });
   });
   yield* visitPaced(catalog.retirements, (retirement) => {
@@ -135,19 +149,26 @@ const planKitRows = function* planKitRows(
       action: "delete",
       cause: retirement.cause,
       pairedEventId: null,
+      plannedSpan: null,
     });
   });
   yield* visitPaced(catalog.updates, (update) => {
-    claimMirrorWrite(update.target.value, "update", update.explanation);
+    claimMirrorWrite(
+      update.target.value,
+      "update",
+      update.explanation,
+      plannedSpanOf(update.time),
+    );
   });
   yield* visitPaced(catalog.replacements, (replacement) => {
     claimMirrorWrite(
       replacement.explanation?.mirrorId?.value ?? null,
       "replace",
       replacement.explanation,
+      null,
     );
   });
-  yield* visitPaced(catalog.creations, ({ explanation }) => {
+  yield* visitPaced(catalog.creations, ({ explanation, time }) => {
     if (!explanation) {
       unaccounted += 1;
       return;
@@ -155,16 +176,26 @@ const planKitRows = function* planKitRows(
     const eventId = explanation.sourceId.value;
     countCreate(eventId);
     if (explanation.mirrorId) {
-      claimMirrorWrite(explanation.mirrorId.value, "recreate", explanation);
+      claimMirrorWrite(
+        explanation.mirrorId.value,
+        "recreate",
+        explanation,
+        plannedSpanOf(time),
+      );
       return;
     }
     const row = index.eventRow(eventId) ?? index.mappingRowsOfEvent(eventId)[0] ?? null;
-    claim(row, { action: "create", cause: explanation.cause, pairedEventId: eventId });
+    claim(row, {
+      action: "create",
+      cause: explanation.cause,
+      pairedEventId: eventId,
+      plannedSpan: plannedSpanOf(time),
+    });
   });
 
   const reportOnce = (row: RowSeed, action: KitAction, cause: string): void => {
     if (!rows.has(row.key)) {
-      rows.set(row.key, { action, cause, pairedEventId: null });
+      rows.set(row.key, { action, cause, pairedEventId: null, plannedSpan: null });
     }
   };
 
@@ -180,14 +211,30 @@ const planKitRows = function* planKitRows(
       conflictsOnOrphans.push(row);
     }
   });
-  if (conflictsOnOrphans.length > 0) {
-    const eventsLeftOver = yield* eventsWithoutKitPlan(mapped.rows, rows, pairedEvents);
-    yield* visitPaced(conflictsOnOrphans.toSorted(bySlot), (row) => {
-      const plan = rows.get(row.key);
-      const event = eventsLeftOver.get(seriesOf(row))?.shift()?.event;
-      if (plan?.action === "conflict" && event) {
-        rows.set(row.key, { ...plan, pairedEventId: event.id });
-        rememberPairing(event.id, plan.cause);
+  const holdEventBy = (row: RowSeed, eventId: string): void => {
+    const plan = rows.get(row.key);
+    if (plan?.action === "conflict") {
+      rows.set(row.key, { ...plan, pairedEventId: eventId });
+      rememberPairing(eventId, plan.cause);
+    }
+  };
+  const conflictsOnMovedSlots: RowSeed[] = [];
+  yield* visitPaced(conflictsOnOrphans.toSorted(bySlot), (row) => {
+    const eventId = index.sameSlotEventOf(row.key);
+    if (eventId === null) {
+      conflictsOnMovedSlots.push(row);
+      return;
+    }
+    if (!pairedEvents.has(eventId) && !rows.has(`event:${eventId}`)) {
+      holdEventBy(row, eventId);
+    }
+  });
+  if (conflictsOnMovedSlots.length > 0) {
+    const eventsLeftOver = yield* eventsWithoutKitPlan(mapped.rows, rows, pairedEvents, index);
+    yield* visitPaced(conflictsOnMovedSlots, (row) => {
+      const event = eventsLeftOver.get(seriesKeyOf(row))?.shift()?.event;
+      if (event) {
+        holdEventBy(row, event.id);
       }
     });
   }
@@ -225,5 +272,19 @@ const planKitRows = function* planKitRows(
   return { createsByEvent, pairedEvents, rows, unaccounted, unresolvedUnaccounted };
 };
 
-export { planKitRows };
+const plansAnotherTime = (
+  planned: Pick<KitRowPlan, "pairedEventId" | "plannedSpan">,
+  { event, mapping }: RowSeed,
+  index: RowIndex,
+): boolean => {
+  const wanted = index.spanOfEvent(
+    planned.pairedEventId ?? mapping?.syncEventId ?? event?.id ?? null,
+  );
+  if (!planned.plannedSpan || !wanted) {
+    return false;
+  }
+  return planned.plannedSpan.start !== wanted.start || planned.plannedSpan.end !== wanted.end;
+};
+
+export { planKitRows, plansAnotherTime };
 export type { KitCatalog, KitPlan, KitRowPlan };

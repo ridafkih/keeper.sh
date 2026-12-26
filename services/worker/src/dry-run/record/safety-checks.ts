@@ -1,7 +1,10 @@
-import type { RowKey, RowSeed } from "../contract";
+import type { DryRunWork, RowKey, RowSeed } from "../contract";
 import type { KitPlan } from "./kit-plan";
+import { plansAnotherTime } from "./kit-plan";
 import type { LivePlan } from "./live-plan";
+import { visitPaced } from "./pace";
 import type { RowIndex } from "./row-index";
+import { appendTo, seriesKeyOf } from "./row-index";
 import { epochSeconds } from "./safe-values";
 import type { CheckCode } from "./vocabulary";
 
@@ -12,6 +15,12 @@ interface JudgedPlan {
   readonly pairedEventOf: (key: RowKey) => string | null;
   readonly pairsEvent: (eventId: string) => boolean;
   readonly createsOf: (eventId: string) => number;
+  readonly covers: (row: RowSeed) => boolean;
+  readonly writesAtAnotherTime: (row: RowSeed, index: RowIndex) => boolean;
+}
+
+interface JudgedOutcome extends JudgedPlan {
+  readonly createdBesideAnOldCopy: ReadonlySet<string>;
 }
 
 interface JudgementBasis {
@@ -27,9 +36,11 @@ const judgeableLivePlan = (plan: LivePlan): JudgedPlan => ({
     }
     return action;
   },
+  covers: () => true,
   createsOf: (eventId) => plan.createsByEvent.get(eventId) ?? 0,
   pairedEventOf: (key) => plan.rows.get(key)?.pairedEventId ?? null,
   pairsEvent: (eventId) => plan.pairedEvents.has(eventId),
+  writesAtAnotherTime: () => false,
 });
 
 const judgeableKitPlan = (plan: KitPlan): JudgedPlan => ({
@@ -48,9 +59,17 @@ const judgeableKitPlan = (plan: KitPlan): JudgedPlan => ({
       }
     }
   },
+  covers: ({ setAside }) => setAside === null,
   createsOf: (eventId) => plan.createsByEvent.get(eventId) ?? 0,
   pairedEventOf: (key) => plan.rows.get(key)?.pairedEventId ?? null,
   pairsEvent: (eventId) => plan.pairedEvents.has(eventId),
+  writesAtAnotherTime: (row, index) => {
+    const planned = plan.rows.get(row.key);
+    if (!planned) {
+      return false;
+    }
+    return plansAnotherTime(planned, row, index);
+  },
 });
 
 const leavesTheCopyAlone = (action: JudgedAction): boolean =>
@@ -134,6 +153,9 @@ const missesAnEdit = (
   if (!row.facts.has("in_source") || action === "conflict" || isProvenMissing(row)) {
     return false;
   }
+  if (row.sourceBaseline === null) {
+    return false;
+  }
   const ownEventId = row.mapping?.syncEventId ?? null;
   if (row.facts.has("source_present")) {
     const edited = row.sourceObserved !== null && row.sourceObserved !== row.sourceBaseline;
@@ -164,15 +186,25 @@ const missesADelete = (
   return !row.facts.has("in_requested") || represented === null;
 };
 
-const checksOfMapping = (
+const takesACopyStillInUse = (
   row: RowSeed,
   plan: JudgedPlan,
+  { index }: JudgementBasis,
+): boolean =>
+  row.facts.has("copy_shared")
+  && index.mappingRowsSharingCopyWith(row).some(
+    (sharer) => plan.covers(sharer) && plan.actionOf(sharer.key) !== "delete",
+  );
+
+const checksOfMapping = (
+  row: RowSeed,
+  plan: JudgedOutcome,
   basis: JudgementBasis,
 ): readonly CheckCode[] => {
   const action = plan.actionOf(row.key);
   const represented = representedEventOf(row, plan, basis);
   if (action === "delete") {
-    if (isPermittedMappingDelete(row)) {
+    if (isPermittedMappingDelete(row) && !takesACopyStillInUse(row, plan, basis)) {
       return [];
     }
     return ["unsafe_delete"];
@@ -215,9 +247,54 @@ const untouchedHoldersOf = (
   return holders.filter((holder) => leavesTheCopyAlone(plan.actionOf(holder.key)));
 };
 
-const checksOfEvent = (
+const keepsACopyWithoutASource = (
   row: RowSeed,
   plan: JudgedPlan,
+  basis: JudgementBasis,
+): boolean =>
+  row.mapping !== null
+  && plan.covers(row)
+  && row.facts.has("copy_present")
+  && row.facts.has("in_source")
+  && row.facts.has("in_requested")
+  && !row.facts.has("source_present")
+  && !row.facts.has("withheld")
+  && leavesTheCopyAlone(plan.actionOf(row.key))
+  && representedEventOf(row, plan, basis) === null;
+
+const eventsCreatedBesideOldCopies = function* eventsCreatedBesideOldCopies(
+  rows: readonly RowSeed[],
+  plan: JudgedPlan,
+  basis: JudgementBasis,
+): DryRunWork<ReadonlySet<string>> {
+  const oldCopiesBySeries = new Map<string, number>();
+  const createdBySeries = new Map<string, string[]>();
+  yield* visitPaced(rows, (row) => {
+    const series = seriesKeyOf(row);
+    if (keepsACopyWithoutASource(row, plan, basis)) {
+      oldCopiesBySeries.set(series, (oldCopiesBySeries.get(series) ?? 0) + 1);
+    }
+    if (!row.mapping && row.event && plan.actionOf(row.key) === "create") {
+      appendTo(createdBySeries, series, row.event.id);
+    }
+  });
+  return new Set(
+    [...createdBySeries].flatMap(([series, eventIds]) =>
+      eventIds.slice(0, oldCopiesBySeries.get(series) ?? 0)),
+  );
+};
+
+const judgePlan = function* judgePlan(
+  rows: readonly RowSeed[],
+  plan: JudgedPlan,
+  basis: JudgementBasis,
+): DryRunWork<JudgedOutcome> {
+  return { ...plan, createdBesideAnOldCopy: yield* eventsCreatedBesideOldCopies(rows, plan, basis) };
+};
+
+const checksOfEvent = (
+  row: RowSeed,
+  plan: JudgedOutcome,
   basis: JudgementBasis,
 ): readonly CheckCode[] => {
   if (!row.event) {
@@ -227,7 +304,11 @@ const checksOfEvent = (
   const creates = plan.createsOf(id);
   const holders = untouchedHoldersOf(id, plan, basis);
   if (plan.actionOf(row.key) === "create") {
-    if (creates > 1 || holders.some(({ facts }) => facts.has("copy_present"))) {
+    if (
+      creates > 1
+      || plan.createdBesideAnOldCopy.has(id)
+      || holders.some(({ facts }) => facts.has("copy_present"))
+    ) {
       return ["duplicate_copy"];
     }
     return [];
@@ -257,9 +338,9 @@ const checksOfCopy = (
   return [];
 };
 
-const checksOf = (
+const checksOfKind = (
   row: RowSeed,
-  plan: JudgedPlan,
+  plan: JudgedOutcome,
   basis: JudgementBasis,
 ): readonly CheckCode[] => {
   if (row.mapping) {
@@ -271,5 +352,17 @@ const checksOf = (
   return checksOfCopy(row, plan, basis);
 };
 
-export { checksOf, judgeableKitPlan, judgeableLivePlan };
-export type { JudgedPlan, JudgementBasis };
+const checksOf = (
+  row: RowSeed,
+  plan: JudgedOutcome,
+  basis: JudgementBasis,
+): readonly CheckCode[] => {
+  const codes = checksOfKind(row, plan, basis);
+  if (plan.writesAtAnotherTime(row, basis.index)) {
+    return [...codes, "wrong_time"];
+  }
+  return codes;
+};
+
+export { checksOf, judgePlan, judgeableKitPlan, judgeableLivePlan };
+export type { JudgedOutcome, JudgedPlan, JudgementBasis };

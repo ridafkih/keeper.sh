@@ -21,7 +21,7 @@ const priorityOf = (verdict: RowVerdict): Priority => {
   if (codes.length > 0) {
     return "otherCheck";
   }
-  if (verdict.label !== "same") {
+  if (verdict.label !== "same" || verdict.seed.facts.has("copy_shared")) {
     return "differs";
   }
   if (verdict.liveAction !== "none" || verdict.kitAction !== "none") {

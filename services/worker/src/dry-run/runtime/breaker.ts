@@ -1,3 +1,4 @@
+import type { DryRunClock } from "./clock";
 import type { DryRunLimits } from "./limits";
 
 type TripReason = "consecutive_failures" | "long_slice" | "repeated_long_slices";
@@ -8,9 +9,13 @@ interface Breaker {
   readonly noteSuccess: () => void;
 }
 
-const createBreaker = (limits: DryRunLimits, trip: (reason: TripReason) => void): Breaker => {
+const createBreaker = (
+  limits: DryRunLimits,
+  clock: Pick<DryRunClock, "elapsedMs">,
+  trip: (reason: TripReason) => void,
+): Breaker => {
   let consecutiveFailures = 0;
-  let longSlices = 0;
+  let recentLongSlices: number[] = [];
 
   return {
     noteFailure: () => {
@@ -27,8 +32,12 @@ const createBreaker = (limits: DryRunLimits, trip: (reason: TripReason) => void)
       if (sliceMs <= limits.longSliceMs) {
         return;
       }
-      longSlices += 1;
-      if (longSlices > limits.longSlicesAllowed) {
+      const now = clock.elapsedMs();
+      recentLongSlices = [
+        ...recentLongSlices.filter((at) => now - at < limits.longSliceWindowMs),
+        now,
+      ];
+      if (recentLongSlices.length > limits.longSlicesAllowed) {
         trip("repeated_long_slices");
       }
     },

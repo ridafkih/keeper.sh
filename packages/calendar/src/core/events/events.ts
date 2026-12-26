@@ -30,13 +30,16 @@ interface DestinationEventReadDiagnostics {
   candidateEventStateCount: number;
   emptyTimeRangeCount: number;
   excludedBySyncPolicyCount: number;
+  excludedBySyncPolicyEventStateIds?: string[];
   invertedTimeRangeCount: number;
   materializedEventCount: number;
   missingSourceEventUidCount: number;
+  missingSourceEventUidEventStateIds?: string[];
   outsideReconciliationWindowCount: number;
   overBudgetSourceEventStateIds: string[];
   overBudgetSourceEventUids: string[];
   syncableEventCount: number;
+  withheldOverrideEventStateIds?: string[];
 }
 
 interface DestinationEventReadResult {
@@ -516,13 +519,13 @@ const getEventsForCalendarsWithDiagnostics = async (
 
   const syncableEvents: SyncableEvent[] = [];
   const excludedOverrides: Pick<SyncableEvent, "calendarId" | "recurrenceId" | "sourceEventUid">[] = [];
-  let excludedBySyncPolicyCount = 0;
-  let missingSourceEventUidCount = 0;
+  const excludedBySyncPolicyEventStateIds: string[] = [];
+  const missingSourceEventUidEventStateIds: string[] = [];
   let outsideReconciliationWindowCount = 0;
 
   for (const result of results) {
     if (result.sourceEventUid === null) {
-      missingSourceEventUidCount += 1;
+      missingSourceEventUidEventStateIds.push(result.id);
       continue;
     }
     const rulePath = rulePaths.get(result.calendarId) ?? DIRECT_SOURCE_RULE_PATH;
@@ -534,7 +537,7 @@ const getEventsForCalendarsWithDiagnostics = async (
     const presentation = sourcePresentation
       && presentEventThroughHops(result, sourcePresentation, rulePath.inheritedHops);
     if (!presentation) {
-      excludedBySyncPolicyCount += 1;
+      excludedBySyncPolicyEventStateIds.push(result.id);
       if (result.recurrenceId) {
         excludedOverrides.push({
           calendarId: result.calendarId,
@@ -591,10 +594,14 @@ const getEventsForCalendarsWithDiagnostics = async (
    */
   const overBudgetSourceEventStateIds: string[] = [];
   const overBudgetSourceEventUids: string[] = [];
+  const withheldOverrideEventStateIds: string[] = [];
   const events = materializeRecurrenceEvents(syncableEvents, {
     end: syncWindow.timeMax,
     start: syncWindow.timeMin,
   }, {
+    onOverrideWithheld: (override) => {
+      withheldOverrideEventStateIds.push(override.eventStateId ?? override.id);
+    },
     onSeriesOverBudget: (error) => {
       overBudgetSourceEventUids.push(error.sourceEventUid);
       overBudgetSourceEventStateIds.push(error.eventStateId ?? error.eventId);
@@ -609,14 +616,17 @@ const getEventsForCalendarsWithDiagnostics = async (
     diagnostics: {
       candidateEventStateCount: results.length,
       emptyTimeRangeCount,
-      excludedBySyncPolicyCount,
+      excludedBySyncPolicyCount: excludedBySyncPolicyEventStateIds.length,
+      excludedBySyncPolicyEventStateIds,
       invertedTimeRangeCount,
       materializedEventCount: events.length,
-      missingSourceEventUidCount,
+      missingSourceEventUidCount: missingSourceEventUidEventStateIds.length,
+      missingSourceEventUidEventStateIds,
       outsideReconciliationWindowCount,
       overBudgetSourceEventStateIds,
       overBudgetSourceEventUids,
       syncableEventCount: syncableEvents.length,
+      withheldOverrideEventStateIds,
     },
     events,
   };

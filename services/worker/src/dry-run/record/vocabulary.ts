@@ -17,6 +17,9 @@ const liveReasons = [
 ] as const;
 type LiveReason = (typeof liveReasons)[number];
 
+const contentFields = ["title", "description", "location", "all_day"] as const;
+type ContentField = (typeof contentFields)[number];
+
 const liveStepNames = ["update", "delete", "add", "flush", "undo"] as const;
 type LiveStepName = (typeof liveStepNames)[number];
 type LiveStep = readonly [
@@ -57,6 +60,7 @@ const checkCodes = [
   "missed_edit",
   "pointless_write",
   "duplicate_copy",
+  "wrong_time",
 ] as const;
 type CheckCode = (typeof checkCodes)[number];
 
@@ -69,13 +73,14 @@ const labels = [
   "lost_edit",
   "live_bookkeeping",
   "different_pairing",
+  "different_time",
   "live_only",
   "kit_only",
   "different_action",
 ] as const;
 type Label = (typeof labels)[number];
 
-const undecidableCauses = ["kit_refused", "kit_failed"] as const;
+const undecidableCauses = ["kit_refused", "kit_failed", "not_mapped"] as const;
 type UndecidableCause = (typeof undecidableCauses)[number];
 
 const setAsideCauses = [
@@ -87,6 +92,7 @@ const setAsideCauses = [
 
 export {
   checkCodes,
+  contentFields,
   kitActions,
   labels,
   liveActions,
@@ -98,6 +104,7 @@ export {
 };
 export type {
   CheckCode,
+  ContentField,
   KitAction,
   Label,
   LiveAction,

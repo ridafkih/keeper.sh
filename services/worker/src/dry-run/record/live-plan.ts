@@ -14,11 +14,12 @@ import {
 import type { DryRunWork, RowKey, RowSeed } from "../contract";
 import { visitPaced } from "./pace";
 import type { RowIndex } from "./row-index";
-import type { LiveAction, LiveReason } from "./vocabulary";
+import type { ContentField, LiveAction, LiveReason } from "./vocabulary";
 
 interface LiveRowPlan {
   readonly action: LiveAction;
   readonly reasons: readonly LiveReason[];
+  readonly contentFields: readonly ContentField[];
   readonly pairedEventId: string | null;
   readonly operation: SyncOperation | null;
 }
@@ -57,6 +58,13 @@ const reasonByCount = {
   remoteTimeChanged: "copy_time",
 } as const satisfies Partial<Record<keyof StaleReasonCounts, LiveReason>>;
 
+const contentFieldByCount = {
+  remoteContentAllDayChanged: "all_day",
+  remoteContentDescriptionChanged: "description",
+  remoteContentLocationChanged: "location",
+  remoteContentSummaryChanged: "title",
+} as const satisfies Partial<Record<keyof StaleReasonCounts, ContentField>>;
+
 const noCounts = (): ComparedCounts => ({
   localHashChanged: 0,
   occurrenceReassigned: 0,
@@ -88,6 +96,14 @@ const reasonsOfCounts = (counts: StaleReasonCounts): readonly LiveReason[] =>
   comparedCounts.flatMap((field): readonly LiveReason[] => {
     if (field in reasonByCount && counts[field] > 0) {
       return [reasonByCount[field as keyof typeof reasonByCount]];
+    }
+    return [];
+  });
+
+const contentFieldsOfCounts = (counts: StaleReasonCounts): readonly ContentField[] =>
+  comparedCounts.flatMap((field): readonly ContentField[] => {
+    if (field in contentFieldByCount && counts[field] > 0) {
+      return [contentFieldByCount[field as keyof typeof contentFieldByCount]];
     }
     return [];
   });
@@ -168,7 +184,13 @@ const planLiveRows = function* planLiveRows(
     if (reidentified) {
       reasons.push("reidentified");
     }
-    const claimed = claim(row, { action: "write", operation, pairedEventId: event.id, reasons });
+    const claimed = claim(row, {
+      action: "write",
+      contentFields: contentFieldsOfCounts(staleCounts),
+      operation,
+      pairedEventId: event.id,
+      reasons,
+    });
     if (claimed && reidentified) {
       pairedEvents.set(event.id, "reidentified");
     }
@@ -191,6 +213,7 @@ const planLiveRows = function* planLiveRows(
     }
     claim(row, {
       action: "delete",
+      contentFields: [],
       operation,
       pairedEventId: null,
       reasons: [removalReasonOf(row, decision)],
@@ -204,6 +227,7 @@ const planLiveRows = function* planLiveRows(
         createsByEvent.set(event.id, (createsByEvent.get(event.id) ?? 0) + 1);
         claim(index.eventRow(event.id), {
           action: "create",
+          contentFields: [],
           operation,
           pairedEventId: event.id,
           reasons: [],
@@ -228,6 +252,7 @@ const planLiveRows = function* planLiveRows(
     }
     const claimed = claim(row, {
       action: "bookkeeping",
+      contentFields: [],
       operation: null,
       pairedEventId: update.syncEventId,
       reasons: learnedReasonsOf(row.mapping, update),

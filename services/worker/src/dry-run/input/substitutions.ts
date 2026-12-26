@@ -1,4 +1,5 @@
 import type { MappedEvents } from "./events";
+import type { ReadRun } from "./read-run";
 import type { RunScope } from "./run-scope";
 
 const standingSubstitutions = [
@@ -18,12 +19,17 @@ const whenTrue = (condition: boolean, substitution: string): readonly string[] =
   return [substitution];
 };
 
-const substitutionsOf = (scope: RunScope, events: MappedEvents): readonly string[] => {
+const substitutionsOf = (
+  scope: RunScope,
+  run: ReadRun,
+  events: MappedEvents,
+): readonly string[] => {
   const verified = scope.context.sources.filter((source) => source.window);
   return [
     ...standingSubstitutions,
     ...whenTrue(events.foldedAvailabilityCount > 0, "availability_folded_to_destination"),
     ...whenTrue(events.declinedByGoogleCount > 0, "working_elsewhere_planned_for_google"),
+    ...whenTrue(run.ledger.hasDuplicateMappings(), "duplicate_mappings_would_refuse_destination"),
     ...whenTrue(
       verified.some((source) => source.recordedAt && source.recordedAt > scope.asOf),
       "coverage_recorded_at_clamped",

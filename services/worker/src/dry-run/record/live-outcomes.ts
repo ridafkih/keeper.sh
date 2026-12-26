@@ -3,18 +3,41 @@ import type { DryRunWork, RowKey, RowSeed, RunCapture } from "../contract";
 import type { LivePlan, LiveRowPlan } from "./live-plan";
 import { visitPaced } from "./pace";
 import { appendTo } from "./row-index";
-import { reasonToken } from "./safe-values";
+import { errorClassToken, providerReasonToken } from "./safe-values";
 import type { LiveEndState, LiveStep, LiveStepName } from "./vocabulary";
 
 interface LiveRowOutcome {
   readonly steps: readonly LiveStep[];
+  readonly omittedSteps: number;
   readonly endState: LiveEndState;
 }
 
 interface Progress {
   readonly steps: LiveStep[];
+  readonly lastResults: Map<LiveStepName, boolean>;
+  omittedSteps: number;
   uncertain: boolean;
 }
+
+type LastResults = ReadonlyMap<LiveStepName, boolean>;
+
+const MAX_LOGGED_STEPS = 24;
+
+const startProgress = (): Progress => ({
+  lastResults: new Map(),
+  omittedSteps: 0,
+  steps: [],
+  uncertain: false,
+});
+
+const noteStep = (progress: Progress, step: LiveStep): void => {
+  progress.lastResults.set(step[0], step[1]);
+  if (progress.steps.length === MAX_LOGGED_STEPS) {
+    progress.steps.pop();
+    progress.omittedSteps += 1;
+  }
+  progress.steps.push(step);
+};
 
 interface Claims {
   readonly byUpdate: Map<string, RowKey[]>;
@@ -56,6 +79,16 @@ const claimsOf = function* claimsOf(plan: LivePlan): DryRunWork<Claims> {
   return claims;
 };
 
+const reasonOfResult = ({ errorType, reason }: ProviderResult): string | null => {
+  if (reason) {
+    return providerReasonToken(reason);
+  }
+  if (errorType) {
+    return errorClassToken(errorType);
+  }
+  return null;
+};
+
 const stepOfResult = (step: LiveStepName, result: ProviderResult | undefined): LiveStep => {
   if (!result) {
     return [step, false, null, "no_result"];
@@ -63,8 +96,7 @@ const stepOfResult = (step: LiveStepName, result: ProviderResult | undefined): L
   if (step === "add" && result.success && !("remoteId" in result && result.remoteId)) {
     return [step, true, result.statusCode ?? null, "no_copy_id"];
   }
-  const reason = result.reason ?? result.errorType ?? null;
-  return [step, result.success, result.statusCode ?? null, reason && reasonToken(reason)];
+  return [step, result.success, result.statusCode ?? null, reasonOfResult(result)];
 };
 
 const stepNameOf = (write: ObservedProviderWrite): LiveStepName => {
@@ -136,53 +168,53 @@ const wasRecorded = (row: RowSeed, recorded: RecordedChanges): boolean => {
   return row.event !== null && recorded.insertedEventIds.has(row.event.id);
 };
 
-const lastResultOf = (steps: readonly LiveStep[], name: LiveStepName): boolean | null =>
-  steps.findLast(([step]) => step === name)?.[1] ?? null;
-
 const endOfAddedCopy = (
-  steps: readonly LiveStep[],
+  results: LastResults,
   withoutTheNewCopy: LiveEndState,
 ): LiveEndState => {
-  if (lastResultOf(steps, "flush")) {
+  if (results.get("flush")) {
     return "done";
   }
-  if (lastResultOf(steps, "undo")) {
+  if (results.get("undo")) {
     return withoutTheNewCopy;
   }
   return "duplicate_possible";
 };
 
-const endOfCreate = (steps: readonly LiveStep[]): LiveEndState => {
-  if (!lastResultOf(steps, "add")) {
+const endOfCreate = (results: LastResults): LiveEndState => {
+  if (!results.get("add")) {
     return "unchanged";
   }
-  return endOfAddedCopy(steps, "unchanged");
-};
-
-const endOfWrite = (steps: readonly LiveStep[]): LiveEndState => {
-  if (lastResultOf(steps, "update")) {
-    if (lastResultOf(steps, "flush")) {
-      return "done";
-    }
-    return "unknown";
-  }
-  if (!lastResultOf(steps, "delete")) {
-    return "old_copy_kept";
-  }
-  if (!lastResultOf(steps, "add")) {
-    return "no_copy";
-  }
-  return endOfAddedCopy(steps, "no_copy");
+  return endOfAddedCopy(results, "unchanged");
 };
 
 const copyWasAlreadyGone = (row: RowSeed): boolean =>
   row.facts.has("copy_covered") && !row.facts.has("copy_present");
 
-const endOfDelete = (row: RowSeed, steps: readonly LiveStep[]): LiveEndState => {
-  if (!lastResultOf(steps, "delete")) {
+const endOfWrite = (row: RowSeed, results: LastResults): LiveEndState => {
+  if (results.get("update")) {
+    if (results.get("flush")) {
+      return "done";
+    }
+    return "unknown";
+  }
+  if (!results.get("delete") && !copyWasAlreadyGone(row)) {
     return "old_copy_kept";
   }
-  if (row.mapping && !lastResultOf(steps, "flush")) {
+  if (!results.get("add")) {
+    return "no_copy";
+  }
+  return endOfAddedCopy(results, "no_copy");
+};
+
+const endOfDelete = (row: RowSeed, results: LastResults): LiveEndState => {
+  if (!results.get("delete")) {
+    if (row.mapping && copyWasAlreadyGone(row)) {
+      return "already_gone";
+    }
+    return "old_copy_kept";
+  }
+  if (row.mapping && !results.get("flush")) {
     return "unknown";
   }
   if (row.mapping && copyWasAlreadyGone(row)) {
@@ -191,8 +223,8 @@ const endOfDelete = (row: RowSeed, steps: readonly LiveStep[]): LiveEndState => 
   return "done";
 };
 
-const endOfBookkeeping = (steps: readonly LiveStep[]): LiveEndState => {
-  if (lastResultOf(steps, "flush")) {
+const endOfBookkeeping = (results: LastResults): LiveEndState => {
+  if (results.get("flush")) {
     return "done";
   }
   return "not_attempted";
@@ -210,19 +242,29 @@ const endStateOf = (
     return "unchanged";
   }
   if (plan.action === "bookkeeping") {
-    return endOfBookkeeping(progress.steps);
+    return endOfBookkeeping(progress.lastResults);
   }
   if (progress.steps.length === 0) {
     return "not_attempted";
   }
   if (plan.action === "create") {
-    return endOfCreate(progress.steps);
+    return endOfCreate(progress.lastResults);
   }
   if (plan.action === "write") {
-    return endOfWrite(progress.steps);
+    return endOfWrite(row, progress.lastResults);
   }
-  return endOfDelete(row, progress.steps);
+  return endOfDelete(row, progress.lastResults);
 };
+
+const outcomeOf = (
+  row: RowSeed,
+  plan: LiveRowPlan | null,
+  progress: Progress,
+): LiveRowOutcome => ({
+  endState: endStateOf(row, plan, progress),
+  omittedSteps: progress.omittedSteps,
+  steps: progress.steps,
+});
 
 const createdNothingTraceable = (write: ObservedProviderWrite, position: number): boolean => {
   if (write.kind !== "push" || write.outcome.kind !== "settled") {
@@ -243,7 +285,7 @@ const followLiveSteps = function* followLiveSteps(
     if (known) {
       return known;
     }
-    const started: Progress = { steps: [], uncertain: false };
+    const started = startProgress();
     progressByRow.set(key, started);
     return started;
   };
@@ -256,11 +298,11 @@ const followLiveSteps = function* followLiveSteps(
       for (const key of keys) {
         const progress = progressOf(key);
         if (outcome.kind === "rejected") {
-          progress.steps.push([name, false, null, reasonToken(outcome.errorName)]);
+          noteStep(progress, [name, false, null, errorClassToken(outcome.errorName)]);
           progress.uncertain ||= write.phase === "operation";
           continue;
         }
-        progress.steps.push(stepOfResult(name, outcome.results[position]));
+        noteStep(progress, stepOfResult(name, outcome.results[position]));
         if (keys.length > 1 || createdNothingTraceable(write, position)) {
           progress.uncertain = true;
         }
@@ -273,15 +315,17 @@ const followLiveSteps = function* followLiveSteps(
   yield;
   return (row) => {
     const planned = plan.rows.get(row.key) ?? null;
-    const progress = progressByRow.get(row.key) ?? { steps: [], uncertain: false };
+    const progress = progressByRow.get(row.key) ?? startProgress();
     if (!planned || !wasRecorded(row, recorded)) {
-      return { endState: endStateOf(row, planned, progress), steps: progress.steps };
+      return outcomeOf(row, planned, progress);
     }
     const flushed: Progress = {
-      steps: [...progress.steps, ["flush", true, null, null]],
-      uncertain: progress.uncertain,
+      ...progress,
+      lastResults: new Map(progress.lastResults),
+      steps: [...progress.steps],
     };
-    return { endState: endStateOf(row, planned, flushed), steps: flushed.steps };
+    noteStep(flushed, ["flush", true, null, null]);
+    return outcomeOf(row, planned, flushed);
   };
 };
 

@@ -4,15 +4,19 @@ import type {
   KitRun,
   MappedRun,
   PhaseTimings,
+  RowSeed,
   RunCapture,
   RunRecord,
   RunStatus,
+  SetAsideReason,
 } from "../contract";
 import { digestPlans } from "./digests";
 import { encodeRow } from "./encode-row";
 import type { KitPlan } from "./kit-plan";
 import { planKitRows } from "./kit-plan";
+import { listLiveOnlyRows } from "./live-only-rows";
 import { followLiveSteps } from "./live-outcomes";
+import type { LivePlan } from "./live-plan";
 import { planLiveRows } from "./live-plan";
 import { visitPaced } from "./pace";
 import { composeParts } from "./parts";
@@ -21,15 +25,24 @@ import { indexRows } from "./row-index";
 import { selectRows } from "./row-selection";
 import type { RowVerdict } from "./row-verdict";
 import { undecidableCauseOf, verdictOf } from "./row-verdict";
-import type { JudgedPlan } from "./safety-checks";
-import { judgeableKitPlan, judgeableLivePlan } from "./safety-checks";
-import type { StatusCapture } from "./summary";
-import { composeStatusSummary, composeSummary } from "./summary";
+import type { JudgedOutcome, JudgementBasis } from "./safety-checks";
+import { judgePlan, judgeableKitPlan, judgeableLivePlan } from "./safety-checks";
+import type { StatusCapture, UncomparedOutcome } from "./summary";
+import { composeStatusSummary, composeSummary, uncomparedOutcomeOf } from "./summary";
 
 interface RunRecordRequest {
   readonly capture: RunCapture;
   readonly mapped: MappedRun;
   readonly kit: KitRun;
+  readonly fingerprinter: Fingerprinter;
+  readonly timings: PhaseTimings;
+  readonly asOf: Date;
+}
+
+interface LiveOnlyRecordRequest {
+  readonly capture: RunCapture;
+  readonly status: Exclude<RunStatus, "compared">;
+  readonly detail: string | null;
   readonly fingerprinter: Fingerprinter;
   readonly timings: PhaseTimings;
   readonly asOf: Date;
@@ -60,50 +73,83 @@ const composeUndecidedRecord = (capture: RunCapture): RunRecord => {
   return composeStatusRecord({ capture, detail, status: "live_read_failed" });
 };
 
+interface RecordedRun {
+  readonly asOf: Date;
+  readonly capture: RunCapture;
+  readonly fingerprinter: Fingerprinter;
+  readonly foreignRemoteCount: number;
+  readonly planning: { readonly kit: KitRun; readonly mapped: MappedRun } | null;
+  readonly rows: readonly RowSeed[];
+  readonly substitutions: readonly string[];
+  readonly timings: PhaseTimings;
+  readonly uncompared: UncomparedOutcome | null;
+}
+
 const planKit = function* planKit(
-  { kit, mapped }: RunRecordRequest,
+  { planning }: RecordedRun,
   index: RowIndex,
 ): DryRunWork<KitPlan | null> {
-  if (kit.kind !== "planned") {
+  if (planning?.kit.kind !== "planned") {
     return null;
   }
-  return yield* planKitRows(kit.catalog, mapped, index);
+  return yield* planKitRows(planning.kit.catalog, planning.mapped, index);
 };
 
-const judgedKitPlanOf = (kitPlan: KitPlan | null): JudgedPlan | null => {
+const judgeKit = function* judgeKit(
+  rows: readonly RowSeed[],
+  kitPlan: KitPlan | null,
+  basis: JudgementBasis,
+): DryRunWork<JudgedOutcome | null> {
   if (!kitPlan) {
     return null;
   }
-  return judgeableKitPlan(kitPlan);
+  return yield* judgePlan(rows, judgeableKitPlan(kitPlan), basis);
 };
 
-const composeRunRecord = function* composeRunRecord(
-  request: RunRecordRequest,
-): DryRunWork<RunRecord> {
-  const { asOf, capture, fingerprinter, kit, mapped, timings } = request;
+const judgeLive = function* judgeLive(
+  { planning, rows }: RecordedRun,
+  livePlan: LivePlan,
+  basis: JudgementBasis,
+): DryRunWork<JudgedOutcome | null> {
+  if (!planning) {
+    return null;
+  }
+  return yield* judgePlan(rows, judgeableLivePlan(livePlan), basis);
+};
+
+const recordRows = function* recordRows(run: RecordedRun): DryRunWork<RunRecord> {
+  const { capture, fingerprinter, planning, rows } = run;
   const { context, decision } = capture;
   if (!context || !decision) {
     return composeUndecidedRecord(capture);
   }
-
-  const index = yield* indexRows(mapped.rows);
+  const index = yield* indexRows(rows);
   const livePlan = yield* planLiveRows(decision, index);
   const outcomeOf = yield* followLiveSteps(capture, livePlan);
-  const kitPlan = yield* planKit(request, index);
+  const kitPlan = yield* planKit(run, index);
+  const basis = { index, readWholeWindow: !decision.scope.authoritativeMappingIds };
 
   const verdictContext = {
-    basis: { index, readWholeWindow: !decision.scope.authoritativeMappingIds },
+    basis,
     index,
-    kitJudged: judgedKitPlanOf(kitPlan),
+    kitJudged: yield* judgeKit(rows, kitPlan, basis),
     kitPlan,
-    liveJudged: judgeableLivePlan(livePlan),
+    liveJudged: yield* judgeLive(run, livePlan, basis),
     livePlan,
     outcomeOf,
-    undecidable: undecidableCauseOf(kit),
+    undecidable: undecidableCauseOf(planning?.kit ?? null),
   };
   const verdicts: RowVerdict[] = [];
-  yield* visitPaced(mapped.rows, (row) => {
+  const setAside: SetAsideReason[] = [];
+  let coveredMappings = 0;
+  yield* visitPaced(rows, (row) => {
     verdicts.push(verdictOf(row, verdictContext));
+    if (row.setAside !== null) {
+      setAside.push(row.setAside);
+    }
+    if (row.mapping && row.facts.has("copy_covered")) {
+      coveredMappings += 1;
+    }
   });
 
   const selection = yield* selectRows(verdicts);
@@ -112,29 +158,70 @@ const composeRunRecord = function* composeRunRecord(
     encodedRows.push(encodeRow(verdict, index, fingerprinter));
   });
   const parts = yield* composeParts(capture, encodedRows);
-  const digests = yield* digestPlans(verdicts, fingerprinter);
+  const digests = yield* digestPlans(verdicts, index, fingerprinter);
 
   return {
     parts,
     summary: composeSummary({
-      asOf,
+      asOf: run.asOf,
       capture,
       context,
       decision,
       digests,
       fingerprinter,
-      kit,
+      foreignRemoteCount: run.foreignRemoteCount,
+      kit: planning?.kit ?? null,
       kitPlan,
       livePlan,
-      mapped,
       partCount: parts.length,
+      rowFacts: { coveredMappings, setAside },
       selection,
-      timings,
+      substitutions: run.substitutions,
+      timings: run.timings,
+      uncompared: run.uncompared,
       verdicts,
     }),
   };
 };
 
-export { composeRunRecord, composeStatusRecord };
+const composeRunRecord = function* composeRunRecord(
+  request: RunRecordRequest,
+): DryRunWork<RunRecord> {
+  const { asOf, capture, fingerprinter, kit, mapped, timings } = request;
+  return yield* recordRows({
+    asOf,
+    capture,
+    fingerprinter,
+    foreignRemoteCount: mapped.foreignRemoteCount,
+    planning: { kit, mapped },
+    rows: mapped.rows,
+    substitutions: mapped.substitutions,
+    timings,
+    uncompared: uncomparedOutcomeOf(kit),
+  });
+};
+
+const composeLiveOnlyRecord = function* composeLiveOnlyRecord(
+  request: LiveOnlyRecordRequest,
+): DryRunWork<RunRecord> {
+  const { asOf, capture, detail, fingerprinter, status, timings } = request;
+  if (!capture.decision) {
+    return composeStatusRecord({ capture, detail, status });
+  }
+  const { foreignRemoteCount, rows } = yield* listLiveOnlyRows(capture.decision);
+  return yield* recordRows({
+    asOf,
+    capture,
+    fingerprinter,
+    foreignRemoteCount,
+    planning: null,
+    rows,
+    substitutions: [],
+    timings,
+    uncompared: { detail, status },
+  });
+};
+
+export { composeLiveOnlyRecord, composeRunRecord, composeStatusRecord };
 export { createFingerprinter } from "./fingerprinter";
-export type { RunRecordRequest, StatusRecordRequest };
+export type { LiveOnlyRecordRequest, RunRecordRequest, StatusRecordRequest };

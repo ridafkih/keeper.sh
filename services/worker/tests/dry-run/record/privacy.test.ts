@@ -100,6 +100,17 @@ const secretRun = async (): Promise<RunCapture> => {
   };
 };
 
+const refusedWith = async (changes: Partial<PushResult>, id = uuidOf("event", 1)) => {
+  const capture = await captureLiveRun({
+    events: [{ ...eventOf(1), id }],
+    provider: {
+      pushEvents: (events) =>
+        Promise.resolve(events.map((): PushResult => ({ statusCode: 400, success: false, ...changes }))),
+    },
+  });
+  return { rows: rowsOf(recordOf(capture)) };
+};
+
 describe("what a record may contain", () => {
   it("never holds event text, addresses, links, uids, tokens or provider errors", async () => {
     const record = recordOf(await secretRun());
@@ -125,6 +136,22 @@ describe("what a record may contain", () => {
       "user.id": "unlisted",
     });
     expect(record.summary["dry_run.live.added"]).toBeUndefined();
+  });
+
+  it.each([
+    ["an element a calendar server made up", "ProjectNightingaleMerger", "unlisted"],
+    ["a CalDAV precondition", "no-uid-conflict", "no-uid-conflict"],
+    ["a Google reason", "quotaExceeded", "quotaExceeded"],
+  ])("treats %s as provider text unless it is a known reason", async (_name, reason, logged) => {
+    const { rows } = await refusedWith({ reason });
+    expect(rows[0]?.ls).toEqual([["add", false, 400, logged]]);
+  });
+
+  it("hashes an occurrence id, which is an unkeyed hash of the source uid", async () => {
+    const occurrenceId = `recurrence-${"5f".repeat(32)}`;
+    const { rows } = await refusedWith({}, occurrenceId);
+    expect(rows[0]?.ev).toMatch(/^[0-9a-f]{32}$/u);
+    expect(JSON.stringify(rows)).not.toContain("5f5f5f5f");
   });
 
   it.each([

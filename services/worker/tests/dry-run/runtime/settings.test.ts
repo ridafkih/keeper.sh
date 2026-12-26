@@ -57,6 +57,35 @@ describe("dry run settings", () => {
     expect(dryRun.begin({ calendarId: "calendar-1", jobId: "job-1", userId: "user-1" })).toBeNull();
   });
 
+  it.each([
+    ["encryption_key_missing", { ENCRYPTION_KEY: "" }],
+    ["enabled_value_unreadable", { SYNC_DRY_RUN_ENABLED: "TRUE" }],
+    ["nothing_sampled", { SYNC_DRY_RUN_SAMPLE_RATE: "" }],
+    ["sample_rate_unreadable", { SYNC_DRY_RUN_SAMPLE_RATE: "5%" }],
+    ["max_rows_unreadable", { SYNC_DRY_RUN_MAX_ROWS: "10k" }],
+  ])("says %s once instead of staying silent", async (reason, changes) => {
+    const lines: unknown[] = [];
+    const dryRun = createDryRun({ ...ON, ...changes }, (fields) => lines.push(fields));
+    await dryRun.start({ get: () => Promise.resolve(null) });
+    expect(lines).toEqual([{
+      "dry_run.reason": reason,
+      "dry_run.schema": 1,
+      "dry_run.state": "off",
+      "operation.name": "sync-dry-run.state",
+      "operation.type": "internal",
+    }]);
+  });
+
+  it.each([{}, { SYNC_DRY_RUN_ENABLED: "" }, { SYNC_DRY_RUN_ENABLED: "false" }])(
+    "says nothing when nobody asked for it: %j",
+    async (environment) => {
+      const lines: unknown[] = [];
+      await createDryRun(environment, (fields) => lines.push(fields))
+        .start({ get: () => Promise.resolve(null) });
+      expect(lines).toEqual([]);
+    },
+  );
+
   it("can lower the row limit but not raise it", () => {
     expect(readDryRunSettings(ON)?.maxRows).toBe(5000);
     expect(readDryRunSettings({ ...ON, SYNC_DRY_RUN_MAX_ROWS: "200" })?.maxRows).toBe(200);

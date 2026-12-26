@@ -9,10 +9,10 @@ import type {
   KitRun,
   LogFields,
   LogValue,
-  MappedRun,
   PhaseTimings,
   RunCapture,
   RunStatus,
+  SetAsideReason,
 } from "../contract";
 import type { PlanDigests } from "./digests";
 import type { KitCatalog, KitPlan } from "./kit-plan";
@@ -23,18 +23,20 @@ import type { RowVerdict } from "./row-verdict";
 import {
   encodedBytes,
   epochSeconds,
+  errorClassToken,
   isoInstant,
   joinKey,
   presentFields,
   reasonToken,
   recordId,
 } from "./safe-values";
-import { checkCodes, labels } from "./vocabulary";
+import { checkCodes, labels, setAsideCauses } from "./vocabulary";
 
 const MAX_LOGGED_SOURCES = 100;
 const MAX_SOURCE_BYTES = 6 * 1024;
 const MAX_LOGGED_OVER_BUDGET_IDS = 50;
 const MAX_LOGGED_TOKENS = 50;
+const FOREIGN_REPORTING_PROVIDER = "outlook";
 const SECONDS_PER_DAY = 86_400;
 const OAUTH_STALE_SECONDS = 14 * SECONDS_PER_DAY;
 const POLLED_STALE_SECONDS = 2 * SECONDS_PER_DAY;
@@ -45,12 +47,25 @@ type StatusCapture = Pick<
   "runId" | "jobId" | "calendarId" | "userId" | "skipReason"
 >;
 
+interface UncomparedOutcome {
+  readonly detail: string | null;
+  readonly status: Exclude<RunStatus, "compared">;
+}
+
+interface RowFactTotals {
+  readonly coveredMappings: number;
+  readonly setAside: readonly SetAsideReason[];
+}
+
 interface SummaryRequest {
+  readonly rowFacts: RowFactTotals;
   readonly capture: RunCapture;
   readonly context: DestinationReadContext;
   readonly decision: SyncRunDecision;
-  readonly mapped: MappedRun;
-  readonly kit: KitRun;
+  readonly foreignRemoteCount: number;
+  readonly substitutions: readonly string[];
+  readonly kit: KitRun | null;
+  readonly uncompared: UncomparedOutcome | null;
   readonly kitPlan: KitPlan | null;
   readonly livePlan: LivePlan;
   readonly verdicts: readonly RowVerdict[];
@@ -73,6 +88,19 @@ const liveFieldBySyncEventKey = {
   flushed: "flushed",
 } as const;
 
+const errorNamingStatuses: ReadonlySet<RunStatus> = new Set([
+  "kit_failed",
+  "live_read_failed",
+  "recorder_failed",
+]);
+
+const detailToken = (status: RunStatus, detail: string): string => {
+  if (errorNamingStatuses.has(status) && detail !== "not_written") {
+    return errorClassToken(detail);
+  }
+  return reasonToken(detail);
+};
+
 const identityFields = (
   capture: StatusCapture,
   status: RunStatus,
@@ -81,7 +109,7 @@ const identityFields = (
   "calendar.id": joinKey(capture.calendarId),
   "dry_run.schema": RECORD_SCHEMA,
   "dry_run.status": status,
-  "dry_run.status_detail": detail && reasonToken(detail),
+  "dry_run.status_detail": detail && detailToken(status, detail),
   "job.id": joinKey(capture.jobId),
   "operation.name": "sync-dry-run.summary",
   "operation.type": "internal",
@@ -90,8 +118,14 @@ const identityFields = (
 });
 
 const contextFields = (
-  { capture, context, decision, mapped, asOf }: SummaryRequest,
+  { capture, context, decision, foreignRemoteCount, kit, asOf, rowFacts }: SummaryRequest,
 ): OptionalFields => {
+  const coveredMappingCount = (): number | null => {
+    if (!kit) {
+      return null;
+    }
+    return rowFacts.coveredMappings;
+  };
   const readMode = (): string => {
     if (decision.scope.authoritativeMappingIds) {
       return "targeted";
@@ -103,12 +137,13 @@ const contextFields = (
     "dry_run.aggregate_window.start": isoInstant(context.authoritativeWindow?.timeMin),
     "dry_run.as_of": isoInstant(asOf),
     "dry_run.began_at": isoInstant(capture.beganAt),
-    "dry_run.counts.foreign_remote": mapped.foreignRemoteCount,
+    "dry_run.counts.foreign_remote": foreignRemoteCount,
+    "dry_run.foreign_remote_reported":
+      foreignRemoteCount > 0 || context.destination.provider === FOREIGN_REPORTING_PROVIDER,
     "dry_run.counts.local_events": decision.localEvents.length,
     "dry_run.counts.mappings": decision.existingMappings.length,
     "dry_run.counts.remote_events": decision.remoteEvents.length,
-    "dry_run.covered_mapping_count":
-      decision.scope.authoritativeMappingIds?.size ?? decision.existingMappings.length,
+    "dry_run.covered_mapping_count": coveredMappingCount(),
     "dry_run.read_mode": readMode(),
     "dry_run.released_at": isoInstant(capture.releasedAt),
     "dry_run.requested_window.end": isoInstant(context.requestedWindow.timeMax),
@@ -129,13 +164,14 @@ const leftOutFields = (
   "dry_run.left_out.native_duplicates": suppressedNativeDuplicateCount,
   "dry_run.left_out.outside_window": diagnostics.outsideReconciliationWindowCount,
   "dry_run.left_out.over_budget_series": diagnostics.overBudgetSourceEventStateIds.length,
+  "dry_run.left_out.withheld_overrides": diagnostics.withheldOverrideEventStateIds?.length ?? 0,
   "dry_run.over_budget_event_state_ids": diagnostics.overBudgetSourceEventStateIds
     .slice(0, MAX_LOGGED_OVER_BUDGET_IDS)
     .map((id) => recordId(id, fingerprinter)),
 });
 
-const refusalsBySource = (kit: KitRun): ReadonlyMap<string, string> => {
-  if (kit.kind !== "planned") {
+const refusalsBySource = (kit: KitRun | null): ReadonlyMap<string, string> => {
+  if (kit?.kind !== "planned") {
     return new Map();
   }
   return new Map(
@@ -174,9 +210,13 @@ const encodeSource = (
 const sourceFields = (request: SummaryRequest): OptionalFields => {
   const refusals = refusalsBySource(request.kit);
   const { sources } = request.context;
-  const logged: string[] = [];
+  const isRefused = (source: SourceAuthorityRecord): boolean =>
+    refusals.has(source.sourceCalendarId) || source.window === null;
+  const refused = sources.filter((source) => isRefused(source));
+  const refusedFirst = [...refused, ...sources.filter((source) => !isRefused(source))];
+  const logged = new Map<SourceAuthorityRecord, string>();
   let occupied = 0;
-  for (const source of sources.slice(0, MAX_LOGGED_SOURCES)) {
+  for (const source of refusedFirst.slice(0, MAX_LOGGED_SOURCES)) {
     const encoded = encodeSource(
       source,
       refusals.get(source.sourceCalendarId) ?? null,
@@ -186,11 +226,12 @@ const sourceFields = (request: SummaryRequest): OptionalFields => {
     if (occupied > MAX_SOURCE_BYTES) {
       break;
     }
-    logged.push(encoded);
+    logged.set(source, encoded);
   }
   return {
-    "dry_run.sources": logged,
-    "dry_run.sources_logged": logged.length,
+    "dry_run.sources": sources.flatMap((source) => logged.get(source) ?? []),
+    "dry_run.sources_logged": logged.size,
+    "dry_run.sources_refused": refused.length,
     "dry_run.sources_total": sources.length,
   };
 };
@@ -208,7 +249,7 @@ const observedLiveFields = (finish: DestinationRunFinish | null): OptionalFields
     fields["dry_run.live.outcome"] = reasonToken(outcome);
   }
   if (finish?.errorName) {
-    fields["dry_run.live.error_name"] = reasonToken(finish.errorName);
+    fields["dry_run.live.error_name"] = errorClassToken(finish.errorName);
   }
   return fields;
 };
@@ -272,10 +313,11 @@ const everyVerdictIsReported = (request: SummaryRequest): boolean =>
     === request.livePlan.rows.size;
 
 const comparisonFields = (request: SummaryRequest): OptionalFields => {
-  const { kitPlan, livePlan, verdicts } = request;
+  const { kitPlan, livePlan, rowFacts, verdicts } = request;
   const labelTally = tallyOf("dry_run.labels", labels, verdicts.map(({ label }) => label));
   const fields: Record<string, LogValue> = {
     ...labelTally,
+    ...tallyOf("dry_run.set_aside", setAsideCauses, rowFacts.setAside),
     ...tallyOf("dry_run.checks.live", checkCodes, verdicts.flatMap(({ liveChecks }) => liveChecks)),
     "dry_run.digest.live": request.digests.live,
     "dry_run.live_plan_unaccounted": livePlan.unaccounted,
@@ -318,7 +360,7 @@ const costFields = ({
   "dry_run.rows_total": verdicts.length,
 });
 
-const statusOf = (kit: KitRun): { status: RunStatus; detail: string | null } => {
+const uncomparedOutcomeOf = (kit: KitRun): UncomparedOutcome | null => {
   switch (kit.kind) {
     case "refused": {
       return { detail: kit.reason, status: "kit_refused" };
@@ -327,19 +369,19 @@ const statusOf = (kit: KitRun): { status: RunStatus; detail: string | null } => 
       return { detail: kit.errorName, status: "kit_failed" };
     }
     default: {
-      return { detail: null, status: "compared" };
+      return null;
     }
   }
 };
 
-const kitFields = (kit: KitRun): OptionalFields => {
-  if (kit.kind !== "planned") {
+const kitFields = (kit: KitRun | null): OptionalFields => {
+  if (kit?.kind !== "planned") {
     return {};
   }
   return kitPlanFields(kit.catalog);
 };
 
-const zeroMeansAbsent = /^dry_run\.(?:checks|kit|labels|left_out)\./;
+const zeroMeansAbsent = /^dry_run\.(?:checks|kit|labels|left_out|set_aside)\./;
 
 const withoutZeroTallies = (fields: LogFields): LogFields =>
   Object.fromEntries(
@@ -347,7 +389,8 @@ const withoutZeroTallies = (fields: LogFields): LogFields =>
   );
 
 const composeSummary = (request: SummaryRequest): LogFields => {
-  const { detail, status } = statusOf(request.kit);
+  const detail = request.uncompared?.detail ?? null;
+  const status = request.uncompared?.status ?? "compared";
   return withoutZeroTallies(presentFields({
     ...identityFields(request.capture, status, detail),
     ...contextFields(request),
@@ -360,7 +403,7 @@ const composeSummary = (request: SummaryRequest): LogFields => {
     ...costFields(request),
     "dry_run.parsing_tested": false,
     "dry_run.reads_tested": false,
-    "dry_run.substitutions": request.mapped.substitutions
+    "dry_run.substitutions": request.substitutions
       .slice(0, MAX_LOGGED_TOKENS)
       .map((name) => reasonToken(name)),
     "dry_run.versions_tested": false,
@@ -375,5 +418,5 @@ const composeStatusSummary = (
   detail: string | null,
 ): LogFields => presentFields(identityFields(capture, status, detail ?? capture.skipReason));
 
-export { composeStatusSummary, composeSummary };
-export type { StatusCapture, SummaryRequest };
+export { composeStatusSummary, composeSummary, uncomparedOutcomeOf };
+export type { StatusCapture, SummaryRequest, UncomparedOutcome };

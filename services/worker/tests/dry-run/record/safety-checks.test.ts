@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { RowFact, RowKey, RowSeed } from "../../../src/dry-run/contract";
 import { indexRows } from "../../../src/dry-run/record/row-index";
 import type { JudgedPlan } from "../../../src/dry-run/record/safety-checks";
-import { checksOf } from "../../../src/dry-run/record/safety-checks";
+import { checksOf, judgePlan } from "../../../src/dry-run/record/safety-checks";
 import { checkCodes } from "../../../src/dry-run/record/vocabulary";
 import { copyOf, eventOf, finished, mappingOf, uuidOf } from "./record-fixture";
 
@@ -30,8 +30,10 @@ const mappingRow = (changes: Partial<RowSeed> = {}): RowSeed => ({
   copyObserved: "copy",
   drifted: [],
   event,
+  eventBeyondWindow: null,
   facts: factsWithout(),
   key: `mapping:${mapping.id}`,
+  leftOutBy: null,
   mapping,
   remote: copyOf(mapping),
   setAside: null,
@@ -67,6 +69,7 @@ interface Judgement {
   readonly pairs?: string;
   readonly readWholeWindow?: boolean;
   readonly beside?: readonly RowSeed[];
+  readonly atAnotherTime?: boolean;
 }
 
 const judge = (row: RowSeed, judgement: Judgement): readonly string[] => {
@@ -78,6 +81,7 @@ const judge = (row: RowSeed, judgement: Judgement): readonly string[] => {
   };
   const plan: JudgedPlan = {
     actionOf,
+    covers: () => true,
     createsOf: () => judgement.creates ?? 0,
     pairedEventOf: (key) => {
       if (key === row.key) {
@@ -86,13 +90,34 @@ const judge = (row: RowSeed, judgement: Judgement): readonly string[] => {
       return null;
     },
     pairsEvent: (id) => id === judgement.pairs,
+    writesAtAnotherTime: () => judgement.atAnotherTime ?? false,
   };
-  const index = finished(indexRows([row, ...judgement.beside ?? []]));
-  return checksOf(row, plan, { index, readWholeWindow: judgement.readWholeWindow ?? true });
+  const rows = [row, ...judgement.beside ?? []];
+  const index = finished(indexRows(rows));
+  const basis = { index, readWholeWindow: judgement.readWholeWindow ?? true };
+  return checksOf(row, finished(judgePlan(rows, plan, basis)), basis);
 };
 
 const editedRow = mappingRow({ sourceObserved: "edited" });
 const missingCopyRow = mappingRow({ facts: factsWithout("copy_present", "match_exact"), remote: null });
+
+const movedAwayRow = (...added: RowFact[]): RowSeed => {
+  const moved = { ...mapping, id: uuidOf("mapping", 2), syncEventId: uuidOf("event", 700) };
+  return orphanRow({
+    facts: new Set([...factsWithout("source_present"), ...added]),
+    key: `mapping:${moved.id}`,
+    mapping: {
+      ...moved,
+      endTime: new Date(mapping.endTime.getTime() + 60_000),
+      startTime: new Date(mapping.startTime.getTime() + 60_000),
+    },
+  });
+};
+const sharingRow = mappingRow({
+  facts: new Set([...factsWithout(), "copy_shared"]),
+  key: `mapping:${uuidOf("mapping", 3)}`,
+  mapping: { ...mapping, id: uuidOf("mapping", 3), syncEventId: uuidOf("event", 3) },
+});
 
 const cases: readonly (readonly [string, RowSeed, Judgement, readonly string[]])[] = [
   ["a steady copy left alone", mappingRow(), { action: "none" }, []],
@@ -176,6 +201,36 @@ const cases: readonly (readonly [string, RowSeed, Judgement, readonly string[]])
     orphanRow({ facts: factsWithout("source_present", "source_mapped", "in_source") }),
     { action: "none" },
     ["missed_delete"],
+  ],
+  [
+    "a source edit written at another time",
+    editedRow,
+    { action: "write", atAnotherTime: true, pairs: event.id },
+    ["wrong_time"],
+  ],
+  [
+    "a source edit ignored when no source hash was ever stored",
+    mappingRow({ sourceBaseline: null, sourceObserved: "edited" }),
+    { action: "none" },
+    [],
+  ],
+  [
+    "a new event created while its series keeps a copy without a source",
+    eventRow(),
+    { action: "create", beside: [movedAwayRow()], creates: 1 },
+    ["duplicate_copy"],
+  ],
+  [
+    "a new event created while a withheld series keeps its copy",
+    eventRow(),
+    { action: "create", beside: [movedAwayRow("withheld")], creates: 1 },
+    [],
+  ],
+  [
+    "a shared copy deleted while another mapping keeps it",
+    orphanRow({ facts: new Set([...factsWithout("source_present"), "copy_shared"]) }),
+    { action: "delete", beside: [sharingRow] },
+    ["unsafe_delete"],
   ],
   ["a new event created", eventRow(), { action: "create", creates: 1 }, []],
   ["a new event ignored", eventRow(), { action: "none" }, ["missed_create"]],
