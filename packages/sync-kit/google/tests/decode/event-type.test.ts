@@ -20,7 +20,7 @@ const workingLocationAndOutOfOffice = () => [
 ];
 
 describe("Google's event types are mapped exhaustively, never defaulted", () => {
-  test("GOOG-O27: a workingLocation event is withheld, an outOfOffice event is free", async () => {
+  test("GOOG-O27: a workingLocation event is withheld, an outOfOffice event is mirrored", async () => {
     const harness = createHarness();
     harness.fake.putItems(workingLocationAndOutOfOffice());
 

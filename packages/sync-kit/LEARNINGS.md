@@ -1140,6 +1140,9 @@ widening belongs to the destination packages and never feeds back into the finge
 `tests/canonical/window.test.ts :: ICAL-I25: an event entirely before the window is not a member`;
 `tests/canonical/window.test.ts :: ICAL-I25: an all-day event is judged on its exclusive end date`;
 `tests/canonical/window.test.ts :: ICAL-I25: an event touching only the exclusive window end is not a member`.
+**The edges, as main judges them.** An event with length is a member when it ends after the window start and
+starts before the window end, so one that ends exactly at the start is out. An event with no length, or an
+inverted one, is judged on its start alone: a member from the window start up to, not including, its end.
 
 ### ICAL-I26. All-day is a pair of UTC midnights
 
@@ -2062,8 +2065,9 @@ mirrored nowhere and tombstoned nowhere. Only a destination event that is `ours`
 `InstallationId` may be retired as an orphan — but **retiring destination orphans is out of scope for this
 package**. The planner only ever proposes deletions of mirrors it holds a `Mapping` for; an unmapped
 destination event is either reported (`provenanceIndeterminate`) or left entirely alone. `isRetirable` is
-exported as the single predicate an orphan-sweeping caller must use, and is unit-tested here so that the
-rule is pinned before anything consumes it; nothing inside `src/` calls it, deliberately.
+exported as the single predicate an orphan-sweeping caller must use. Its one caller inside `src/` is
+`planDestinationRetirement` (RECON-I88), which runs once per destination, beside the per-source planner and
+never inside it.
 **Proved by.**
 `tests/provenance/echo.test.ts :: RECON-O13: an event in the source stamped as ours is never mirrored back`;
 `tests/provenance/echo.test.ts :: RECON-O13: our own echo is not read as an absence either`;
@@ -3112,9 +3116,10 @@ actually acts on.
 
 `pairReassignedOccurrences(observations, orphanedMappings, limits)` receives no destination
 listing, so a "pair only when the mirror fingerprint matches" rule has nothing to compare against —
-the mapping's `mirrorFingerprint` is opaque to every other input. Pairing is therefore: refuse
-above `limits.reassignmentPairingWidth`; otherwise group both sides by uid, order each side by
-identity key, and pair positionally within one series. Nothing crosses a series.
+the mapping's `mirrorFingerprint` is opaque to every other input. Pairing is therefore: group both
+sides by uid, order each side by identity key, and pair positionally within one series. Nothing
+crosses a series. A series wider than `limits.reassignmentPairingWidth` is refused on its own
+(RECON-L9), and only a mapping whose old slot is proven vacant is offered (RECON-I86).
 
 What the mapping's recorded shape decides is the *outcome*, in `deriveWrites`: a pair whose
 observed content already matches the baseline for the new identity plans nothing; a pair whose
@@ -3283,6 +3288,78 @@ listed a narrower or wider window than it mirrors can still retire what it no lo
 `tests/coverage/proven-coverage.test.ts :: RECON-O4: the same absence is reported as unresolved rather than silently dropped`.
 
 ---
+
+---
+
+## Learned catching up with the live engine
+
+### RECON-L9. The pairing limit bounds one series, never the whole source
+
+The width limit counted every new event and every orphaned mapping in the source together, so 513 unrelated
+new events refused the pairing and with it the deletion of one event that had vanished. The limit exists to
+bound the work for one ambiguous series. It is now applied per uid, and a refusal shields only its own series.
+
+**Proved by.**
+`tests/limits/pairing-per-series.test.ts :: RECON-L9: 513 unrelated new events do not refuse one orphaned mapping`;
+`tests/limits/pairing-per-series.test.ts :: RECON-L9: only the oversized series is refused, and its neighbours still pair`;
+`tests/limits/pairing-per-series.test.ts :: RECON-L9: a refusal shields its own series and never a neighbour that vanished`.
+
+### RECON-I86. A copy moves only when its old slot is proven vacant
+
+A mapping whose identity is missing from the listing looked free to be re-pointed, even when it lay outside
+proven coverage or outside the mirror window. The event might still be there. A mapping is offered for pairing
+only when coverage proves the absence, or when the same source event was seen elsewhere in the listing. A copy
+the mirror window retires is never moved as well.
+
+**Proved by.**
+`tests/reassignment/proven-vacancy.test.ts :: RECON-O44: a copy behind proven coverage stays put while the new occurrence is created`;
+`tests/reassignment/proven-vacancy.test.ts :: RECON-O44: seeing the same source event elsewhere proves it left, whatever the coverage`;
+`tests/reassignment/proven-vacancy.test.ts :: RECON-O44: a copy the mirror window retires is never also moved`.
+
+### RECON-I87. A copy is called missing only by a read that looked for it
+
+The planner had no view of the destination, so a copy a person deleted was never put back.
+`destinationCoverage` is optional and says which copies the read spoke for: a whole window, or only the named
+ones. A partial page, a lost cursor, a withheld copy or a copy last written outside the listed window proves nothing. A recreation
+takes a new create key, so it cannot be mistaken for the create it follows. `RECON-O41` and `RECON-O42` hold
+the edges.
+
+**Proved by.**
+`tests/writes/missing-copy.test.ts :: RECON-O40: a full read that lacks the copy of an unchanged event plans a create`;
+`tests/writes/missing-copy.test.ts :: RECON-O40: an absent option keeps the silence it always had`;
+`tests/writes/missing-copy.test.ts :: RECON-O41: a copy the destination withheld is present, not missing`;
+`tests/writes/missing-copy.test.ts :: RECON-O42: a recreation never reuses the key of the create it follows`.
+
+### RECON-I88. Copies no source plan can own are retired once, for the destination
+
+Planning one source at a time cannot remove a copy whose source is no longer mapped, a copy that left the
+window, or a copy of ours that no mapping claims. `planDestinationRetirement` does this after every unit plan,
+skips what a unit already touched, and names each target once. An unclaimed copy is swept only by a
+whole-window read with known coverage. A recurring copy has no single time to place, so it is left alone.
+
+**Proved by.**
+`tests/retirement/destination-retirement.test.ts :: RECON-O36: linked and unlinked copies outside the window are retired`;
+`tests/retirement/destination-retirement.test.ts :: RECON-O37: an unlinked copy whose source event is absent is retired`;
+`tests/retirement/destination-retirement.test.ts :: RECON-O38: only a whole-window read with known coverage may sweep`;
+`tests/retirement/destination-retirement.test.ts :: RECON-O39: each target appears once however many inputs name it`.
+
+### RECON-I89. An explanation is asked for, and changes nothing else
+
+Judging a plan needs the cause of each write and the copy it was paired with. `explainWrites` adds that to every
+write. Without it no write carries the field, so existing callers see the same plan.
+
+**Proved by.**
+`tests/writes/explanations.test.ts :: RECON-O35: a re-identified occurrence exposes which copy it was paired with`;
+`tests/writes/explanations.test.ts :: RECON-O35: without the option no write carries the field at all`.
+
+### RECON-I90. Known gaps before this planner may write
+
+These cannot arise in the dry run, because its mapper never produces the input. They must close before cutover.
+
+- `conflicts.ts` compares the raw source availability with the copy, so a folded `oof` is reported as an
+  availability change. The caller must pass the availability the destination can hold.
+- `orphanedMappingsIn` ignores withheld uids, so a new event that shares a withheld uid can be paired with the
+  withheld copy.
 
 # sync-conformance learnings ledger
 
@@ -4880,7 +4957,7 @@ that they cannot delete from Keeper — and out-of-office maps to a distinct ava
 `assertNever`, so an unrecognised `eventType` is a decode refusal with a counter rather than a silent
 "busy".
 **Proved by.** `google/tests/decode/event-type.test.ts :: GOOG-O27: a workingLocation event is withheld, an
-outOfOffice event is free`.
+outOfOffice event is mirrored`.
 
 ### GOOG-I28. A non-IANA zone identifier never reaches a canonical event
 
@@ -5803,12 +5880,17 @@ weekly series whose anchor predates the window. A decoded series is therefore al
 becomes an `outOfScope` removal. The rule the predicate does own is unchanged and still lives in one module.
 `src/listing/build-feed.ts`; held by `google/tests/listing/series-assembly.test.ts` and `CONF-O36`.
 
-### GOOG-I80. `outOfOffice` mirrors as free, `workingLocation` is withheld, and transparency wins
+### GOOG-I80. `outOfOffice` mirrors as `oof`, `workingLocation` is withheld, and `transparent` always means free
 
 `verdictForEventType` gives every published `eventType` a mirrored availability or a refusal;
 `workingLocation` is withheld because a working-location block is not an appointment and the user could not
-delete it from Keeper. When the event carries an explicit `transparency` that value wins, because the
-publisher said it outright. An `eventType` Google has not published yet is `null` from `readEventType` and
+delete it from Keeper. An explicit `transparent` makes any event free, because the publisher said it outright.
+An explicit `opaque` only says the event blocks time, so it turns a free default into busy and leaves `oof` as
+it is. This entry first said time off mirrors as free, which let a colleague book over a holiday; main reads
+it as `oof`. Google holds only two availabilities, so `normalizeForGoogle` folds `oof` and `workingElsewhere`
+to busy before fingerprinting, and the fingerprint describes what is sent.
+Held by `google/tests/decode/out-of-office.test.ts :: time off without a transparency is copied to Google as blocking time`;
+`google/tests/writes/availability-fold.test.ts :: free and busy keep distinct fingerprints`. An `eventType` Google has not published yet is `null` from `readEventType` and
 the item is withheld — never silently `busy`. `src/decode/event-type.ts`, `src/decode/decode-event.ts`;
 held by `google/tests/decode/event-type.test.ts :: GOOG-O27: an event type Google has not published is unrecognised, never busy`.
 
@@ -9131,6 +9213,9 @@ loop that quietly skips the unresolvable source reproduces exactly the bug this 
 `{ kind: "unproven" }` and every synthesized listing stays `partial`. Zero mapped sources is a refusal
 (`noMappedSourceCalendars`), not an empty proven set.
 
+`coverageRule: "perSource"` opts out of this rule, because the live engine now judges each source on its own
+window (SHADOW-I47). The default is unchanged.
+
 **Proved by.**
 `tests/coverage/all-or-nothing.test.ts :: SHADOW-I5: one unresolvable source makes every source unproven`;
 `tests/coverage/all-or-nothing.test.ts :: SHADOW-I5: zero mapped source calendars refuses the translation`;
@@ -9165,6 +9250,9 @@ source-calendar sets: `SourceReadWitness` carries `sourceCalendarsBeforeRemoteRe
 `sourceCalendarsAtLocalRead`, and `coverageNarrowedAfterRemoteRead: true` — a literal `true`, so a caller
 holding only pre-read coverage cannot construct the witness at all. A witness whose two sets differ refuses
 the translation with `sourceCalendarSetChangedDuringRead`; it is not quietly accepted.
+
+A caller that reads its events and narrows coverage under the source locks can say so with
+`coverageNarrowedUnderSourceLocks: true` (SHADOW-I53).
 
 **Proved by.**
 `tests/translation/read-witness.test.ts :: SHADOW-I7: a changed source calendar set refuses the translation`;
@@ -9202,6 +9290,8 @@ the listing's `withheld` array, which `partial` carries, so the planner reports 
 the withheld list refuses the translation (`withheldCountsDisagreeWithWithheldList`) — a count without its
 identities is the zero that means "we never looked".
 
+`withheldRule: "shieldNamedUids"` opts out for rows that name their uid (SHADOW-I48).
+
 **Proved by.**
 `tests/listing/incomplete-read.test.ts :: SHADOW-I9: any non-zero withholding counter downgrades the listing to partial`;
 `tests/listing/incomplete-read.test.ts :: SHADOW-I9: withheld identities reach the plan as withheldBySource`;
@@ -9223,6 +9313,9 @@ possible catalog artifact.
 The honest consequence, again recorded rather than hidden: the live engine's `buildRemoveOperations` **does**
 retire mappings outside the requested window, so the shadow under-reports that class. Emitted as the
 `mirrorWindowRetirementSuppressed` caveat.
+
+With a `retirement` input the class is planned once per destination, and the caveat is not emitted
+(SHADOW-I50).
 
 **Proved by.**
 `tests/listing/scope-is-the-mirror-window.test.ts :: SHADOW-I10: the scope window and the mirror window are the same value`;
@@ -9923,6 +10016,9 @@ Related, and fixed with it: `LocalReadCompleteness.withheld` now carries the sou
 unit's listing receives only its own withheld events instead of every unit reporting — and mis-attributing —
 the whole destination's list.
 
+A caller that passes `retirement` may declare such a mirror in `unlinkedMirrors`. An undeclared one still
+refuses (SHADOW-I50).
+
 **Proved by.**
 `tests/translation/refusals.test.ts :: SHADOW-I29: every refusal reason is reachable from a real input`;
 `tests/translation/refusals.test-d.ts :: SHADOW-I29: a switch over the refusal reasons is exhaustive`.
@@ -9940,3 +10036,80 @@ identity with no recorded time. Nothing is fabricated, and `removedTimeOf` no lo
 **Proved by.**
 `tests/catalog/deletion-identity.test.ts :: SHADOW-I15: a deletion entry names the uid, the remote id and the delete handle separately`;
 `tests/listing/degenerate-ranges.test.ts :: SHADOW-I25: five degenerate ranges are forwarded unchanged`.
+
+---
+
+## Learned catching up with the live engine
+
+Every behaviour below is opt-in. A caller that passes none of the new inputs gets the plan it always got.
+
+### SHADOW-I47. One unproven source stops only its own deletions
+
+All-or-nothing coverage made one unread source silence every deletion on the destination, while the live engine
+has judged each source on its own window for some time. With `coverageRule: "perSource"` the unproven source is
+still named, and never loses a copy.
+
+**Proved by.**
+`tests/live-parity/per-source-coverage.test.ts :: SHADOW-I47: a verified source keeps creating and deleting beside an unverified one`;
+`tests/live-parity/per-source-coverage.test.ts :: SHADOW-I47: the unverified source is still named and never loses a copy`;
+`tests/live-parity/per-source-coverage.test.ts :: SHADOW-I47: without the option one unverified source still silences every source`.
+
+### SHADOW-I48. A withheld event with a uid shields that uid, not the destination
+
+One series over the occurrence budget downgraded the whole read. With `withheldRule: "shieldNamedUids"` the
+listing stays a snapshot and carries the withheld uid, which keeps every occurrence of that series. A withheld
+row with no uid still downgrades the read.
+
+**Proved by.**
+`tests/live-parity/shielded-series.test.ts :: SHADOW-I48: ordinary events proceed and every occurrence of the series is kept`;
+`tests/live-parity/shielded-series.test.ts :: SHADOW-I48: without the option one withheld series still silences the destination`.
+
+### SHADOW-I49. The input says what the destination read covered
+
+`destinationRead` is `full`, `targeted` with the named copies, or absent. Only a copy the read looked for can be
+missing (RECON-I87).
+
+**Proved by.**
+`tests/live-parity/destination-read.test.ts :: SHADOW-I49: a copy missing from a full read is recreated and names the lost copy`;
+`tests/live-parity/destination-read.test.ts :: SHADOW-I49: a targeted read speaks only for the copies it named`;
+`tests/live-parity/destination-read.test.ts :: SHADOW-I49: an input that does not say what was read plans nothing for a missing copy`.
+
+### SHADOW-I50. Retirement is one pass over the destination
+
+`retirement` runs `planDestinationRetirement` once after every source (RECON-I88). It makes a destination with no
+mapped source valid, since its leftovers still have to go, and reports a copy it cannot attribute once rather
+than once per source.
+
+**Proved by.**
+`tests/live-parity/retirement.test.ts :: SHADOW-I50: a copy that left the window is retired once and is no longer unresolved`;
+`tests/live-parity/retirement.test.ts :: SHADOW-I50: a destination with no mapped source left retires its leftovers`;
+`tests/live-parity/retirement.test.ts :: SHADOW-I50: a row on an unmapped source that was not declared still refuses`;
+`tests/live-parity/retirement.test.ts :: SHADOW-I50: without the retirement input the per-source reports are unchanged`.
+
+### SHADOW-I51. A copy claimed twice refuses
+
+Claims were checked within one source, so mirrors of two sources could claim one copy and each plan its own
+write. The translation now refuses with `mirrorClaimedTwice`.
+
+**Proved by.**
+`tests/live-parity/retirement.test.ts :: SHADOW-I51: a copy claimed by mirrors of two sources refuses`;
+`tests/live-parity/retirement.test.ts :: SHADOW-I51: a copy both linked and unlinked, or unlinked twice, refuses`.
+
+### SHADOW-I52. The catalog carries conflicts and causes
+
+The planner found conflicts and the catalog dropped them, so a drifted copy read as a steady one. Conflicts are
+now listed with their cause, and writes carry their explanation when the caller asks (RECON-I89).
+
+**Proved by.**
+`tests/live-parity/conflicts.test.ts :: SHADOW-I52: a copy edited at the destination is catalogued with its cause`;
+`tests/live-parity/conflicts.test.ts :: SHADOW-I52: a conflict no mapping explains is refused, not invented`;
+`tests/live-parity/destination-read.test.ts :: SHADOW-I52: a run that did not ask for explanations gains no field`.
+
+### SHADOW-I53. Coverage narrowed under the source locks is a truthful witness
+
+The live engine reads events and coverage together under the source locks, before the remote read. The witness
+in SHADOW-I7 could not say that without lying, so `SourceReadWitness` gained a second form. The caller must still
+refuse a run whose mapped sources changed during the read.
+
+**Proved by.**
+`tests/live-parity/retirement.test.ts :: SHADOW-I53: coverage narrowed under the source locks is a truthful witness`.

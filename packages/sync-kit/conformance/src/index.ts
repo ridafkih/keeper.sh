@@ -67,3 +67,11 @@ export {
   undecorated,
 } from "./fixtures";
 export type { ProviderDecorator } from "./fixtures";
+
+export { createReadOnlyTransport, ReadOnlyTransportRefusal } from "./read-only";
+export type {
+  ReadOnlyFamily,
+  ReadOnlyRefusalReason,
+  ReadOnlySend,
+  ReadOnlyTransportOptions,
+} from "./read-only";

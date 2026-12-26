@@ -13,6 +13,10 @@ const schema = {
   MICROSOFT_CLIENT_SECRET: "string?",
   PRIVATE_RESOLUTION_WHITELIST: "string?",
   REDIS_URL: "string.url",
+  SYNC_DRY_RUN_CALENDAR_IDS: "string?",
+  SYNC_DRY_RUN_ENABLED: "string?",
+  SYNC_DRY_RUN_MAX_ROWS: "string?",
+  SYNC_DRY_RUN_SAMPLE_RATE: "string?",
   WORKER_CONCURRENCY: "string?",
 } as const;
 
