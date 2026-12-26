@@ -16,6 +16,7 @@ interface DryRunSettings {
 }
 
 type UnusableSettingsReason =
+  | "calendar_ids_unreadable"
   | "enabled_value_unreadable"
   | "encryption_key_missing"
   | "max_rows_unreadable"
@@ -31,6 +32,7 @@ const DEFAULT_MAX_ROWS = 5000;
 const SAMPLE_SPACE = 2 ** 32;
 const DECIMAL = /^\d*\.?\d+$/;
 const POSITIVE_INTEGER = /^[1-9]\d*$/;
+const CALENDAR_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 const parseSampleRate = (value: string | undefined): number | null => {
   const text = value?.trim() ?? "";
@@ -58,13 +60,16 @@ const parseMaxRows = (value: string | undefined): number | null => {
   return Math.min(Number(text), DEFAULT_MAX_ROWS);
 };
 
-const parseCalendarIds = (value: string | undefined): ReadonlySet<string> =>
-  new Set(
-    (value ?? "")
-      .split(",")
-      .map((calendarId) => calendarId.trim())
-      .filter((calendarId) => calendarId !== ""),
-  );
+const parseCalendarIds = (value: string | undefined): ReadonlySet<string> | null => {
+  const calendarIds = (value ?? "")
+    .split(",")
+    .map((calendarId) => calendarId.trim().toLowerCase())
+    .filter((calendarId) => calendarId !== "");
+  if (!calendarIds.every((calendarId) => CALENDAR_ID.test(calendarId))) {
+    return null;
+  }
+  return new Set(calendarIds);
+};
 
 const resolveDryRunSettings = (environment: DryRunEnvironment): SettingsResolution => {
   const enabled = environment.SYNC_DRY_RUN_ENABLED?.trim() ?? "";
@@ -86,6 +91,9 @@ const resolveDryRunSettings = (environment: DryRunEnvironment): SettingsResoluti
     return { kind: "unusable", reason: "max_rows_unreadable" };
   }
   const includedCalendarIds = parseCalendarIds(environment.SYNC_DRY_RUN_CALENDAR_IDS);
+  if (includedCalendarIds === null) {
+    return { kind: "unusable", reason: "calendar_ids_unreadable" };
+  }
   if (sampleRate === 0 && includedCalendarIds.size === 0) {
     return { kind: "unusable", reason: "nothing_sampled" };
   }

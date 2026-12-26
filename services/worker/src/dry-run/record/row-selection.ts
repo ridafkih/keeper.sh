@@ -5,7 +5,7 @@ import type { RowVerdict } from "./row-verdict";
 const MAX_LOGGED_ROWS = 2000;
 const UNCHANGED_SAMPLE_SIZE = 20;
 
-const priorities = ["unsafeDelete", "otherCheck", "differs", "acted", "unchanged"] as const;
+const priorities = ["unsafeDelete", "otherCheck", "differs", "acted", "undecided", "unchanged"] as const;
 type Priority = (typeof priorities)[number];
 
 interface RowSelection {
@@ -21,10 +21,17 @@ const priorityOf = (verdict: RowVerdict): Priority => {
   if (codes.length > 0) {
     return "otherCheck";
   }
-  if (verdict.label !== "same" || verdict.seed.facts.has("copy_shared")) {
+  const acted = verdict.liveAction !== "none" || verdict.kitAction !== "none";
+  if (verdict.seed.facts.has("copy_shared")) {
     return "differs";
   }
-  if (verdict.liveAction !== "none" || verdict.kitAction !== "none") {
+  if (verdict.label === "undecidable" && !acted) {
+    return "undecided";
+  }
+  if (verdict.label !== "same") {
+    return "differs";
+  }
+  if (acted) {
     return "acted";
   }
   return "unchanged";
@@ -38,6 +45,7 @@ const selectRows = function* selectRows(
     differs: [],
     otherCheck: [],
     unchanged: [],
+    undecided: [],
     unsafeDelete: [],
   };
   yield* visitPaced(verdicts, (verdict) => {
@@ -51,8 +59,11 @@ const selectRows = function* selectRows(
   ];
   return {
     everyNotableRowLogged: notable.length <= MAX_LOGGED_ROWS,
-    logged: [...notable, ...groups.unchanged.slice(0, UNCHANGED_SAMPLE_SIZE)]
-      .slice(0, MAX_LOGGED_ROWS),
+    logged: [
+      ...notable,
+      ...groups.undecided,
+      ...groups.unchanged.slice(0, UNCHANGED_SAMPLE_SIZE),
+    ].slice(0, MAX_LOGGED_ROWS),
   };
 };
 

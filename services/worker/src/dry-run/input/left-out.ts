@@ -64,3 +64,4 @@ const leftOutLookupOf = (context: DestinationReadContext): LeftOutLookup => {
 };
 
 export { leftOutLookupOf };
+export type { LeftOutLookup };

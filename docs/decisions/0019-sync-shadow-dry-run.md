@@ -29,9 +29,9 @@ The kit is given the data the live engine already fetched. It makes no request o
 | `SYNC_DRY_RUN_CALENDAR_IDS` | calendars that are always included | none |
 | `SYNC_DRY_RUN_MAX_ROWS` | can only lower the limit | `5000` |
 
-It also stays off without `ENCRYPTION_KEY`, and any value it cannot read means off. When it was asked for but cannot run, the worker logs one `sync-dry-run.state` line at start with the setting to fix, and never the value: `enabled_value_unreadable`, `encryption_key_missing`, `sample_rate_unreadable`, `max_rows_unreadable` or `nothing_sampled`. The sample is chosen from a hash of the calendar id, so it is stable and raising the rate only adds calendars.
+It also stays off without `ENCRYPTION_KEY`, and any value it cannot read means off. When it was asked for but cannot run, the worker logs one `sync-dry-run.state` line at start with the setting to fix, and never the value: `enabled_value_unreadable`, `encryption_key_missing`, `sample_rate_unreadable`, `max_rows_unreadable`, `calendar_ids_unreadable` (an entry is not a calendar id) or `nothing_sampled`. The sample is chosen from a hash of the calendar id, so it is stable and raising the rate only adds calendars.
 
-**Off switch.** Setting the Redis key `sync-dry-run:off` to any value stops every worker within about 25 seconds. A switch that cannot be read counts as off. Unsetting `SYNC_DRY_RUN_ENABLED` needs a restart.
+**Off switch.** Setting the Redis key `sync-dry-run:off` to any value stops every worker, usually within 15 seconds and within about 35 seconds when Redis answers slowly. A switch that cannot be read counts as off. Unsetting `SYNC_DRY_RUN_ENABLED` needs a restart.
 
 It also turns itself off until the next restart after three failures in a row, one slice of work of a second, or three slices over 250 ms within an hour.
 
@@ -51,7 +51,8 @@ How to read a summary:
 - Trust a comparison only when `dry_run.status` is `compared`, `dry_run.complete` and `dry_run.sum_ok` are true, and both `dry_run.*_plan_unaccounted` counts are 0.
 - `dry_run.zero_counts_omitted` is always true: a missing count under `checks`, `kit`, `labels`, `left_out` or `set_aside` is zero. A log store may limit the number of fields on a line, and these counts are mostly zero.
 - `dry_run.sources_logged` can be lower than `dry_run.sources_total`. The list stops at 100 sources or 6 KB. Refused sources take the first places, and `dry_run.sources_refused` counts them all.
-- `dry_run.dropped_total` counts the sampled runs since the process started that were not compared, and `dry_run.unreported_total` those that never got a line of their own. Both are on every summary, so a gap in the log can be sized.
+- `dry_run.dropped_total` counts the sampled runs since the process started that were given up: over a limit, expired, cleared when the dry run stopped, or interrupted while their record was written (`recorder_failed` with the detail `not_written`). `dry_run.unreported_total` counts those of them that never got a line of their own. Both are on every summary except `dropped_shutdown`, so a gap in the log can be sized.
+- `dry_run.dropped_total` is not the number of runs without a comparison. Runs that end as `live_skipped`, `live_read_failed`, `sources_changed`, `live_superseded`, `kit_refused`, `kit_failed`, or `recorder_failed` with another detail, are not in it. Count those by their status.
 - `dry_run.set_aside.*` counts the rows of series that were kept from the kit, because it cannot plan them yet. When the reason is two mappings for one event in one slot, `dry_run.substitutions` holds `duplicate_mappings_would_refuse_destination`: the kit on its own would refuse the whole destination. When the reason is two events in one slot, it holds `duplicate_events_would_stay_unwritten`: the kit would write neither event and still plan the rest, while live writes both. The digests of such a run differ.
 - `dry_run.foreign_remote_reported` is true when Outlook was read in full, or when such a copy was seen anyway. The Google and CalDAV readers never return a copy that Keeper.sh did not make, and a targeted read asks for known copies only. A `foreign_remote` count of zero says nothing there.
 - The two digests are equal only when both plans do the same to the same rows at the same times.
@@ -77,8 +78,8 @@ Each entry of `dry_run.rows` is one JSON object. A key that is missing has no va
 | `lo` | why live left the event of this mapping out, listed below |
 | `lp`, `lr` | what live planned, and why |
 | `le` | the event live paired with this mapping, if it is not `ev` |
-| `ls` | what live did, in order. Each step is `[step, succeeded, status code, reason]`, and the steps are `update`, `delete`, `add`, `flush` (the database write) and `undo`. The list stops at 24 steps |
-| `lx` | how many steps `ls` leaves out |
+| `ls` | what live did, in order. Each step is `[step, succeeded, status code, reason]`, and the steps are `update`, `delete`, `add`, `flush` (the database write) and `undo`. The list holds 24 steps at most: the first 23 and the last |
+| `lx` | how many steps `ls` leaves out, all of them just before its last entry |
 | `lf` | how the copy ended up after live, listed below |
 | `kp`, `kr` | what the kit planned, and why |
 | `ke` | the event the kit paired with this mapping, if it is not the one live used |
@@ -91,9 +92,9 @@ Each entry of `dry_run.rows` is one JSON object. A key that is missing has no va
 | `cl`, `ck` | safety checks that live and the kit failed, listed below |
 | `x` | the label, which sums up how the two plans compare, listed below |
 
-A row whose plans agree and do nothing is logged only as a sample of 20. `dry_run.rows_omitted` counts the rest.
+A row whose plans agree and do nothing is logged only as a sample of 20. A run logs at most 2,000 rows, those with a failed check first, then those whose plans differ. `dry_run.rows_omitted` counts every row left out. In a run without a kit plan every row is logged up to that limit, and the `undecidable` rows that live did nothing to come last. Idle rows labelled `set_aside`, and idle rows of a shared copy, take their place among the rows whose plans differ, so in a very large run they can push out planned creates. When `dry_run.complete` is false, the run was over that limit, and some of the omitted rows hold planned changes. The totals, labels, checks and digests in the summary still count them.
 
-**What was planned (`lp`, `kp`).** Live has `none`, `create`, `write` (delete the old copy and make it again, or update it in place), `delete` and `bookkeeping` (update only the database row). The kit has `none`, `create`, `update`, `recreate` (the copy is missing), `replace`, `delete`, `conflict` (the copy was edited, so it is left alone) and `unresolved` (the kit cannot tell what is right, so it does nothing).
+**What was planned (`lp`, `kp`).** Live has `none`, `create`, `write` (delete the old copy and make it again, or update it in place), `delete` and `bookkeeping` (update only the database row). The kit has `none`, `create`, `update`, `recreate` (the copy is missing), `replace`, `delete`, `conflict` (the copy was edited, so it is left alone; the exceptions are under "Differences to expect") and `unresolved` (the kit cannot tell what is right, so it does nothing).
 
 **Why live acts (`lr`).**
 
@@ -134,7 +135,7 @@ A row whose plans agree and do nothing is logged only as a sample of 20. `dry_ru
 | `different_pairing` | both write the copy, for different events |
 | `different_time` | both do the same, but the kit at another time, or at one that cannot be read |
 | `drift_only` | live overwrites a copy that was edited at the destination, and the kit reports a conflict |
-| `drift_blocks_source_edit` | the same, but the source was edited as well, and the kit holds that edit back |
+| `drift_blocks_source_edit` | the same, but the event's times changed as well, and the kit holds that change back, unless somebody already moved the copy to the event's new times. Any other source edit is written over the hand edit by both, with the label `same` |
 | `live_bookkeeping` | live only updates its database row, and the kit does nothing |
 | `lost_edit` | live only updates its database row although the source changed, and the kit writes the change |
 | `set_aside` | the row was kept from the kit. `kr` gives the reason |
@@ -144,7 +145,7 @@ A row whose plans agree and do nothing is logged only as a sample of 20. `dry_ru
 
 | Value | The engine |
 |---|---|
-| `unsafe_delete` | deletes a copy that is still needed, or whose source nobody could read |
+| `unsafe_delete` | deletes a copy that is still needed, or whose source nobody could read. It does not cover the old copy of an event that moved to where its own calendar is not covered (`source_beyond_window`, with `ns` and `ne`): that copy is at the wrong time, but the event then has none, and no check says so. For a mapping that never stored its source calendar, it fires when the event was read under the id that the mapping holds, at the recorded time, and also when the row has `withheld` or `copy_shared`, even if the event was not read |
 | `missed_delete` | keeps a mapping or a copy that has no source any more |
 | `missed_create` | leaves an event without a copy |
 | `missed_edit` | leaves a source change unwritten |
@@ -154,33 +155,34 @@ A row whose plans agree and do nothing is logged only as a sample of 20. `dry_ru
 
 **Facts (`f`).**
 
-- `in_requested`, `in_source` and `in_aggregate` say which windows hold the times in `s` and `e`: the destination's sync window, what the source calendar covers, and what all sources cover together. `behind_aggregate` means between the start of the first and the start of the last.
+- `in_requested`, `in_source` and `in_aggregate` say which windows hold the times in `s` and `e`: the destination's sync window, what the source calendar covers, and what all sources cover together. Without `source_mapped`, `in_source` only repeats `in_requested`. `behind_aggregate` means between the start of the first and the start of the last.
 - `source_present` means that the event was read. `source_beyond_window` means that it still exists but lies outside what its own calendar covers. `source_mapped` and `source_verified` say that its calendar is linked and that its coverage is known.
 - `withheld` means that the series has more occurrences than live may read.
 - `copy_covered` means that the read looked for the copy: by its id in a targeted read, and at its recorded time in a full read. `copy_present` means that it was found. Covered but not present is no proof that the copy is gone. In a full read of Google or CalDAV, a copy that somebody moved out of the window looks the same. Without `copy_covered`, a missing copy says nothing at all.
-- `copy_shared` marks a copy that more than one mapping holds. Deleting it is unsafe while another mapping needs it. `uid_claimed` marks a copy without a mapping whose uid a mapping names.
+- `copy_shared` marks a copy that more than one mapping holds. Deleting it is unsafe while another mapping needs it. Writing it for one event leaves the others without a copy, and no check reports that. So a `drift_only` row with this fact may be no hand edit at all: live takes the copy from the other event, and the kit leaves it alone. `uid_claimed` marks a copy without a mapping whose uid a mapping names.
 - `match_exact` and `match_legacy_uid` say how the copy was matched to its mapping.
 - `availability_folded` means that the destination cannot store the event's availability, so both engines write "busy".
-- `baseline_unknown` means that what was last written to the copy is not known, so an empty `dr` does not rule out a hand edit. CalDAV mappings never store the text, so every changed or renumbered event has this fact there. `source_hash_unknown` means that the mapping holds no source hash, so no missed edit can be claimed.
+- `baseline_unknown` means that what was last written to the copy is not known, so an empty `dr` does not rule out a hand edit. CalDAV mappings never store the text, so every changed event has this fact there, and so has a renumbered one, unless the event now in its slot is unchanged. `source_hash_unknown` means that the mapping holds no source hash, so no missed edit can be claimed.
 
-**Why live left an event out (`lo`).** `missing_uid`, `sync_policy` and `over_budget_series` name the rule. `native_duplicate` means that the destination already holds the original event. `native_duplicate_in_series` means that another occurrence of the same series was left out for that reason. This one may have been too, or it may have been cancelled, and the log cannot tell which.
+**Why live left an event out (`lo`).** `missing_uid`, `sync_policy` and `over_budget_series` name the rule. `native_duplicate` means that the destination already holds the original event. `native_duplicate_in_series` means that another occurrence of the same series was left out for that reason. This one may have been too, or it may have been cancelled. Without `in_source`, or without `source_mapped`, it may also lie outside the window that live reads, which spans only what the linked sources cover. The log cannot tell which. An edited occurrence that a sync rule excluded is found by its time, so in an all-day series that is not stored at midnight UTC it has no `lo`, or `native_duplicate_in_series` if that applies to the series. `dry_run.left_out.excluded_by_policy` still counts it.
 
 A run without a kit plan because it could not be mapped or recorded carries only the two copy facts, and no checks.
 
-Uids, delete ids and content are keyed hashes, and so are the ids of series occurrences, which are not database ids. Join those on the mapping id `m`. A provider reason passes only if it is on the list in `record/provider-reasons.ts`, and an error class only if it is named like one. Otherwise they read `unlisted`. A step gives the provider's reason if it is on the list, and the error class if not.
+Uids, delete ids and content are keyed hashes, and so are the ids of series occurrences, which are not database ids. Join those on the mapping id `m`. A provider reason passes only if it is on the list in `record/provider-reasons.ts`, and an error class only if it is named like one. Otherwise they read `unlisted`. A step gives the provider's reason if it is on the list, and the error class if not. The live Google provider reports no reason, so a refused Google write shows only its status code and error class.
 
 ## Differences to expect
 
 These are not faults in the comparison.
 
-- A copy edited at the destination: live restores it, the kit reports a conflict (`drift_only`, `drift_blocks_source_edit`).
-- An occurrence that takes a new identity in the same slot and was edited at the same time, even in its title: live only stores the new hash and loses the edit, the kit writes it (`lost_edit`).
+- A copy edited at the destination: live restores it, the kit reports a conflict (`drift_only`). If the event's times changed too, the kit still reports a conflict and holds the change back (`drift_blocks_source_edit`). Its reason is then `mirrorTimeChanged`, because it compares the copy with the event's new times. If the copy was moved by hand to exactly those times, the reason is `mirrorContentChanged` although no text changed, and nothing is held back. `dr` says what was changed on the copy. If only something else changed in the source, such as the title or the availability, the kit writes that change over the hand edit, as live does (`same`). To count hand edits, count the rows with `dr`, not the two labels. A row with `baseline_unknown` may still hide one. When the mapping stores no text hash, as with CalDAV, the kit cannot see that the copy's text was edited, so if the event then changes or moves it writes over the edit, as live does (`same`).
+- An occurrence that takes a new identity in the same slot and was edited at the same time, even in its title: live only stores the new hash and loses the edit, the kit writes it (`lost_edit`). Live does write it, with the label `same`, in a run that did not read the copy, and when the mapping has no stored value for the part that changed: no text hash for an edit to the text, or no availability for an edit to the availability. CalDAV mappings never store the text hash, so expect few `lost_edit` rows there.
 - An unchanged occurrence that takes a new identity, in a run that read only some copies and not this one: live writes the copy again, the kit does nothing (`live_only`).
-- An occurrence that takes a new identity while its mapping holds no source hash (`source_hash_unknown`): live only updates its database row, the kit writes the copy again because it cannot know that nothing changed (`kit_only`). No check can fire. `df` tells the two cases apart: it is empty when the copy already holds the event's text, and it names the fields when live may have lost an edit. A destination that rewrites text on its own also shows up there.
+- An occurrence that takes a new identity while its mapping holds no source hash (`source_hash_unknown`): live only updates its database row, the kit writes the copy again because it cannot know that nothing changed (`kit_only`). If the event was also edited and the mapping has no stored value for the part that changed, live writes the copy too (`same`). No check can fire. `df` helps to tell the two cases apart: it names the fields when live may have lost an edit to the text. When it is empty the copy already holds the event's text, but live may still have lost an edit to something else, such as the availability or the time zone, and the log cannot show that. A destination that rewrites text on its own also shows up there.
 - An event that moved from outside what its source calendar covers to inside it, while its mapping still holds the old time: live never writes the new time, on any run, because it only compares mappings whose old time the source covers. The kit writes it (`kit_only`). Live fails the check `missed_edit`, or `missed_create` when the copy is missing. This is a fault in the live engine.
 - A copy that left the sync window while its event moved back in: live deletes it, the kit updates it (`different_action`).
 - An event marked as working elsewhere, copied to Google: both plan a create, but live never sends it. The live step reads `no_copy_id`, and the summary names the substitution.
 - An edited or moved occurrence, inside the window, of a series that is over the recurrence budget: live cannot read the series, keeps the copies of its plain occurrences, and deletes the copy of the edited one. The kit is given the same events, so it plans the same delete. The label is `same`, and both engines fail the check `unsafe_delete`. This is a fault in the live engine, not in the comparison.
+- A mapping that never stored its source calendar, for an event that was read but lies outside what its own calendar covers: both engines delete the copy as if the calendar were no longer linked. The label is `same`, and both fail the check `unsafe_delete`. No check fires when the event moved there, when the occurrence took a new identity (a row of its own then shows the event with `source_beyond_window`), or when the coverage of its calendar is not known. If live reuses the copy for a new occurrence of the series instead, the label is `different_action` and only the kit fails, although the event has no copy after either plan.
 
 ## What this cannot prove
 
@@ -195,13 +197,16 @@ It is not free either. It shares the worker's process, memory and event loop, an
 
 - The provider adapters: description length cap, meeting links and conferences, reminders, private copies, `TRANSP:OPAQUE`, Graph permanent deletion, UTC output, category case, installation stamp, `If-Match`, offsetless times, renamed CalDAV objects, create keys (the CalDAV writer may refuse the planner's), the recurrence field, `writeAccessDenied`, ICS parser gaps and the collection time zone.
 - Google reading: working locations, birthdays and unknown event types are read differently from the live engine, and so are 403 reasons, Windows zone names with an offset, and all-day events away from midnight UTC.
+- Microsoft reading: the calendar list stops after Graph's first page (`@odata.nextLink` is ignored) and is still reported as complete. So do the occurrences of a series, when the adapter expands it: the ones after the first page are missing from a listing that claims to be complete. The live engine reads every page.
+- CalDAV reading: when the server refuses or fails the listing of the calendar home, even with a 401, the calendar list is empty and still reported as complete. The live engine reports the 401 as an authentication error.
+- CalDAV credentials: the adapter sends the account's password to whatever host or scheme the server names as the calendar home. The live engine keeps every request on the account's own origin.
+- CalDAV sign-in: a password with characters outside ASCII is not sent as UTF-8 over Basic authentication, so an account that works in the live engine can be refused.
 - The planner gaps in RECON-I90.
 
 ## Open questions for a person
 
-1. Should a copy edited at the destination be restored, as today, or left alone and reported?
-2. Who can set a Redis key in production? If nobody can do it quickly, the off switch is a redeploy.
-3. The dry run drops work when the worker uses more than 700 MB. That number is a guess, because the memory of production workers was not checked.
-4. Should an event marked as working elsewhere reach a Google calendar?
+1. Should a copy edited at the destination be restored, as today, or left alone and reported? The kit leaves it alone only until the source changes in something other than its times, and it cannot see an edit to the text of a CalDAV copy at all once the event changes.
+2. The dry run drops work when the worker uses more than 700 MB. That number is a starting point, not a measurement. Compare it with the normal memory use of the worker before raising the sample rate.
+3. Should an event marked as working elsewhere reach a Google calendar?
 
 Start at a rate near `0.01` and compare the live `duration_ms` of sampled and unsampled calendars before raising it.

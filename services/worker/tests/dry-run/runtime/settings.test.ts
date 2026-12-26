@@ -14,6 +14,9 @@ vi.hoisted(() => {
 const { schema } = await import("../../../src/env");
 const { createDryRun } = await import("../../../src/dry-run");
 
+const LISTED_ID = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+const OTHER_LISTED_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+
 const ON = {
   ENCRYPTION_KEY: "key",
   SYNC_DRY_RUN_ENABLED: "true",
@@ -33,8 +36,12 @@ describe("dry run settings", () => {
     ["rate 2", { ...ON, SYNC_DRY_RUN_SAMPLE_RATE: "2" }],
     ["rate bad beside listed calendars", {
       ...ON,
-      SYNC_DRY_RUN_CALENDAR_IDS: "calendar-1",
+      SYNC_DRY_RUN_CALENDAR_IDS: LISTED_ID,
       SYNC_DRY_RUN_SAMPLE_RATE: "NaN",
+    }],
+    ["listed calendars split by a semicolon", {
+      ...ON,
+      SYNC_DRY_RUN_CALENDAR_IDS: `${LISTED_ID};${OTHER_LISTED_ID}`,
     }],
     ["row limit abc", { ...ON, SYNC_DRY_RUN_MAX_ROWS: "abc" }],
     ["row limit 0", { ...ON, SYNC_DRY_RUN_MAX_ROWS: "0" }],
@@ -63,6 +70,9 @@ describe("dry run settings", () => {
     ["nothing_sampled", { SYNC_DRY_RUN_SAMPLE_RATE: "" }],
     ["sample_rate_unreadable", { SYNC_DRY_RUN_SAMPLE_RATE: "5%" }],
     ["max_rows_unreadable", { SYNC_DRY_RUN_MAX_ROWS: "10k" }],
+    ["calendar_ids_unreadable", { SYNC_DRY_RUN_CALENDAR_IDS: `"${LISTED_ID}"` }],
+    ["calendar_ids_unreadable", { SYNC_DRY_RUN_CALENDAR_IDS: `${LISTED_ID} ${OTHER_LISTED_ID}` }],
+    ["calendar_ids_unreadable", { SYNC_DRY_RUN_CALENDAR_IDS: `${LISTED_ID},7c9e6679` }],
   ])("says %s once instead of staying silent", async (reason, changes) => {
     const lines: unknown[] = [];
     const dryRun = createDryRun({ ...ON, ...changes }, (fields) => lines.push(fields));
@@ -95,13 +105,13 @@ describe("dry run settings", () => {
   it("always includes listed calendars, even at rate 0", () => {
     const settings = readDryRunSettings({
       ENCRYPTION_KEY: "key",
-      SYNC_DRY_RUN_CALENDAR_IDS: " calendar-1, ,calendar-2 ",
+      SYNC_DRY_RUN_CALENDAR_IDS: ` ${LISTED_ID}, ,${OTHER_LISTED_ID.toUpperCase()} `,
       SYNC_DRY_RUN_ENABLED: "true",
     });
     expect(settings).not.toBeNull();
     if (settings) {
-      expect(isCalendarSampled(settings, "calendar-1")).toBe(true);
-      expect(isCalendarSampled(settings, "calendar-2")).toBe(true);
+      expect(isCalendarSampled(settings, LISTED_ID)).toBe(true);
+      expect(isCalendarSampled(settings, OTHER_LISTED_ID)).toBe(true);
       expect(isCalendarSampled(settings, "calendar-3")).toBe(false);
     }
   });

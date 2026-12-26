@@ -589,6 +589,29 @@ describe("a run that waits", () => {
     expect(replayed.at(-1)?.remoteEvents).toEqual([remote]);
     expect(harness.states()).toHaveLength(1);
   });
+
+  it("is not copied when nothing is ahead of it", async () => {
+    const harness = createHarness();
+    await harness.start();
+    let copied = 0;
+    const remote = captureRemote();
+    const watched: RemoteEvent = {
+      ...remote,
+      get deleteId() {
+        copied += 1;
+        return remote.deleteId;
+      },
+    };
+    const capture = harness.begin("job-1");
+    capture.read(createReadContext());
+    capture.syncObserver.decided({ ...createDecision(), remoteEvents: [watched] });
+    capture.released();
+    harness.runtime.jobSettled("job-1");
+    await harness.time.advance(5000);
+
+    expect(harness.statuses()).toEqual(["compared"]);
+    expect(copied).toBe(0);
+  });
 });
 
 describe("the breaker", () => {

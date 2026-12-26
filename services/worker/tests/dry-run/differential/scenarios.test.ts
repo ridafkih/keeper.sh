@@ -240,6 +240,15 @@ const scenarios: Scenario[] = [
     },
   },
   {
+    name: "copy drifted and event moved",
+    labels: { drift_blocks_source_edit: 1 }, live: ["write"], kit: ["conflict"],
+    arrange: (world) => {
+      const { copy, event } = world.addMirrored("a");
+      world.editCopy(copy, { editableContentHash: "x" });
+      world.editEvent(event, MOVED);
+    },
+  },
+  {
     name: "occurrence re-identified and moved, copy drifted",
     labels: { drift_blocks_source_edit: 1, same: 1 }, live: ["none", "write"], kit: ["conflict", "none"],
     arrange: (world) => world.editCopy(reidentify(world, MOVED), { editableContentHash: "x" }),
@@ -274,6 +283,16 @@ const scenarios: Scenario[] = [
     labels: { lost_edit: 1, same: 1 }, live: ["bookkeeping", "none"], kit: ["none", "update"],
     checks: { "live.missed_edit": 1 },
     arrange: (world) => reidentify(world, { summary: "Edited" }),
+  },
+  {
+    name: "re-identified in the same slot, edited in its title, on CalDAV without a stored text hash",
+    labels: { same: 2 }, live: ["none", "write"], kit: ["none", "update"],
+    shape: { provider: "caldav" },
+    arrange: (world) => {
+      const { event, mapping } = world.addMirrored("series");
+      world.editMapping(mapping, { remoteContentHash: null });
+      world.editEvent(event, { id: stableId("event series again"), summary: "Edited" });
+    },
   },
   {
     name: "delete id learned from a legacy uid match",

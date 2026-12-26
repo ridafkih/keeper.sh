@@ -456,6 +456,31 @@ describe("why a mapped event is missing", () => {
       .toEqual([["delete", "native_duplicate_in_series"]]);
   });
 
+  it("gives no reason for an occurrence that live read beyond its own source window", async () => {
+    const world = createWorld({
+      sources: [
+        { id: "source-1", window: { ...REQUESTED_WINDOW, timeMax: at("2026-08-01T00:00:00.000Z") } },
+        { id: "source-2", window: REQUESTED_WINDOW },
+      ],
+    });
+    const eventStateId = stableId("series");
+    const suppressed = world.addMirrored("early", { eventStateId, ...slotOn("01") });
+    const beyond = world.addMirrored("late", {
+      endTime: at("2026-09-01T10:00:00.000Z"),
+      eventStateId,
+      startTime: at("2026-09-01T09:00:00.000Z"),
+    });
+    world.removeEvent(suppressed.event);
+    const { rows } = compareCapture(
+      withContext(await world.runLive(), suppressedAs(suppressed.event.id, "01")),
+    );
+
+    const rowFor = (mappingId: string) => rows.find((row) => row.m === mappingId);
+    expect(rowFor(suppressed.mapping.id)?.lo).toBe("native_duplicate");
+    expect(rowFor(beyond.mapping.id)?.f).toContain("source_beyond_window");
+    expect(rowFor(beyond.mapping.id)).not.toHaveProperty("lo");
+  });
+
   it("gives no reason when live reported none", async () => {
     const { rows } = await leftOut((capture) => capture);
     expect(rows[0]).not.toHaveProperty("lo");
@@ -536,6 +561,22 @@ describe("a mapping that never stored its source calendar, beside live", () => {
     const comparison = compareCapture(await world.runLive());
 
     expect(comparison.rows[0]).toMatchObject({ kp: "delete", lp: "delete", x: "same" });
+    expect(checksOf(comparison)).toEqual({ "kit.unsafe_delete": 1, "live.unsafe_delete": 1 });
+  });
+
+  it("loses its old copy unflagged when its event moved beyond what its own source covers", async () => {
+    const world = twoSources();
+    const { event, mapping } = world.addMirrored("a", { calendarId: "source-2" });
+    world.editMapping(mapping, { sourceCalendarId: null });
+    world.editEvent(event, {
+      endTime: at("2026-10-05T10:00:00.000Z"),
+      startTime: at("2026-10-05T09:00:00.000Z"),
+    });
+    const comparison = compareCapture(await world.runLive());
+
+    expect(comparison.rows[0]).toMatchObject({ kp: "delete", lp: "delete", x: "same" });
+    expect(comparison.rows[0]?.f).toContain("source_beyond_window");
+    expect(comparison.rows[0]).toHaveProperty("ns");
     expect(checksOf(comparison)).toEqual({});
   });
 

@@ -8,6 +8,11 @@ import { appendTo, seriesKeyOf } from "./row-index";
 import { epochSeconds } from "./safe-values";
 import type { CheckCode } from "./vocabulary";
 
+interface TimeSpan {
+  readonly startTime: Date;
+  readonly endTime: Date;
+}
+
 type JudgedAction = "none" | "conflict" | "create" | "recreate" | "write" | "delete";
 
 interface JudgedPlan {
@@ -75,7 +80,19 @@ const judgeableKitPlan = (plan: KitPlan): JudgedPlan => ({
 const leavesTheCopyAlone = (action: JudgedAction): boolean =>
   action === "none" || action === "conflict";
 
-const isPermittedMappingDelete = ({ facts }: RowSeed): boolean => {
+const isAtTheRecordedTime = (event: TimeSpan, mapping: TimeSpan | null): boolean =>
+  mapping !== null
+  && epochSeconds(event.startTime) === epochSeconds(mapping.startTime)
+  && epochSeconds(event.endTime) === epochSeconds(mapping.endTime);
+
+const keepsItsSlot = ({ event, mapping }: RowSeed): boolean =>
+  event === null || isAtTheRecordedTime(event, mapping);
+
+const stillExistsInItsSlot = ({ eventBeyondWindow, mapping }: RowSeed): boolean =>
+  eventBeyondWindow !== null && isAtTheRecordedTime(eventBeyondWindow, mapping);
+
+const isPermittedMappingDelete = (row: RowSeed): boolean => {
+  const { facts } = row;
   if (!facts.has("in_requested")) {
     return true;
   }
@@ -83,7 +100,7 @@ const isPermittedMappingDelete = ({ facts }: RowSeed): boolean => {
     return false;
   }
   if (!facts.has("source_mapped")) {
-    return true;
+    return !stillExistsInItsSlot(row);
   }
   return facts.has("in_source") && facts.has("source_verified");
 };
@@ -118,12 +135,6 @@ const representedEventOf = (
   }
   return null;
 };
-
-const keepsItsSlot = (row: RowSeed): boolean =>
-  row.event === null
-  || row.mapping !== null
-    && epochSeconds(row.event.startTime) === epochSeconds(row.mapping.startTime)
-    && epochSeconds(row.event.endTime) === epochSeconds(row.mapping.endTime);
 
 const sourceIsKnownFor = (row: RowSeed): boolean =>
   row.facts.has("in_source") || !keepsItsSlot(row);

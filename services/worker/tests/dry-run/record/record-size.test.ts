@@ -85,6 +85,25 @@ describe("how a record is cut into lines", () => {
     expectRowTotalsToAddUp(record);
   });
 
+  it("keeps what live planned ahead of untouched rows when the kit refused", async () => {
+    const events = ordinalsUpTo(2100).map((ordinal) => eventOf(ordinal));
+    const mappings = events.slice(0, 1400).map((event, index) => mappingOf(event, index + 1));
+    const record = await recordScenario(
+      { events, mappings, remotes: mappings.map((mapping) => copyOf(mapping)) },
+      () => ({ kind: "refused", reason: "duplicateIdentity" }),
+    );
+    expect(record.summary).toMatchObject({
+      "dry_run.complete": true,
+      "dry_run.labels.undecidable": 2100,
+      "dry_run.rows_logged": 2000,
+      "dry_run.rows_omitted": 100,
+    });
+    const planned = rowsOf(record).map((row) => row.lp ?? "none");
+    expect(planned.slice(0, 700).every((action) => action === "create")).toBe(true);
+    expect(planned.slice(700).every((action) => action === "none")).toBe(true);
+    expectRowTotalsToAddUp(record);
+  });
+
   it("puts unsafe deletions first, then other checks, other labels, agreed actions and the sample", async () => {
     const [steady, doomed, ignored, drifted, fresh] = ordinalsUpTo(5).map((ordinal) => eventOf(ordinal));
     if (!steady || !doomed || !ignored || !drifted || !fresh) {

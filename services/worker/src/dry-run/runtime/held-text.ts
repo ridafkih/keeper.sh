@@ -27,4 +27,4 @@ const textCharactersOf = (decision: SyncRunDecision | null): number => {
   );
 };
 
-export { textCharactersOf };
+export { textCharactersOf, textOfRemote };

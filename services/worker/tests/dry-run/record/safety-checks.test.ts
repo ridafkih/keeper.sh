@@ -1,10 +1,11 @@
+import type { MaterializedSyncableEvent } from "@keeper.sh/calendar";
 import { describe, expect, it } from "vitest";
 import type { RowFact, RowKey, RowSeed } from "../../../src/dry-run/contract";
 import { indexRows } from "../../../src/dry-run/record/row-index";
 import type { JudgedPlan } from "../../../src/dry-run/record/safety-checks";
 import { checksOf, judgePlan } from "../../../src/dry-run/record/safety-checks";
 import { checkCodes } from "../../../src/dry-run/record/vocabulary";
-import { copyOf, eventOf, finished, mappingOf, uuidOf } from "./record-fixture";
+import { HOUR_MS, copyOf, eventOf, finished, mappingOf, uuidOf } from "./record-fixture";
 
 type PlannedAction = ReturnType<JudgedPlan["actionOf"]>;
 
@@ -43,6 +44,14 @@ const mappingRow = (changes: Partial<RowSeed> = {}): RowSeed => ({
 });
 const orphanRow = (changes: Partial<RowSeed> = {}): RowSeed =>
   mappingRow({ event: null, facts: factsWithout("source_present"), sourceObserved: null, ...changes });
+const unlinkedRowReadBeyondItsWindow = (eventBeyondWindow: MaterializedSyncableEvent): RowSeed =>
+  orphanRow({
+    eventBeyondWindow,
+    facts: new Set([
+      ...factsWithout("source_present", "source_mapped", "source_verified"),
+      "source_beyond_window",
+    ]),
+  });
 const eventRow = (facts: readonly RowFact[] = ["in_requested", "in_source", "source_present"]): RowSeed =>
   mappingRow({
     copyExpected: null,
@@ -248,6 +257,18 @@ const cases: readonly (readonly [string, RowSeed, Judgement, readonly string[]])
     "a new event created while a withheld series keeps its copy",
     eventRow(),
     { action: "create", beside: [movedAwayRow("withheld")], creates: 1 },
+    [],
+  ],
+  [
+    "the copy of an event that was read, deleted because its mapping never stored a source",
+    unlinkedRowReadBeyondItsWindow(event),
+    { action: "delete" },
+    ["unsafe_delete"],
+  ],
+  [
+    "the old copy of an event that moved, deleted because its mapping never stored a source",
+    unlinkedRowReadBeyondItsWindow({ ...event, startTime: new Date(event.startTime.getTime() - HOUR_MS) }),
+    { action: "delete" },
     [],
   ],
   [

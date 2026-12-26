@@ -2,7 +2,9 @@ import { heapStats } from "bun:jsc";
 import { describe, expect, it } from "vitest";
 import type { RemoteEvent } from "@keeper.sh/calendar";
 import type { RunCapture } from "../../../src/dry-run/contract";
+import { TEXT_PER_STEP } from "../../../src/dry-run/event-text";
 import { detachCapture } from "../../../src/dry-run/runtime/detached-capture";
+import { drained } from "../input/run-fixture";
 import { compareCapture, createWorld, drain } from "../support/destination-world";
 
 const MEGABYTE = 1024 * 1024;
@@ -69,5 +71,25 @@ describe("a detached capture", () => {
 
     expect(detached).toEqual(capture);
     expect(compareCapture(detached).record).toEqual(compareCapture(capture).record);
+  });
+
+  it("rests after each long text it copies", async () => {
+    const capture = await mirroredRun();
+    const { decision } = capture;
+    if (!decision) {
+      throw new Error("the live run decided nothing");
+    }
+    const stepsToDetach = (description: string): number => {
+      const remoteEvents = Array.from({ length: OBJECTS }, (_unused, index) => {
+        const remote = cutFromACalendarObject(index);
+        return {
+          ...remote,
+          editableContent: { description, isAllDay: false, location: "", summary: "" },
+        };
+      });
+      return drained(detachCapture({ ...capture, decision: { ...decision, remoteEvents } })).yields;
+    };
+
+    expect(stepsToDetach("x".repeat(TEXT_PER_STEP)) - stepsToDetach("short")).toBe(OBJECTS);
   });
 });

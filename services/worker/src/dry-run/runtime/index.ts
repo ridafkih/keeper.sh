@@ -339,19 +339,22 @@ const createDryRunRuntime = (options: DryRunRuntimeOptions): DryRunHandle => {
   const queueRun = (settled: ReadyCapture): void => {
     const waiting: WaitingRun = { queuedAtMs: clock.elapsedMs(), settled };
     waitingRuns.push(waiting);
+    wakePump();
     clock.after(0, () => {
       detaching = detaching.then(() => detachWaitingRun(waiting));
     });
   };
 
   const enqueue = (settled: SettledCapture): void => {
+    if (settled.kind === "ready" && waitingRuns.length < limits.queuedRuns) {
+      queueRun(settled);
+      return;
+    }
     if (settled.kind === "dropped") {
       noteDropped(settled.identity, settled);
-    } else if (waitingRuns.length >= limits.queuedRuns) {
+    } else {
       captures.releaseEvidence(settled.held);
       noteDropped(identityOfReady(settled), { detail: null, status: "dropped_queue_full" });
-    } else {
-      queueRun(settled);
     }
     wakePump();
   };

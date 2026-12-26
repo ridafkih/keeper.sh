@@ -6,6 +6,8 @@ import type {
   SyncRunDecision,
 } from "@keeper.sh/calendar";
 import type { DryRunWork, RunCapture } from "../contract";
+import { TEXT_PER_STEP } from "../event-text";
+import { textOfRemote } from "./held-text";
 
 const ITEMS_PER_STEP = 250;
 
@@ -32,11 +34,15 @@ const createDetacher = (): DetachText => {
 const mapPaced = function* mapPaced<Item, Mapped>(
   items: readonly Item[],
   map: (item: Item) => Mapped,
+  textCopiedFor: (item: Item) => number = () => 0,
 ): DryRunWork<Mapped[]> {
   const mapped: Mapped[] = [];
+  let textSinceRest = 0;
   for (const item of items) {
     mapped.push(map(item));
-    if (mapped.length % ITEMS_PER_STEP === 0) {
+    textSinceRest += textCopiedFor(item);
+    if (mapped.length % ITEMS_PER_STEP === 0 || textSinceRest >= TEXT_PER_STEP) {
+      textSinceRest = 0;
       yield;
     }
   }
@@ -110,7 +116,11 @@ const detachDecision = function* detachDecision(
       decision.operations,
       (operation) => detachOperation(operation, detach),
     ),
-    remoteEvents: yield* mapPaced(decision.remoteEvents, (remote) => detachRemote(remote, detach)),
+    remoteEvents: yield* mapPaced(
+      decision.remoteEvents,
+      (remote) => detachRemote(remote, detach),
+      textOfRemote,
+    ),
   };
 };
 

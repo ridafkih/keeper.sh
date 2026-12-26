@@ -2,12 +2,13 @@ import type { EventMapping, MaterializedSyncableEvent, RemoteEvent } from "@keep
 import type { RemoteEvent as KitEvent } from "@keeper.sh/sync-protocol";
 import type { RetirableMirror } from "@keeper.sh/sync-reconcile";
 import type { MirrorRow, WithheldSourceEvent } from "@keeper.sh/sync-shadow";
-import type { DryRunWork, EventLeftOutBy, RowSeed, SetAsideReason } from "../contract";
+import type { DryRunWork, RowSeed, SetAsideReason } from "../contract";
 import { textOfEvent } from "../event-text";
 import type { CopyComparison } from "./copy-state";
 import { compareCopy } from "./copy-state";
 import { mappingFactsOf } from "./facts";
 import { claimedCopyOf, mirrorRowOf, retirableMirrorOf } from "./kit-rows";
+import type { LeftOutLookup } from "./left-out";
 import { leftOutLookupOf } from "./left-out";
 import { visitPaced } from "./pacing";
 import type { ReadRun } from "./read-run";
@@ -23,6 +24,10 @@ interface MappedMappings {
   readonly withheld: readonly WithheldSourceEvent[];
   readonly keptUids: ReadonlySet<string>;
 }
+
+type EventAbsence = Pick<RowSeed, "eventBeyondWindow" | "leftOutBy">;
+
+const NOT_ABSENT: EventAbsence = { eventBeyondWindow: null, leftOutBy: null };
 
 const setAsideReasonOf = (
   run: ReadRun,
@@ -49,6 +54,18 @@ const comparisonOf = (
     return null;
   }
   return compareCopy(mapping, writtenEvent, remote);
+};
+
+const absenceOf = (
+  run: ReadRun,
+  mapping: EventMapping,
+  eventLeftOutBy: LeftOutLookup,
+): EventAbsence => {
+  const eventBeyondWindow = run.eventsById.get(mapping.syncEventId) ?? null;
+  if (eventBeyondWindow) {
+    return { eventBeyondWindow, leftOutBy: null };
+  }
+  return { eventBeyondWindow: null, leftOutBy: eventLeftOutBy(mapping) };
 };
 
 const mapMappings = function* mapMappings(
@@ -95,18 +112,16 @@ const mapMappings = function* mapMappings(
     const remote = run.remoteByMappingId.get(mapping.id) ?? null;
     const writtenEvent = run.writtenEventOf(mapping, sourceCalendarId);
     const comparison = comparisonOf(mapping, writtenEvent, remote, setAside);
-    let eventBeyondWindow: MaterializedSyncableEvent | null = null;
-    let leftOutBy: EventLeftOutBy | null = null;
+    let absence = NOT_ABSENT;
     if (!event) {
-      eventBeyondWindow = run.eventsById.get(mapping.syncEventId) ?? null;
-      leftOutBy = eventLeftOutBy(mapping);
+      absence = absenceOf(run, mapping, eventLeftOutBy);
     }
     const sourceObserved = run.contentHashById.get(event?.id ?? "") ?? null;
     rows.push({
       key: `mapping:${mapping.id}`,
       mapping,
       event,
-      eventBeyondWindow,
+      eventBeyondWindow: absence.eventBeyondWindow,
       remote,
       facts: mappingFactsOf(scope, {
         mapping,
@@ -114,7 +129,7 @@ const mapMappings = function* mapMappings(
         remote,
         lastWrittenIsKnown: writtenEvent !== null || typeof mapping.remoteContentHash === "string",
         sharesItsCopy: run.sharesItsCopy(mapping),
-        wasReadBeyondItsWindow: eventBeyondWindow !== null,
+        wasReadBeyondItsWindow: absence.eventBeyondWindow !== null,
       }),
       sourceBaseline: mapping.syncEventHash,
       sourceObserved,
@@ -122,7 +137,7 @@ const mapMappings = function* mapMappings(
       copyObserved: comparison?.observed ?? null,
       drifted: comparison?.drifted ?? [],
       setAside,
-      leftOutBy,
+      leftOutBy: absence.leftOutBy,
     });
     if (setAside || !comparison) {
       return;
