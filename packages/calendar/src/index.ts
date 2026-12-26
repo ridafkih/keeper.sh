@@ -310,8 +310,21 @@ export {
   type EventStateInsertRow,
   type EventStateInsertClient,
 } from "./core/source/write-event-states";
-export { computeSyncOperations } from "./core/sync/operations";
-export type { ReconciliationScope } from "./core/sync/operations";
+export {
+  computeSyncOperations,
+  identifyStaleMappings,
+  matchRemoteEventsToMappings,
+} from "./core/sync/operations";
+export type {
+  MappingUpdate,
+  ReconciliationScope,
+  StaleMappingResult,
+  StaleReasonCounts,
+} from "./core/sync/operations";
+export {
+  createEditableEventContentHash,
+  createSyncEventContentHash,
+} from "./core/events/content-hash";
 export {
   DEFAULT_FUTURE_SYNC_RANGE,
   DEFAULT_HISTORIC_SYNC_RANGE,
@@ -430,6 +443,14 @@ export type {
   PendingChanges,
   SyncCalendarOptions,
 } from "./core/sync-engine";
+export type { EventUpdate, PendingUpdate } from "./core/sync-engine/types";
+export type {
+  ObservedProviderWrite,
+  ProviderWriteOutcome,
+  ProviderWritePhase,
+  SyncRunDecision,
+  SyncRunObserver,
+} from "./core/sync-engine/run-observer";
 export { createRedisGenerationCheck } from "./core/sync-engine/generation";
 export type { GenerationStore } from "./core/sync-engine/generation";
 export { createDatabaseFlush } from "./core/sync-engine/flush";

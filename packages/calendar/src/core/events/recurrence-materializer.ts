@@ -23,6 +23,7 @@ interface RecurrenceMaterializationWindow {
 type SuppressedOverride = Pick<SyncableEvent, "calendarId" | "recurrenceId" | "sourceEventUid">;
 
 interface RecurrenceMaterializationOptions {
+  onOverrideWithheld?: (override: SyncableEvent) => void;
   onSeriesOverBudget?: (error: RecurrenceMaterializationLimitError) => void;
   suppressedOverrides?: SuppressedOverride[];
 }
@@ -481,7 +482,7 @@ const materializeRecurrenceEvents = (
   assertValidWindow(window);
 
   const uniqueMastersBySeries = getUniqueMastersBySeries(events);
-  const { onSeriesOverBudget, suppressedOverrides = [] } = options;
+  const { onOverrideWithheld, onSeriesOverBudget, suppressedOverrides = [] } = options;
   const overriddenSlotsByMaster = getOverriddenSlotsByMaster(
     [...events, ...suppressedOverrides],
     uniqueMastersBySeries,
@@ -524,6 +525,9 @@ const materializeRecurrenceEvents = (
      * reads as a real sparse calendar rather than an omission.
      */
     if (event.recurrenceId && skippedSeriesUids.has(event.sourceEventUid)) {
+      if (onOverrideWithheld && overlapsWindow(asOneOffEvent(event), window)) {
+        onOverrideWithheld(event);
+      }
       continue;
     }
     const oneOffEvent = asOneOffEvent(event);

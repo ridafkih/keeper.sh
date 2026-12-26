@@ -15,6 +15,7 @@ import { enqueueSyncContinuation, requestsContinuation } from "./utils/sync-cont
 import { context, destroy, widelog } from "./utils/logging";
 import { reportPrivateResolutionPolicy } from "./utils/safe-fetch-options";
 import { createQueueJobFlow, startLiveness, startQueueProbe } from "./liveness";
+import { dryRun } from "./dry-run";
 import env from "./env";
 
 exitUnlessTimeZoneDataCurrent(process.env.ICU_TIMEZONE_FILES_DIR);
@@ -44,7 +45,7 @@ const parseConcurrency = (value: string | undefined): number => {
 await entry({
   main: async () => {
     startLiveness();
-    const { database, shutdownConnections } = await import("./context");
+    const { database, refreshLockRedis, shutdownConnections } = await import("./context");
     await waitForDatabaseMigrations(createMigrationReadinessDatabase(database));
     reportPrivateResolutionPolicy();
     const concurrency = parseConcurrency(env.WORKER_CONCURRENCY);
@@ -82,6 +83,8 @@ await entry({
         metrics: { maxDataPoints: 1000 },
       },
     );
+
+    dryRun.start(refreshLockRedis);
 
     const stopQueueProbe = startQueueProbe({
       isRunning: () => worker.isRunning(),
@@ -136,6 +139,7 @@ await entry({
         id: job.id ?? "",
         userId: job.data.userId,
       });
+      dryRun.jobSettled(job.id ?? "");
     });
 
     worker.on("failed", (job) => {
@@ -145,12 +149,14 @@ await entry({
           id: job.id ?? "",
           userId: job.data.userId,
         });
+        dryRun.jobSettled(job.id ?? "");
       }
     });
 
     return async () => {
       stopQueueProbe();
       activeDestinationJobs.close();
+      dryRun.close();
       await worker.close();
       await continuationQueue.close();
       shutdownConnections();

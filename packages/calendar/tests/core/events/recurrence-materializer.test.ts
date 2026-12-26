@@ -620,6 +620,40 @@ describe("materializeRecurrenceEvents", () => {
     expect(result).toEqual([]);
   });
 
+  it("names each detached occurrence it withholds, and only those", () => {
+    const override = (id: string, sourceEventUid: string, changes = {}) =>
+      createEvent({
+        endTime: new Date("2026-01-15T16:00:00.000Z"),
+        id,
+        recurrenceId: new Date("2026-01-12T09:00:00.000Z"),
+        sourceEventUid,
+        startTime: new Date("2026-01-15T15:00:00.000Z"),
+        ...changes,
+      });
+    const withheld: string[] = [];
+
+    materializeRecurrenceEvents([
+      createEvent({
+        endTime: new Date("2026-01-01T00:00:01.000Z"),
+        recurrenceRule: { frequency: "SECONDLY" },
+        sourceEventUid: "pathological-series",
+        startTime: new Date("2026-01-01T00:00:00.000Z"),
+      }),
+      override("withheld-override", "pathological-series"),
+      override("override-moved-out-of-the-window", "pathological-series", {
+        endTime: new Date("2028-01-15T16:00:00.000Z"),
+        startTime: new Date("2028-01-15T15:00:00.000Z"),
+      }),
+      createWeeklyMaster({ sourceEventUid: "healthy-series" }),
+      override("healthy-override", "healthy-series"),
+    ], WINDOW, {
+      onOverrideWithheld: ({ id }) => withheld.push(id),
+      onSeriesOverBudget: () => null,
+    });
+
+    expect(withheld).toEqual(["withheld-override"]);
+  });
+
   it("accepts sparse hourly rules whose actual output remains within the budget", () => {
     const result = materializeRecurrenceEvents([
       createEvent({

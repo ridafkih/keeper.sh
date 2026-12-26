@@ -20,6 +20,8 @@ import type { CalendarSyncProvider, EventUpdate, PendingChanges, PendingUpdate }
 import { flushOrDeleteUnrecordedCopies } from "./unrecorded-copies";
 import { appendOperationErrorTallies } from "./operation-error-tallies";
 import type { UnrecordedCopyTally } from "./unrecorded-copies";
+import { guardSyncRunObserver, observeProviderWrites } from "./run-observer";
+import type { ProviderWritePhase, SyncRunObserver } from "./run-observer";
 
 /*
  * A run whose provider rejects everything produces one error per operation. The wide
@@ -95,6 +97,24 @@ const createTimedProvider = (
     ...(getSyncDiagnostics && { getSyncDiagnostics: () => getSyncDiagnostics() }),
     ...(getThrottleMetrics && { getThrottleMetrics: () => getThrottleMetrics() }),
   };
+};
+
+const guardOptionalObserver = (observer?: SyncRunObserver): SyncRunObserver | null => {
+  if (!observer) {
+    return null;
+  }
+  return guardSyncRunObserver(observer);
+};
+
+const resolveWritingProvider = (
+  provider: CalendarSyncProvider,
+  observer: SyncRunObserver | null,
+  phase: ProviderWritePhase,
+): CalendarSyncProvider => {
+  if (!observer) {
+    return provider;
+  }
+  return observeProviderWrites(provider, observer, phase);
 };
 
 const resolveOutcome = (superseded: boolean): string => {
@@ -868,6 +888,7 @@ interface SyncCalendarOptions {
   onSyncEvent?: (event: Record<string, unknown>) => void;
   onProgress?: (update: SyncProgressUpdate) => void;
   reconciliationScope: ReconciliationScope;
+  observer?: SyncRunObserver;
 }
 
 interface SyncCalendarResult extends SyncResult {
@@ -1008,7 +1029,10 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
   const startTime = Date.now();
   const reconcileStartedAt = performance.now();
   const timer = createPhaseTimer();
-  const timedProvider = createTimedProvider(provider, timer);
+  const observer = guardOptionalObserver(options.observer);
+  const operationProvider = resolveWritingProvider(provider, observer, "operation");
+  const undoProvider = resolveWritingProvider(provider, observer, "undo");
+  const timedProvider = createTimedProvider(operationProvider, timer);
   const timedIsCurrent = () => timer.measure("currency_check", isCurrent);
   const unrecordedCopies: UnrecordedCopyTally = { deleteFailed: 0, deleted: 0 };
   let flushed = false;
@@ -1059,6 +1083,16 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
       state.remoteEvents,
       reconciliationScope,
     ));
+    observer?.decided({
+      existingMappings: state.existingMappings,
+      localEvents,
+      mappingUpdates,
+      operations,
+      remoteEvents: state.remoteEvents,
+      scope: reconciliationScope,
+      staleMappingIds,
+      staleReasonCounts,
+    });
 
     const addCount = operations.filter((op) => op.type === "add").length;
     const removeCount = operations.filter((op) => op.type === "remove").length;
@@ -1107,9 +1141,10 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
       async (changes) => {
         await timer.measure(
           "checkpoint_flush",
-          () => flushOrDeleteUnrecordedCopies(changes, flush, provider, unrecordedCopies),
+          () => flushOrDeleteUnrecordedCopies(changes, flush, undoProvider, unrecordedCopies),
         );
         flushed = true;
+        observer?.recorded(changes);
         return true;
       },
     );
@@ -1132,11 +1167,10 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
     }
 
     if (mappingUpdates.length > 0) {
-      await timer.measure(
-        "mapping_flush",
-        () => flush({ deletes: [], inserts: [], updates: mappingUpdates }),
-      );
+      const mappingChanges: PendingChanges = { deletes: [], inserts: [], updates: mappingUpdates };
+      await timer.measure("mapping_flush", () => flush(mappingChanges));
       flushed = true;
+      observer?.recorded(mappingChanges);
     }
 
     wideEvent["outcome"] = resolveOutcome(outcome.superseded);
