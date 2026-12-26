@@ -7,39 +7,30 @@ const decodedOnce = (text: string): string => text.replaceAll(doubleEncodedEntit
 const escapedMarkup = (tag: string): string =>
   tag.replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
-const markupTag = /<[^>]*>/gu;
+interface MarkupTag {
+  readonly start: number;
+  readonly text: string;
+}
 
-/*
- * A "<" with no ">" after it can only appear past the final ">", and the scanner passes that
- * remainder through untouched. Splitting there keeps that behaviour while letting every tag
- * before it be matched in a single pass.
- */
-const unclosedTagAt = (text: string): number => text.indexOf("<", text.lastIndexOf(">") + 1);
-
-const headOf = (text: string, tailStart: number): string => {
-  if (tailStart === -1) {
-    return text;
+const markupTagsOf = function* markupTagsOf(text: string): Generator<MarkupTag> {
+  const scan = { start: text.indexOf("<") };
+  while (scan.start !== -1) {
+    const end = text.indexOf(">", scan.start);
+    if (end === -1) {
+      return;
+    }
+    yield { start: scan.start, text: text.slice(scan.start, end + 1) };
+    scan.start = text.indexOf("<", end);
   }
-  return text.slice(0, tailStart);
-};
-
-const tailOf = (text: string, tailStart: number): string => {
-  if (tailStart === -1) {
-    return "";
-  }
-  return text.slice(tailStart);
 };
 
 const withoutMarkup = (text: string, maxDepth: number): string => {
-  const tailStart = unclosedTagAt(text);
-  const head = headOf(text, tailStart);
   const parts: string[] = [];
   const scan = { depth: 0, lastIndex: 0 };
-  for (const match of head.matchAll(markupTag)) {
-    const [tag] = match;
-    parts.push(head.slice(scan.lastIndex, match.index));
-    scan.lastIndex = match.index + tag.length;
-    const isClosingTag = tag.startsWith("</");
+  for (const tag of markupTagsOf(text)) {
+    parts.push(text.slice(scan.lastIndex, tag.start));
+    scan.lastIndex = tag.start + tag.text.length;
+    const isClosingTag = tag.text.startsWith("</");
     if (isClosingTag && scan.depth > 0) {
       scan.depth -= 1;
       continue;
@@ -48,9 +39,9 @@ const withoutMarkup = (text: string, maxDepth: number): string => {
       scan.depth += 1;
       continue;
     }
-    parts.push(escapedMarkup(tag));
+    parts.push(escapedMarkup(tag.text));
   }
-  parts.push(head.slice(scan.lastIndex), tailOf(text, tailStart));
+  parts.push(text.slice(scan.lastIndex));
   return parts.join("");
 };
 
