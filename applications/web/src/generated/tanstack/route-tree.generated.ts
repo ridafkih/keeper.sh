@@ -43,7 +43,10 @@ import { Route as oauthOauthConsentRouteImport } from './../../routes/(oauth)/oa
 import { Route as oauthAuthOutlookRouteImport } from './../../routes/(oauth)/auth/outlook'
 import { Route as oauthAuthGoogleRouteImport } from './../../routes/(oauth)/auth/google'
 import { Route as marketingToolsIcsViewerRouteImport } from './../../routes/(marketing)/tools/ics-viewer'
+import { Route as marketingToolsIcsValidatorRouteImport } from './../../routes/(marketing)/tools/ics-validator'
+import { Route as marketingToolsIcsToCsvRouteImport } from './../../routes/(marketing)/tools/ics-to-csv'
 import { Route as marketingToolsIcsGeneratorRouteImport } from './../../routes/(marketing)/tools/ics-generator'
+import { Route as marketingToolsCsvToIcsRouteImport } from './../../routes/(marketing)/tools/csv-to-ics'
 import { Route as marketingRecipesSlugRouteImport } from './../../routes/(marketing)/recipes/$slug'
 import { Route as marketingGuidesSlugRouteImport } from './../../routes/(marketing)/guides/$slug'
 import { Route as marketingDocsSlugRouteImport } from './../../routes/(marketing)/docs/$slug'
@@ -247,12 +250,28 @@ const marketingToolsIcsViewerRoute = marketingToolsIcsViewerRouteImport.update({
   path: '/tools/ics-viewer',
   getParentRoute: () => marketingRouteRoute,
 } as any)
+const marketingToolsIcsValidatorRoute =
+  marketingToolsIcsValidatorRouteImport.update({
+    id: '/tools/ics-validator',
+    path: '/tools/ics-validator',
+    getParentRoute: () => marketingRouteRoute,
+  } as any)
+const marketingToolsIcsToCsvRoute = marketingToolsIcsToCsvRouteImport.update({
+  id: '/tools/ics-to-csv',
+  path: '/tools/ics-to-csv',
+  getParentRoute: () => marketingRouteRoute,
+} as any)
 const marketingToolsIcsGeneratorRoute =
   marketingToolsIcsGeneratorRouteImport.update({
     id: '/tools/ics-generator',
     path: '/tools/ics-generator',
     getParentRoute: () => marketingRouteRoute,
   } as any)
+const marketingToolsCsvToIcsRoute = marketingToolsCsvToIcsRouteImport.update({
+  id: '/tools/csv-to-ics',
+  path: '/tools/csv-to-ics',
+  getParentRoute: () => marketingRouteRoute,
+} as any)
 const marketingRecipesSlugRoute = marketingRecipesSlugRouteImport.update({
   id: '/recipes/$slug',
   path: '/recipes/$slug',
@@ -492,7 +511,10 @@ export interface FileRoutesByFullPath {
   '/docs/$slug': typeof marketingDocsSlugRoute
   '/guides/$slug': typeof marketingGuidesSlugRoute
   '/recipes/$slug': typeof marketingRecipesSlugRoute
+  '/tools/csv-to-ics': typeof marketingToolsCsvToIcsRoute
   '/tools/ics-generator': typeof marketingToolsIcsGeneratorRoute
+  '/tools/ics-to-csv': typeof marketingToolsIcsToCsvRoute
+  '/tools/ics-validator': typeof marketingToolsIcsValidatorRoute
   '/tools/ics-viewer': typeof marketingToolsIcsViewerRoute
   '/auth/google': typeof oauthAuthGoogleRoute
   '/auth/outlook': typeof oauthAuthOutlookRoute
@@ -555,7 +577,10 @@ export interface FileRoutesByTo {
   '/docs/$slug': typeof marketingDocsSlugRoute
   '/guides/$slug': typeof marketingGuidesSlugRoute
   '/recipes/$slug': typeof marketingRecipesSlugRoute
+  '/tools/csv-to-ics': typeof marketingToolsCsvToIcsRoute
   '/tools/ics-generator': typeof marketingToolsIcsGeneratorRoute
+  '/tools/ics-to-csv': typeof marketingToolsIcsToCsvRoute
+  '/tools/ics-validator': typeof marketingToolsIcsValidatorRoute
   '/tools/ics-viewer': typeof marketingToolsIcsViewerRoute
   '/auth/google': typeof oauthAuthGoogleRoute
   '/auth/outlook': typeof oauthAuthOutlookRoute
@@ -628,7 +653,10 @@ export interface FileRoutesById {
   '/(marketing)/docs/$slug': typeof marketingDocsSlugRoute
   '/(marketing)/guides/$slug': typeof marketingGuidesSlugRoute
   '/(marketing)/recipes/$slug': typeof marketingRecipesSlugRoute
+  '/(marketing)/tools/csv-to-ics': typeof marketingToolsCsvToIcsRoute
   '/(marketing)/tools/ics-generator': typeof marketingToolsIcsGeneratorRoute
+  '/(marketing)/tools/ics-to-csv': typeof marketingToolsIcsToCsvRoute
+  '/(marketing)/tools/ics-validator': typeof marketingToolsIcsValidatorRoute
   '/(marketing)/tools/ics-viewer': typeof marketingToolsIcsViewerRoute
   '/(oauth)/auth/google': typeof oauthAuthGoogleRoute
   '/(oauth)/auth/outlook': typeof oauthAuthOutlookRoute
@@ -698,7 +726,10 @@ export interface FileRouteTypes {
     | '/docs/$slug'
     | '/guides/$slug'
     | '/recipes/$slug'
+    | '/tools/csv-to-ics'
     | '/tools/ics-generator'
+    | '/tools/ics-to-csv'
+    | '/tools/ics-validator'
     | '/tools/ics-viewer'
     | '/auth/google'
     | '/auth/outlook'
@@ -761,7 +792,10 @@ export interface FileRouteTypes {
     | '/docs/$slug'
     | '/guides/$slug'
     | '/recipes/$slug'
+    | '/tools/csv-to-ics'
     | '/tools/ics-generator'
+    | '/tools/ics-to-csv'
+    | '/tools/ics-validator'
     | '/tools/ics-viewer'
     | '/auth/google'
     | '/auth/outlook'
@@ -833,7 +867,10 @@ export interface FileRouteTypes {
     | '/(marketing)/docs/$slug'
     | '/(marketing)/guides/$slug'
     | '/(marketing)/recipes/$slug'
+    | '/(marketing)/tools/csv-to-ics'
     | '/(marketing)/tools/ics-generator'
+    | '/(marketing)/tools/ics-to-csv'
+    | '/(marketing)/tools/ics-validator'
     | '/(marketing)/tools/ics-viewer'
     | '/(oauth)/auth/google'
     | '/(oauth)/auth/outlook'
@@ -1117,11 +1154,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof marketingToolsIcsViewerRouteImport
       parentRoute: typeof marketingRouteRoute
     }
+    '/(marketing)/tools/ics-validator': {
+      id: '/(marketing)/tools/ics-validator'
+      path: '/tools/ics-validator'
+      fullPath: '/tools/ics-validator'
+      preLoaderRoute: typeof marketingToolsIcsValidatorRouteImport
+      parentRoute: typeof marketingRouteRoute
+    }
+    '/(marketing)/tools/ics-to-csv': {
+      id: '/(marketing)/tools/ics-to-csv'
+      path: '/tools/ics-to-csv'
+      fullPath: '/tools/ics-to-csv'
+      preLoaderRoute: typeof marketingToolsIcsToCsvRouteImport
+      parentRoute: typeof marketingRouteRoute
+    }
     '/(marketing)/tools/ics-generator': {
       id: '/(marketing)/tools/ics-generator'
       path: '/tools/ics-generator'
       fullPath: '/tools/ics-generator'
       preLoaderRoute: typeof marketingToolsIcsGeneratorRouteImport
+      parentRoute: typeof marketingRouteRoute
+    }
+    '/(marketing)/tools/csv-to-ics': {
+      id: '/(marketing)/tools/csv-to-ics'
+      path: '/tools/csv-to-ics'
+      fullPath: '/tools/csv-to-ics'
+      preLoaderRoute: typeof marketingToolsCsvToIcsRouteImport
       parentRoute: typeof marketingRouteRoute
     }
     '/(marketing)/recipes/$slug': {
@@ -1576,7 +1634,10 @@ interface marketingRouteRouteChildren {
   marketingDocsSlugRoute: typeof marketingDocsSlugRoute
   marketingGuidesSlugRoute: typeof marketingGuidesSlugRoute
   marketingRecipesSlugRoute: typeof marketingRecipesSlugRoute
+  marketingToolsCsvToIcsRoute: typeof marketingToolsCsvToIcsRoute
   marketingToolsIcsGeneratorRoute: typeof marketingToolsIcsGeneratorRoute
+  marketingToolsIcsToCsvRoute: typeof marketingToolsIcsToCsvRoute
+  marketingToolsIcsValidatorRoute: typeof marketingToolsIcsValidatorRoute
   marketingToolsIcsViewerRoute: typeof marketingToolsIcsViewerRoute
   marketingCompareIndexRoute: typeof marketingCompareIndexRoute
   marketingDocsIndexRoute: typeof marketingDocsIndexRoute
@@ -1601,7 +1662,10 @@ const marketingRouteRouteChildren: marketingRouteRouteChildren = {
   marketingDocsSlugRoute: marketingDocsSlugRoute,
   marketingGuidesSlugRoute: marketingGuidesSlugRoute,
   marketingRecipesSlugRoute: marketingRecipesSlugRoute,
+  marketingToolsCsvToIcsRoute: marketingToolsCsvToIcsRoute,
   marketingToolsIcsGeneratorRoute: marketingToolsIcsGeneratorRoute,
+  marketingToolsIcsToCsvRoute: marketingToolsIcsToCsvRoute,
+  marketingToolsIcsValidatorRoute: marketingToolsIcsValidatorRoute,
   marketingToolsIcsViewerRoute: marketingToolsIcsViewerRoute,
   marketingCompareIndexRoute: marketingCompareIndexRoute,
   marketingDocsIndexRoute: marketingDocsIndexRoute,

@@ -41,6 +41,9 @@ import { Route as AboutRoute } from "../../src/routes/(marketing)/about";
 import { Route as SelfHostingRoute } from "../../src/routes/(marketing)/self-hosting";
 import { Route as IcsGeneratorRoute } from "../../src/routes/(marketing)/tools/ics-generator";
 import { Route as IcsViewerRoute } from "../../src/routes/(marketing)/tools/ics-viewer";
+import { Route as IcsValidatorRoute } from "../../src/routes/(marketing)/tools/ics-validator";
+import { Route as IcsToCsvRoute } from "../../src/routes/(marketing)/tools/ics-to-csv";
+import { Route as CsvToIcsRoute } from "../../src/routes/(marketing)/tools/csv-to-ics";
 import { Route as CompareIndexRoute } from "../../src/routes/(marketing)/compare/index";
 import { Route as ChangelogIndexRoute } from "../../src/routes/(marketing)/changelog/index";
 import { Route as DocsIndexRoute } from "../../src/routes/(marketing)/docs/index";
@@ -75,6 +78,9 @@ const indexableRoutes: Record<string, HeadRoute> = {
   "/terms": TermsRoute as unknown as HeadRoute,
   "/tools/ics-generator": IcsGeneratorRoute as unknown as HeadRoute,
   "/tools/ics-viewer": IcsViewerRoute as unknown as HeadRoute,
+  "/tools/ics-validator": IcsValidatorRoute as unknown as HeadRoute,
+  "/tools/ics-to-csv": IcsToCsvRoute as unknown as HeadRoute,
+  "/tools/csv-to-ics": CsvToIcsRoute as unknown as HeadRoute,
 };
 
 function canonicalsOf(route: HeadRoute, params: Record<string, string> = {}): string[] {
