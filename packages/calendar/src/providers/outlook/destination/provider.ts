@@ -57,7 +57,7 @@ import {
 } from "../../../core/utils/mailbox-permits";
 import {
   createEditableEventContentSnapshot,
-  hashEditableEventContentSnapshot,
+  observeEditableEventContent,
 } from "../../../core/events/content-hash";
 
 interface OutlookSyncProviderConfig {
@@ -163,20 +163,18 @@ const toOutlookRemoteEvent = (event: OutlookEvent): RemoteEvent | null => {
   }
 
   const availability = parseRemoteAvailability(event.showAs);
-  const editableContent = createEditableEventContentSnapshot({
-    availability,
-    description: event.body?.content,
-    endTime,
-    isAllDay: event.isAllDay,
-    location: event.location?.displayName,
-    startTime,
-    summary: event.subject ?? "",
-  });
   return {
+    ...observeEditableEventContent({
+      availability,
+      description: event.body?.content,
+      endTime,
+      isAllDay: event.isAllDay,
+      location: event.location?.displayName,
+      startTime,
+      summary: event.subject ?? "",
+    }),
     deleteId: event.id,
     editableAvailability: availability,
-    editableContent,
-    editableContentHash: hashEditableEventContentSnapshot(editableContent),
     endTime,
     isKeeperEvent: event.categories?.includes(KEEPER_CATEGORY) ?? false,
     startTime,

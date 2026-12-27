@@ -14,6 +14,7 @@ import {
   createEditableEventContentHash,
   createEditableEventContentSnapshot,
   createSyncEventContentHash,
+  fingerprintEditableEventContent,
   hashEditableEventContentSnapshot,
 } from "../../../src/core/events/content-hash";
 import type { EventMapping } from "../../../src/core/events/mappings";
@@ -615,7 +616,7 @@ describe("computeSyncOperations", () => {
     const remoteEvent = createRemoteEvent({
       deleteId: mapping.deleteIdentifier,
       editableAvailability: "busy",
-      editableContent: rewrittenContent,
+      editableContent: fingerprintEditableEventContent(rewrittenContent),
       editableContentHash: hashEditableEventContentSnapshot(rewrittenContent),
       endTime: event.endTime,
       isKeeperEvent: true,
@@ -649,7 +650,7 @@ describe("computeSyncOperations", () => {
     const remoteEvent = createRemoteEvent({
       deleteId: mapping.deleteIdentifier,
       editableAvailability: "busy",
-      editableContent: rewrittenContent,
+      editableContent: fingerprintEditableEventContent(rewrittenContent),
       editableContentHash: hashEditableEventContentSnapshot(rewrittenContent),
       endTime: event.endTime,
       isKeeperEvent: true,

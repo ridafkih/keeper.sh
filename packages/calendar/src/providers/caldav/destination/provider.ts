@@ -7,9 +7,8 @@ import {
   isKeeperEvent,
 } from "../../../core/events/identity";
 import {
-  createEditableEventContentSnapshot,
   createSyncEventContentHash,
-  hashEditableEventContentSnapshot,
+  observeEditableEventContent,
 } from "../../../core/events/content-hash";
 import { getErrorMessage } from "../../../core/utils/error";
 import { resolveTimeRangeEnd } from "../../../core/events/time-range";
@@ -277,21 +276,20 @@ const parseCalendarObjectEvents = (data: string): ParsedCalendarEvent[] => {
 };
 
 const toCalDAVRemoteEvent = (parsed: ParsedCalendarEvent, objectPath: string): RemoteEvent => {
-  const editableContent = createEditableEventContentSnapshot({
-    availability: parsed.availability,
-    description: parsed.description,
-    endTime: parsed.endTime,
-    isAllDay: parsed.isAllDay,
-    location: parsed.location,
-    startTime: parsed.startTime,
-    summary: parsed.title ?? "",
-  });
+  const { description, location, title, ...remote } = parsed;
   return {
-    ...parsed,
+    ...remote,
+    ...observeEditableEventContent({
+      availability: parsed.availability,
+      description,
+      endTime: parsed.endTime,
+      isAllDay: parsed.isAllDay,
+      location,
+      startTime: parsed.startTime,
+      summary: title ?? "",
+    }),
     deleteId: objectPath,
     editableAvailability: parsed.availability,
-    editableContent,
-    editableContentHash: hashEditableEventContentSnapshot(editableContent),
     supportedAvailabilities: ["busy", "free"],
   };
 };

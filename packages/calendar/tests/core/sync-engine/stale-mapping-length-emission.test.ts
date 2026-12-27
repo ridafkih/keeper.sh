@@ -3,6 +3,7 @@ import { syncCalendar } from "../../../src/core/sync-engine/index";
 import {
   createEditableEventContentSnapshot,
   createSyncEventContentHash,
+  fingerprintEditableEventContent,
   hashEditableEventContentSnapshot,
 } from "../../../src/core/events/content-hash";
 import type { EventMapping } from "../../../src/core/events/mappings";
@@ -52,7 +53,7 @@ const runSync = async (remoteDescription: string): Promise<Record<string, unknow
   const remoteEvent: RemoteEvent = {
     deleteId: mapping.deleteIdentifier,
     editableAvailability: "busy",
-    editableContent: rewrittenContent,
+    editableContent: fingerprintEditableEventContent(rewrittenContent),
     editableContentHash: hashEditableEventContentSnapshot(rewrittenContent),
     endTime: localEvent.endTime,
     isKeeperEvent: true,
