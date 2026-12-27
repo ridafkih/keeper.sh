@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { FREE_TIME_PICKER_URI } from "./apps/app-view-uris";
 import { ADDITIVE, DESTRUCTIVE, READ_ONLY, ToolInputError, apiFetch, apiFetchRaw } from "./tool-api";
 import type { KeeperMcpToolDefinition, KeeperToolContext } from "./tool-api";
 import { createCalendarLinkToolset } from "./tools/calendar-link-tools";
@@ -438,6 +439,10 @@ const createEventToolset = (): KeeperEventToolset => ({
         .optional()
         .describe("Treat all-day events as non-blocking"),
       limit: z.number().int().positive().optional().describe("Maximum number of slots to return"),
+    },
+    view: {
+      resourceUri: FREE_TIME_PICKER_URI,
+      toStructuredContent: (freeTime) => freeTime,
     },
     execute: async (context, input) => {
       if (!input || !isEventRangeInput(input)) {

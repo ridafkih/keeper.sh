@@ -4,12 +4,13 @@
   "type": "module",
   "main": "src/index.ts",
   "scripts": {
-    "dev": "ICU_TIMEZONE_FILES_DIR=../../docker/icu-timezone ../../scripts/with-build-identity.sh bun run --hot src/index.ts",
-    "build": "bun scripts/build.ts",
+    "dev": "bun run views && ICU_TIMEZONE_FILES_DIR=../../docker/icu-timezone ../../scripts/with-build-identity.sh bun run --hot src/index.ts",
+    "build": "bun run views && bun scripts/build.ts",
     "start": "ICU_TIMEZONE_FILES_DIR=../../docker/icu-timezone ../../scripts/with-build-identity.sh bun run dist/index.js",
-    "types": "tsc --noEmit",
-    "test": "ICU_TIMEZONE_FILES_DIR=../../docker/icu-timezone vitest run",
-    "lint": "oxlint ."
+    "types": "bun run views && tsc --noEmit && tsc --noEmit -p views",
+    "test": "bun run views && ICU_TIMEZONE_FILES_DIR=../../docker/icu-timezone vitest run",
+    "lint": "oxlint .",
+    "views": "bun scripts/build-views.ts"
   },
   "dependencies": {
     "@keeper.sh/auth": "workspace:*",
@@ -26,8 +27,13 @@
   },
   "devDependencies": {
     "@keeper.sh/typescript-config": "workspace:*",
+    "@preact/preset-vite": "2.10.6",
+    "@tailwindcss/vite": "^4.2.1",
     "@types/bun": "latest",
+    "preact": "^10.29.8",
     "typescript": "5.9.3",
+    "vite": "^8.0.0",
+    "vite-plugin-singlefile": "2.3.4",
     "vitest": "^4.1.4"
   }
 }
