@@ -7,9 +7,9 @@ import { jwt as jwtPlugin } from "better-auth/plugins";
 import { oauthProvider } from "@better-auth/oauth-provider";
 import { oauthProviderResourceClient } from "@better-auth/oauth-provider/resource-client";
 import { passkey as passkeyPlugin } from "@better-auth/passkey";
-import { checkout, polar, portal } from "@polar-sh/better-auth";
 import type { Polar } from "@polar-sh/sdk";
 import { Resend } from "resend";
+import { billing } from "./plugins/billing";
 import { usernameOnly } from "./plugins/username-only";
 import { deletePolarCustomerByExternalId } from "./polar-customer-delete";
 import { createPolarClient } from "./polar-client";
@@ -258,15 +258,10 @@ const createAuth = (config: AuthConfig) => {
     const checkoutSuccessUrl = buildCheckoutSuccessUrl();
 
     plugins.push(
-      polar({
+      billing({
         client: polarClient,
-        createCustomerOnSignUp: true,
-        use: [
-          checkout({
-            successUrl: checkoutSuccessUrl,
-          }),
-          portal(),
-        ],
+        logError: (message) => observation.logger.log("error", message),
+        successUrl: checkoutSuccessUrl,
       }),
     );
   }
