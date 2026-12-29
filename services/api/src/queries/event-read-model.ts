@@ -277,6 +277,7 @@ const toKeeperEvent = (
 });
 
 export {
+  createOccurrenceEventId,
   materializeSyncedEvents,
   parseEventReference,
   projectSyncedEvents,

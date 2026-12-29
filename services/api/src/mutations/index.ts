@@ -2,9 +2,11 @@ import { eventStatesTable, userEventsTable } from "@keeper.sh/database/schema";
 import { eq } from "drizzle-orm";
 import type { KeeperDatabase } from "@/types";
 import type {
+  EventEditScope,
   EventInput,
   EventUpdateInput,
   EventActionResult,
+  EventUpdateResult,
   EventCreateResult,
   PendingInvite,
   ProviderCredentials,
@@ -13,9 +15,15 @@ import type {
 } from "@/types";
 import { createCoordinatedRefresher, resolveIsAllDayEvent } from "@keeper.sh/calendar";
 import type { RedisRateLimiter, RefreshLockStore } from "@keeper.sh/calendar";
+import { CALDAV_PROVIDERS } from "./providers/caldav-providers";
 import { resolveCredentialsByCalendarId, resolveCredentialsByEventId } from "./resolve-credentials";
 import type { EventSource } from "./resolve-credentials";
 import { resolveSyncedEventWriteError } from "./synced-event-write";
+import {
+  deleteRecurringEvent,
+  isRecurringSyncedEvent,
+  updateRecurringEvent,
+} from "./recurrence/recurring-event";
 import { getEvent } from "@/queries/get-event";
 import { parseEventReference } from "@/queries/event-read-model";
 import {
@@ -59,8 +67,6 @@ interface MutationDependencies {
 }
 
 const TOKEN_REFRESH_BUFFER_MS = 60_000;
-
-const CALDAV_PROVIDERS = new Set(["caldav", "fastmail", "icloud"]);
 
 const ensureValidAccessToken = async (
   provider: string,
@@ -450,7 +456,8 @@ const updateEventMutation = async (
   userId: string,
   eventId: string,
   requestedUpdates: EventUpdateInput,
-): Promise<EventActionResult> => {
+  scope?: EventEditScope,
+): Promise<EventUpdateResult> => {
   const resolved = await resolveCredentialsByEventId(deps.database, userId, eventId);
 
   if (!resolved) {
@@ -492,6 +499,10 @@ const updateEventMutation = async (
     return canonical;
   }
   const updates = canonical.value;
+
+  if (isRecurringSyncedEvent(resolved)) {
+    return updateRecurringEvent(deps, userId, { ...resolved, sourceEventUid }, updates, scope);
+  }
 
   const completedUpdates = completeUpdateRange(updates, stored);
 
@@ -569,6 +580,7 @@ const deleteEventMutation = async (
   deps: MutationDependencies,
   userId: string,
   eventId: string,
+  scope?: EventEditScope,
 ): Promise<EventActionResult> => {
   const resolved = await resolveCredentialsByEventId(deps.database, userId, eventId);
 
@@ -589,6 +601,10 @@ const deleteEventMutation = async (
   }
 
   const { credentials, eventSource, sourceEventId, sourceEventUid } = resolved;
+
+  if (sourceEventUid && isRecurringSyncedEvent(resolved)) {
+    return deleteRecurringEvent(deps, userId, { ...resolved, sourceEventUid }, scope);
+  }
 
   if (sourceEventUid) {
     const providerResult = await dispatchDeleteEvent(credentials, { sourceEventId, sourceEventUid }, deps);

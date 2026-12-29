@@ -152,6 +152,7 @@ interface ResolvedEventCredentials {
   occurrenceStart: Date | null;
   sourceEventId: string | null;
   sourceEventUid: string | null;
+  startTimeZone: string | null;
   eventSource: EventSource;
 }
 
@@ -171,7 +172,7 @@ const resolveCredentialsByEventId = async (
   }
 
   if (userResult) {
-    return { ...userResult, isRecurring: false, occurrenceStart: null, eventSource: "user" };
+    return { ...userResult, isRecurring: false, occurrenceStart: null, startTimeZone: null, eventSource: "user" };
   }
 
   const [syncedEvent] = await database
@@ -181,6 +182,7 @@ const resolveCredentialsByEventId = async (
       sourceEventUid: eventStatesTable.sourceEventUid,
       recurrenceId: eventStatesTable.recurrenceId,
       recurrenceRule: eventStatesTable.recurrenceRule,
+      startTimeZone: eventStatesTable.startTimeZone,
     })
     .from(eventStatesTable)
     .innerJoin(calendarsTable, eq(eventStatesTable.calendarId, calendarsTable.id))
@@ -208,6 +210,7 @@ const resolveCredentialsByEventId = async (
     occurrenceStart: reference.occurrenceStart ?? syncedEvent.recurrenceId,
     sourceEventId: syncedEvent.sourceEventId,
     sourceEventUid: syncedEvent.sourceEventUid,
+    startTimeZone: syncedEvent.startTimeZone,
     eventSource: "synced",
   };
 };

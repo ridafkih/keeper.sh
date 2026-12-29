@@ -2,12 +2,8 @@ import { isKeeperEvent } from "@keeper.sh/calendar";
 import type { ResolvedEventCredentials } from "./resolve-credentials";
 
 const resolveSyncedEventWriteError = (
-  resolved: Pick<ResolvedEventCredentials, "isRecurring" | "occurrenceStart" | "sourceEventUid">,
+  resolved: Pick<ResolvedEventCredentials, "sourceEventUid">,
 ): string | null => {
-  if (resolved.isRecurring || resolved.occurrenceStart) {
-    return "Recurring events from a connected calendar cannot be modified yet.";
-  }
-
   if (!resolved.sourceEventUid) {
     return "Event cannot be modified (no source UID).";
   }
