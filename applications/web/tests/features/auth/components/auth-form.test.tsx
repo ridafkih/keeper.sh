@@ -5,6 +5,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import type { AuthCapabilities } from "@/lib/auth-capabilities";
 import { AuthForm, type AuthScreenCopy } from "../../../../src/features/auth/components/auth-form";
+import { SignUpsDisabled } from "../../../../src/features/auth/components/sign-ups-disabled";
+import { resolveCallbackErrorMessage } from "../../../../src/lib/auth-callback-error";
 
 const { passkeySignInMock, socialSignInMock, omitMotionProps } = vi.hoisted(() => {
   const passkeySignInMock = vi.fn(() => Promise.resolve({ error: null }));
@@ -243,6 +245,58 @@ describe("AuthForm", () => {
     expect(markup).not.toContain("<div>or</div>");
     expect(markup).toContain("Sign in with SSO");
     expect(markup).not.toContain("Register");
+  });
+
+  it("hides the registration link but keeps sign-in when sign-ups are disabled", () => {
+    const markup = renderToStaticMarkup(
+      <AuthForm capabilities={{ ...capabilities, disableSignUp: true }} copy={copy} />,
+    );
+
+    expect(markup).toContain('name="email"');
+    expect(markup).not.toContain("Register");
+    expect(markup).not.toContain("/register");
+  });
+
+  it("shows why a provider sign-in was sent back", () => {
+    const markup = renderToStaticMarkup(
+      <AuthForm
+        capabilities={{ ...capabilities, disableSignUp: true }}
+        copy={copy}
+        callbackError={resolveCallbackErrorMessage("signup_disabled")}
+      />,
+    );
+
+    expect(markup).toContain("sign-ups are disabled on this instance");
+  });
+
+  it("points sign-in on the sign-ups disabled notice at the login page", () => {
+    const markup = renderToStaticMarkup(<SignUpsDisabled authorizationSearch={{ state: "abc" }} />);
+
+    expect(markup).toContain("Sign-ups are disabled");
+    expect(markup).toContain('href="/login?state=abc"');
+    expect(markup).not.toContain("<form");
+  });
+
+  it("returns refused provider sign-ins to the login page when sign-ups are disabled", async () => {
+    socialSignInMock.mockClear();
+
+    await renderInDom(
+      <AuthForm
+        capabilities={{
+          ...capabilities,
+          disableSignUp: true,
+          socialProviders: { google: true, microsoft: false },
+        }}
+        copy={copy}
+      />,
+      async (container) => {
+        await clickButtonWithText(container, "Sign in with Google");
+
+        expect(socialSignInMock).toHaveBeenCalledWith(
+          expect.objectContaining({ errorCallbackURL: "/login", provider: "google" }),
+        );
+      },
+    );
   });
 
   it("keeps email autofill semantics for registration", () => {
