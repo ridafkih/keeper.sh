@@ -96,5 +96,5 @@ const resolveEventTiming = (updates: EventUpdateInput, current: EventTiming): Ev
 const getDuration = ({ endTime, startTime }: OccurrenceTimes): number =>
   endTime.getTime() - startTime.getTime();
 
-export { getDuration, isSameForm, resolveEventTiming };
+export { getDuration, isSameForm, resolveEventTiming, resolveRequestedForm };
 export type { EventTiming };

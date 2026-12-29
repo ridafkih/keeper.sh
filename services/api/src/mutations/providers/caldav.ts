@@ -17,6 +17,7 @@ import type {
   SeriesOccurrenceReference,
   SeriesSavePlan,
 } from "../recurrence/plan-series-edit";
+import { patchCalendarObject } from "./patch-calendar-object";
 import { resolveRepresentableIsoRange } from "./representable-range";
 
 interface CalDAVCredentials {
@@ -279,58 +280,6 @@ const fetchCalendarObject = async (
   return queryCalendarObjectByUid(client, collectionUrl, sourceEventUid);
 };
 
-const resolveEventIsAllDay = (updates: EventUpdateInput, event: IcsEvent): boolean => {
-  if (updates.isAllDay === true || updates.isAllDay === false) {
-    return updates.isAllDay;
-  }
-  return event.start?.type === "DATE";
-};
-
-const resolveTransparency = (availability: string): "TRANSPARENT" | "OPAQUE" => {
-  if (availability === "free") {
-    return "TRANSPARENT";
-  }
-  return "OPAQUE";
-};
-
-const applyUpdatesToEvent = (event: IcsEvent, updates: EventUpdateInput): IcsEvent => {
-  const updated = { ...event };
-
-  // Preserve the event's existing timezone unless the update overrides it.
-  const timezone = updates.startTimeZone ?? event.start?.local?.timezone;
-
-  if ("title" in updates && typeof updates.title === "string") {
-    updated.summary = updates.title;
-  }
-  if ("description" in updates) {
-    updated.description = updates.description;
-  }
-  if ("location" in updates) {
-    updated.location = updates.location;
-  }
-  const isAllDay = resolveEventIsAllDay(updates, event);
-  if (typeof updates.startTime === "string" && typeof updates.endTime === "string") {
-    const range = resolveRepresentableIsoRange({
-      endTime: updates.endTime,
-      isAllDay,
-      startTime: updates.startTime,
-    });
-    updated.start = buildZonedIcsDate(new Date(range.startTime), timezone, isAllDay);
-    updated.end = buildZonedIcsDate(new Date(range.endTime), timezone, isAllDay);
-  } else if (typeof updates.startTime === "string") {
-    updated.start = buildZonedIcsDate(new Date(updates.startTime), timezone, isAllDay);
-  } else if (typeof updates.endTime === "string") {
-    updated.end = buildZonedIcsDate(new Date(updates.endTime), timezone, isAllDay);
-  }
-  if ("availability" in updates && typeof updates.availability === "string") {
-    updated.timeTransparent = resolveTransparency(updates.availability);
-  }
-
-  updated.stamp = { date: new Date() };
-
-  return updated;
-};
-
 const updateCalDAVEvent = async (
   credentials: CalDAVCredentials,
   sourceEventUid: string,
@@ -344,16 +293,11 @@ const updateCalDAVEvent = async (
       return { success: false, error: "Event not found on CalDAV server." };
     }
 
-    const calendar = parseIcsString(existing.data);
-    const [event] = calendar.events ?? [];
+    const icsString = patchCalendarObject(existing.data, sourceEventUid, updates, new Date());
 
-    if (!event) {
+    if (icsString === null) {
       return { success: false, error: "Could not parse event from CalDAV server." };
     }
-
-    const updatedEvent = applyUpdatesToEvent(event, updates);
-    const updatedCalendar = buildIcsCalendar([updatedEvent]);
-    const icsString = generateIcsCalendar(updatedCalendar);
 
     const response = await client.updateCalendarObject({
       calendarObject: {

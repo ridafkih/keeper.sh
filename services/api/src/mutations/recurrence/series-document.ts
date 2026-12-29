@@ -265,6 +265,7 @@ export {
   createOverride,
   ensureTimeZoneDefinition,
   listDetailUpdates,
+  listEventComponents,
   listExcludedSlots,
   markRevised,
   readDetail,
