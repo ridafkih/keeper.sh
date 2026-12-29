@@ -84,9 +84,11 @@ type KeeperMcpToolset = KeeperEventToolset
   & KeeperIcalFeedToolset
   & KeeperFeedbackToolset;
 
+const isoDatetimeSchema = z.string().datetime({ offset: true });
+
 const eventRangeSchema = {
-  from: z.string().datetime(),
-  to: z.string().datetime(),
+  from: isoDatetimeSchema,
+  to: isoDatetimeSchema,
   timezone: z.string().describe("IANA timezone identifier (e.g. America/New_York)"),
 } satisfies Record<string, z.ZodTypeAny>;
 
@@ -231,8 +233,8 @@ const createEventToolset = (): KeeperEventToolset => ({
     description:
       "Get the number of calendar events. Optionally provide a date range with 'from' and 'to' ISO 8601 datetimes, and an IANA timezone (e.g. America/New_York) so all-day events count on that zone's local days.",
     inputSchema: {
-      from: z.string().datetime().optional().describe("Start of date range (ISO 8601)"),
-      to: z.string().datetime().optional().describe("End of date range (ISO 8601)"),
+      from: isoDatetimeSchema.optional().describe("Start of date range (ISO 8601)"),
+      to: isoDatetimeSchema.optional().describe("End of date range (ISO 8601)"),
       timezone: z
         .string()
         .optional()
@@ -291,8 +293,8 @@ const createEventToolset = (): KeeperEventToolset => ({
       title: z.string().describe("Event title"),
       description: z.string().optional().describe("Event description"),
       location: z.string().optional().describe("Event location"),
-      startTime: z.string().datetime().describe("Start time in ISO 8601 format"),
-      endTime: z.string().datetime().describe("End time in ISO 8601 format"),
+      startTime: isoDatetimeSchema.describe("Start time in ISO 8601 format"),
+      endTime: isoDatetimeSchema.describe("End time in ISO 8601 format"),
       isAllDay: z.boolean().optional().describe("Whether the event is all-day"),
       availability: z.enum(["busy", "free"]).optional().describe("Availability status"),
       timezone: z
@@ -320,8 +322,8 @@ const createEventToolset = (): KeeperEventToolset => ({
       title: z.string().optional().describe("Updated event title"),
       description: z.string().optional().describe("Updated event description"),
       location: z.string().optional().describe("Updated event location"),
-      startTime: z.string().datetime().optional().describe("Updated start time"),
-      endTime: z.string().datetime().optional().describe("Updated end time"),
+      startTime: isoDatetimeSchema.optional().describe("Updated start time"),
+      endTime: isoDatetimeSchema.optional().describe("Updated end time"),
       isAllDay: z.boolean().optional().describe("Whether the event is all-day"),
       availability: z.enum(["busy", "free"]).optional().describe("Updated availability"),
       timezone: z
