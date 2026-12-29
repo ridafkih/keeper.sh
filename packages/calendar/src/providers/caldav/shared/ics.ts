@@ -334,8 +334,11 @@ const parseICalCalendarsToRemoteEvents = (
   };
 };
 
-const parseICalToRemoteEvents = (icsString: string): ParsedCalendarEvent[] => {
-  const resources = parseICalCalendarsToRemoteEvents([icsString]);
+const parseICalToRemoteEvents = (
+  icsString: string,
+  options: ParseICalCalendarsOptions = {},
+): ParsedCalendarEvent[] => {
+  const resources = parseICalCalendarsToRemoteEvents([icsString], options);
   assertAllEventsSupported(resources);
   return resources.events;
 };

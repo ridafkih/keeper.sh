@@ -6,6 +6,7 @@ export {
   type CalendarDiscoveryCache,
 } from "./shared/discovery-cache";
 export { createCalDAVSourceFetcher, type CalDAVSourceFetcherConfig } from "./source/fetch-adapter";
+export { parseCalDAVSourceEvents } from "./source/window";
 export { isCalDAVAuthenticationError } from "./source/auth-error-classification";
 export { createCalDAVSyncProvider, type CalDAVSyncProviderConfig } from "./destination/provider";
 
