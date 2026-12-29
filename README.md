@@ -192,6 +192,7 @@ There are seven images currently available: two designed for convenience, and fi
 | OIDC_SCOPES                    | `api`         | Optional. Comma-separated scopes to request from the OIDC issuer. Defaults to `openid,profile,email`.<br><br>e.g. `openid,profile,email,groups`                                                                                    |
 | OIDC_TRUST_EMAIL_VERIFIED      | `api`         | Optional. Set to `true` to trust the OIDC provider's `email_verified` claim, so a sign-in links to an existing account with the same verified email. Defaults to `false`. Only enable it if your provider verifies every email address it asserts. |
 | DISABLE_LOCAL_AUTH             | `api`         | Optional. Set to `true` to turn off username and email/password sign-in and sign-up. Google and Microsoft sign-in stay available while their client credentials are set. Only takes effect when `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` are all set. |
+| DISABLE_SIGN_UP                | `api`         | Optional. Set to `true` to stop new accounts from being created, by any sign-in method. Existing accounts keep signing in. Create your own account first; see [Disabling sign-ups](#disabling-sign-ups). Defaults to `false`. Any value other than `true` or `false` stops the service at startup. |
 | POSTGRES_PASSWORD              | `standalone`  | Optional. Custom password for the internal PostgreSQL database in `keeper-standalone`. If unset, defaults to `keeper`. The database is not exposed outside the container, so this is low risk, but can be set for defense in depth. |
 | BLOCK_PRIVATE_RESOLUTION       | `api`, `cron`, `worker` | Optional. Set to `true` to block outbound fetches (ICS subscriptions, CalDAV servers) from resolving to private/reserved network addresses. Prevents SSRF. Defaults to `false` for backward compatibility with self-hosted setups that use local CalDAV/ICS servers. Always on when `COMMERCIAL_MODE` is `true`, whatever this is set to. Each service logs the effective setting once at startup. |
 | PRIVATE_RESOLUTION_WHITELIST   | `api`, `cron`, `worker` | Optional. Comma-separated hosts that stay reachable while private addresses are blocked, matched against the host of the URL, including the port when the URL has one.<br><br>e.g. `nas.local:5232,192.168.1.20` |
@@ -327,6 +328,21 @@ Once everyone who needs one has linked their account, you can turn off username 
 ```
 
 This turns off username and password sign-in and sign-up on the server, not just in the interface. Google and Microsoft sign-in aren't affected: they stay available while `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` or `MICROSOFT_CLIENT_ID`/`MICROSOFT_CLIENT_SECRET` are set, which calendar sync with those providers also needs. It only takes effect when the OIDC client is fully configured, so setting it alone can't lock you out.
+
+### Disabling sign-ups
+
+Anyone who can reach your instance can create an account on it by default. Once everyone who needs an account has one, set this on the container running the API (`keeper-standalone`, `keeper-services`, or `keeper-api`) and recreate it:
+
+```yaml
+    environment:
+      DISABLE_SIGN_UP: "true"
+```
+
+The API then refuses every new account: username, email and password, and first-time sign-ins through Google, Microsoft or OIDC. Existing accounts keep signing in and can still link other sign-in methods from settings. The registration link is hidden, and the registration page says that sign-ups are disabled.
+
+> [!IMPORTANT]
+>
+> Create your own account before turning this on. There is no exception for the first account, so an empty instance with `DISABLE_SIGN_UP` set to `true` has nobody who can sign in. If that happens, or you need to add someone later, set it to `false`, recreate the container, register the account, then set it back to `true`.
 
 ## Standalone Container
 
