@@ -95,6 +95,11 @@ describe("resolveAuthCapabilities", () => {
     expect(capabilities.disableLocalAuth).toBe(true);
   });
 
+  it("reports disabled sign-ups only when they are disabled", () => {
+    expect(resolveAuthCapabilities({ disableSignUp: true }).disableSignUp).toBe(true);
+    expect("disableSignUp" in resolveAuthCapabilities({ disableSignUp: false })).toBe(false);
+  });
+
   it("exposes the configured oidc provider name when oidc is enabled", () => {
     const capabilities = resolveAuthCapabilities({
       oidcClientId: "oidc-client-id",

@@ -22,6 +22,7 @@ interface OidcConfig {
   clientId: string;
   clientSecret: string;
   scopes?: string[] | null;
+  disableSignUp: boolean;
   trustEmailVerified: boolean;
 }
 
@@ -116,6 +117,7 @@ const createOidcPlugin = (config: OidcConfig): BetterAuthPlugin =>
       {
         clientId: config.clientId,
         clientSecret: config.clientSecret,
+        disableSignUp: config.disableSignUp,
         discoveryUrl: resolveOidcDiscoveryUrl(config.issuerUrl),
         mapProfileToUser: (profile: OidcProfile) =>
           mapOidcProfileToUser(profile, { trustEmailVerified: config.trustEmailVerified }),
@@ -129,6 +131,7 @@ const createOidcPlugin = (config: OidcConfig): BetterAuthPlugin =>
 
 interface OidcPluginSettings {
   baseUrl: string;
+  disableSignUp: boolean;
   enabled: boolean;
   issuerUrl?: string;
   clientId?: string;

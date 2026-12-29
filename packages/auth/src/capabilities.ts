@@ -12,6 +12,7 @@ interface ResolveAuthCapabilitiesConfig {
   oidcClientSecret?: string;
   oidcProviderName?: string;
   disableLocalAuth?: boolean;
+  disableSignUp?: boolean;
   passkeyRpId?: string;
   passkeyOrigin?: string;
 }
@@ -62,6 +63,7 @@ const resolveAuthCapabilities = (
       config.commercialMode && config.passkeyOrigin && config.passkeyRpId,
     ),
     supportsPasswordReset: config.commercialMode ?? false,
+    ...(config.disableSignUp && { disableSignUp: true }),
     ...resolveOidcCapabilities(config),
   });
 

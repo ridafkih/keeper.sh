@@ -26,6 +26,11 @@ import {
   REGISTRATION_EMAIL_DOMAIN_MESSAGE,
   isRegistrationEmailAllowed,
 } from "./registration-email-domains";
+import {
+  EMAIL_SIGN_UP_PATH,
+  createSignUpDisabledError,
+  isSignUpPath,
+} from "./sign-up-availability";
 import { discardSignInTokens } from "./sign-in-tokens";
 import type { McpTokenVersion } from "./mcp-token-version";
 import {
@@ -78,6 +83,7 @@ interface AuthConfig {
   oidcScopes?: string[] | null;
   oidcTrustEmailVerified?: boolean;
   disableLocalAuth?: boolean;
+  disableSignUp?: boolean;
   resendApiKey?: string;
   passkeyRpId?: string;
   passkeyRpName?: string;
@@ -156,8 +162,6 @@ const isMicrosoftEmailOwnershipEstablished = (
   return profile.tid === MICROSOFT_CONSUMER_TENANT_ID;
 };
 
-const EMAIL_SIGN_UP_PATH = "/sign-up/email";
-
 const readSignUpEmail = (body: unknown): string | null => {
   if (typeof body !== "object" || body === null) {
     return null;
@@ -193,6 +197,7 @@ const createAuth = (config: AuthConfig) => {
     oidcScopes,
     oidcTrustEmailVerified = false,
     disableLocalAuth,
+    disableSignUp = false,
     resendApiKey,
     passkeyRpId,
     passkeyRpName,
@@ -225,6 +230,7 @@ const createAuth = (config: AuthConfig) => {
     oidcClientSecret,
     oidcProviderName,
     disableLocalAuth,
+    disableSignUp,
     passkeyOrigin,
     passkeyRpId,
   });
@@ -298,6 +304,7 @@ const createAuth = (config: AuthConfig) => {
     socialProviders.google = {
       clientId: googleClientId,
       clientSecret: googleClientSecret,
+      disableSignUp,
       prompt: "select_account",
     };
   }
@@ -306,6 +313,7 @@ const createAuth = (config: AuthConfig) => {
     socialProviders.microsoft = {
       clientId: microsoftClientId,
       clientSecret: microsoftClientSecret,
+      disableSignUp,
       mapProfileToUser: (profile) => {
         if (isMicrosoftEmailOwnershipEstablished(profile)) {
           return { emailVerified: true };
@@ -343,6 +351,7 @@ const createAuth = (config: AuthConfig) => {
     baseUrl,
     clientId: oidcClientId,
     clientSecret: oidcClientSecret,
+    disableSignUp,
     enabled: oidcEnabled,
     issuerUrl: oidcIssuerUrl,
     scopes: oidcScopes,
@@ -417,6 +426,9 @@ const createAuth = (config: AuthConfig) => {
       user: {
         create: {
           before: (user) => {
+            if (disableSignUp) {
+              return Promise.reject(createSignUpDisabledError());
+            }
             if (oidcEnabled && isLocalAccountEmail(user.email)) {
               return Promise.resolve(false);
             }
@@ -439,6 +451,9 @@ const createAuth = (config: AuthConfig) => {
           throw new APIError("FORBIDDEN", {
             message: "Local authentication is disabled",
           });
+        }
+        if (disableSignUp && isSignUpPath(context.path)) {
+          throw createSignUpDisabledError();
         }
         if (context.path === EMAIL_SIGN_UP_PATH) {
           const email = readSignUpEmail(context.body);

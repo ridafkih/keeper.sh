@@ -101,6 +101,7 @@ const { auth, capabilities: authCapabilities } = createAuth({
   oidcScopes: parseOidcScopes(env.OIDC_SCOPES),
   oidcTrustEmailVerified: env.OIDC_TRUST_EMAIL_VERIFIED,
   disableLocalAuth: env.DISABLE_LOCAL_AUTH ?? false,
+  disableSignUp: env.DISABLE_SIGN_UP,
   resendApiKey: env.RESEND_API_KEY,
   passkeyRpId: env.PASSKEY_RP_ID,
   passkeyRpName: env.PASSKEY_RP_NAME,
