@@ -182,6 +182,29 @@ describe("find_free_time", () => {
     vi.unstubAllGlobals();
   });
 
+  it("forwards the scope of a repeating event", async () => {
+    const requests = stubFetch({ error: "stop here" });
+    const toolset = createKeeperMcpToolset({ feedback: testFeedbackOptions });
+    const eventId = "occurrence:00000000-0000-4000-8000-000000000001:1803078000000";
+
+    await toolset.update_event.execute(context, {
+      eventId,
+      scope: "this_and_following",
+      startTime: "2027-02-16T23:00:00Z",
+    }).catch(() => null);
+    await toolset.delete_event.execute(context, { eventId, scope: "this" });
+    await toolset.delete_event.execute(context, { eventId });
+
+    expect(JSON.parse(requests[0]?.body ?? "")).toEqual({
+      scope: "this_and_following",
+      startTime: "2027-02-16T23:00:00Z",
+    });
+    expect(requests.slice(1).map(({ url }) => url)).toEqual([
+      `https://api.test/api/v1/events/${eventId}?scope=this`,
+      `https://api.test/api/v1/events/${eventId}`,
+    ]);
+  });
+
   it("forwards the range, timezone and duration to the free-time route", async () => {
     const requests = stubFetch(freeTimePayload);
 

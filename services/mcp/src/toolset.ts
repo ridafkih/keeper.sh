@@ -90,6 +90,20 @@ const eventRangeSchema = {
   timezone: z.string().describe("IANA timezone identifier (e.g. America/New_York)"),
 } satisfies Record<string, z.ZodTypeAny>;
 
+const eventEditScopeSchema = z
+  .enum(["this", "this_and_following", "all"])
+  .optional()
+  .describe(
+    "Required when the event repeats: 'this' for only this occurrence, 'this_and_following' for this and every later occurrence (earlier ones stay as they are), 'all' for the whole series including past occurrences",
+  );
+
+const buildDeleteEventPath = (eventId: string, scope: unknown): string => {
+  if (typeof scope !== "string") {
+    return `/api/v1/events/${eventId}`;
+  }
+  return `/api/v1/events/${eventId}?${new URLSearchParams({ scope })}`;
+};
+
 const isEventRangeInput = (
   input: Record<string, unknown>,
 ): input is Record<string, unknown> & { from: string; to: string; timezone: string } =>
@@ -314,7 +328,7 @@ const createEventToolset = (): KeeperEventToolset => ({
     title: "Update event",
     annotations: DESTRUCTIVE,
     description:
-      "Update an existing calendar event. Only provided fields are updated.",
+      "Update an existing calendar event. Only provided fields are updated. For a repeating event, pass the occurrence's ID and a 'scope'; a new startTime moves the series by as much as that occurrence moves, so a weekly Thursday event given a Tuesday start repeats on Tuesdays, and the duration is kept unless endTime is given. Repeating events can be changed on CalDAV calendars (Fastmail, iCloud and others), not yet on Google or Outlook. The returned event carries the ID to use from then on.",
     inputSchema: {
       eventId: z.string().describe("The event ID returned by get_events"),
       title: z.string().optional().describe("Updated event title"),
@@ -328,6 +342,7 @@ const createEventToolset = (): KeeperEventToolset => ({
         .string()
         .optional()
         .describe("IANA timezone identifier (e.g. America/New_York) the event's local time is in"),
+      scope: eventEditScopeSchema,
     },
     execute: (context, input) => {
       if (!input?.eventId || typeof input.eventId !== "string") {
@@ -343,15 +358,17 @@ const createEventToolset = (): KeeperEventToolset => ({
   delete_event: {
     title: "Delete event",
     annotations: DESTRUCTIVE,
-    description: "Delete a calendar event by its ID.",
+    description:
+      "Delete a calendar event by its ID. For a repeating event, pass the occurrence's ID and a 'scope'. Repeating events can be deleted on CalDAV calendars (Fastmail, iCloud and others), not yet on Google or Outlook.",
     inputSchema: {
       eventId: z.string().describe("The event ID returned by get_events"),
+      scope: eventEditScopeSchema,
     },
     execute: async (context, input) => {
       if (!input?.eventId || typeof input.eventId !== "string") {
         throw new ToolInputError("'eventId' is required");
       }
-      await apiFetchRaw(context, `/api/v1/events/${input.eventId}`, {
+      await apiFetchRaw(context, buildDeleteEventPath(input.eventId, input.scope), {
         method: "DELETE",
       });
       return { deleted: true };
