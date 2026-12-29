@@ -154,6 +154,7 @@ const resolveOidcPlugin = ({
 };
 
 export {
+  LOCAL_ACCOUNT_EMAIL_SUFFIX,
   OIDC_PROVIDER_ID,
   isLocalAccountEmail,
   isLocalAuthPath,

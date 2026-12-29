@@ -16,4 +16,9 @@ const createSignUpDisabledError = (): APIError =>
     message: SIGN_UP_DISABLED_MESSAGE,
   });
 
-export { EMAIL_SIGN_UP_PATH, createSignUpDisabledError, isSignUpPath };
+export {
+  EMAIL_SIGN_UP_PATH,
+  USERNAME_SIGN_UP_PATH,
+  createSignUpDisabledError,
+  isSignUpPath,
+};

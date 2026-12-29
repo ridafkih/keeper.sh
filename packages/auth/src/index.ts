@@ -16,7 +16,12 @@ import { createPolarClient } from "./polar-client";
 import { writeAuthStderr } from "./runtime-environment";
 import { resolveAuthCapabilities } from "./capabilities";
 import { buildVerificationEmail } from "./verification-email";
-import { isLocalAccountEmail, isLocalAuthPath, resolveOidcPlugin } from "./oidc";
+import {
+  LOCAL_ACCOUNT_EMAIL_SUFFIX,
+  isLocalAccountEmail,
+  isLocalAuthPath,
+  resolveOidcPlugin,
+} from "./oidc";
 import { readMcpTokenVersion } from "./mcp-token-version";
 import { createAuthObservation } from "./auth-observer";
 import { readSignUpAttribution } from "./sign-up-attribution";
@@ -24,10 +29,12 @@ import { keepSignedInAccount } from "./passkey-session-owner";
 import type { AuthLogEntry, AuthObserver, AuthRequestOutcome } from "./auth-observer";
 import {
   REGISTRATION_EMAIL_DOMAIN_MESSAGE,
+  REGISTRATION_USERNAME_MESSAGE,
   isRegistrationEmailAllowed,
 } from "./registration-email-domains";
 import {
   EMAIL_SIGN_UP_PATH,
+  USERNAME_SIGN_UP_PATH,
   createSignUpDisabledError,
   isSignUpPath,
 } from "./sign-up-availability";
@@ -172,8 +179,10 @@ const readSignUpEmail = (body: unknown): string | null => {
   return body.email;
 };
 
-const createRegistrationEmailDomainError = (): APIError =>
-  new APIError("FORBIDDEN", { message: REGISTRATION_EMAIL_DOMAIN_MESSAGE });
+const createRegistrationEmailDomainError = (
+  message: string = REGISTRATION_EMAIL_DOMAIN_MESSAGE,
+): APIError =>
+  new APIError("FORBIDDEN", { code: "REGISTRATION_EMAIL_DOMAIN_NOT_ALLOWED", message });
 
 const AUTH_BASE_PATH = "/api/auth";
 const EMAIL_VERIFICATION_EXPIRES_IN_SECONDS = 3600;
@@ -454,6 +463,12 @@ const createAuth = (config: AuthConfig) => {
         }
         if (disableSignUp && isSignUpPath(context.path)) {
           throw createSignUpDisabledError();
+        }
+        if (
+          context.path === USERNAME_SIGN_UP_PATH
+          && !isRegistrationEmailAllowed(LOCAL_ACCOUNT_EMAIL_SUFFIX, registrationEmailDomains)
+        ) {
+          throw createRegistrationEmailDomainError(REGISTRATION_USERNAME_MESSAGE);
         }
         if (context.path === EMAIL_SIGN_UP_PATH) {
           const email = readSignUpEmail(context.body);
