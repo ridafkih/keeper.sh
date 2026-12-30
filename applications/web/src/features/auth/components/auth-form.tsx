@@ -100,15 +100,18 @@ export function AuthForm({
   capabilities,
   copy,
   authorizationSearch,
+  callbackError,
 }: {
   capabilities: AuthCapabilities;
   copy: AuthScreenCopy;
   authorizationSearch?: StringSearchParams;
+  callbackError?: string;
 }) {
   const hasSocialProviders = getEnabledSocialProviders(capabilities).length > 0;
   const switchSearch = resolveSwitchSearch(authorizationSearch);
   const switchHref = resolvePathWithSearch(copy.switchTo, switchSearch);
   const hideCredentialForm = capabilities.disableLocalAuth === true;
+  const showSwitchPrompt = !hideCredentialForm && !capabilities.disableSignUp;
 
   return (
     <>
@@ -138,8 +141,8 @@ export function AuthForm({
         />
       )}
       <div className="flex flex-col gap-1.5">
-        <AuthError />
-        {!hideCredentialForm && (
+        <AuthError callbackError={callbackError} />
+        {showSwitchPrompt && (
           <AuthSwitchPrompt>
             {copy.switchPrompt}{" "}
             <ExternalTextLink href={switchHref}>
@@ -231,6 +234,7 @@ function SocialAuthButtons({
         <SocialSignInButton
           key={provider.id}
           provider={provider.id}
+          disableSignUp={capabilities.disableSignUp}
           actionLabel={oauthActionLabel}
           providerName={provider.label}
           iconSrc={provider.iconSrc}
@@ -240,6 +244,7 @@ function SocialAuthButtons({
       {showOidc && (
         <SocialSignInButton
           provider="oidc"
+          disableSignUp={capabilities.disableSignUp}
           actionLabel={oauthActionLabel}
           providerName={resolveOidcProviderName(capabilities)}
           authorizationSearch={authorizationSearch}
@@ -251,12 +256,14 @@ function SocialAuthButtons({
 
 function SocialSignInButton({
   provider,
+  disableSignUp,
   actionLabel,
   providerName,
   iconSrc,
   authorizationSearch,
 }: {
   provider: SocialAuthProvider["id"] | "oidc";
+  disableSignUp?: boolean;
   actionLabel: string;
   providerName: string;
   iconSrc?: string;
@@ -282,6 +289,7 @@ function SocialSignInButton({
     try {
       const { error } = await authClient.signIn.social({
         ...(attribution && { additionalData: { attribution } }),
+        ...(disableSignUp && { errorCallbackURL: "/login" }),
         callbackURL,
         newUserCallbackURL: resolveNewUserCallbackURL(provider, callbackURL, globalThis.location.origin),
         provider,
@@ -478,20 +486,20 @@ function resolveAuthErrorAnimation(active: boolean | undefined): TargetAndTransi
   return { height: 0, opacity: 0, filter: "blur(4px)" };
 }
 
-function AuthError() {
-  const error = useAtomValue(authFormErrorAtom);
-  const active = error?.active;
+function AuthError({ callbackError }: { callbackError?: string }) {
+  const formError = useAtomValue(authFormErrorAtom);
+  const error = formError ?? { active: Boolean(callbackError), message: callbackError };
 
   return (
     <LazyMotion features={loadMotionFeatures}>
       <m.div
         className="overflow-hidden"
         initial={false}
-        animate={resolveAuthErrorAnimation(active)}
+        animate={resolveAuthErrorAnimation(error.active)}
         transition={{ duration: 0.2 }}
       >
         <p className="text-sm tracking-tight text-destructive text-center">
-          {error?.message}
+          {error.message}
         </p>
       </m.div>
     </LazyMotion>

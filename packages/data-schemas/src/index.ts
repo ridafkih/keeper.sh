@@ -358,6 +358,7 @@ const authCapabilitiesSchema = type({
   commercialMode: "boolean",
   credentialMode: "'email' | 'username'",
   "disableLocalAuth?": "boolean",
+  "disableSignUp?": "boolean",
   "oidcProviderName?": "string",
   requiresEmailVerification: "boolean",
   socialProviders: authSocialProvidersSchema,

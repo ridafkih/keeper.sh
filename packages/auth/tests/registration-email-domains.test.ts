@@ -55,14 +55,17 @@ create table "verification" (
 );
 `;
 
-const createRestrictedAuth = async (registrationEmailDomains?: string[]) => {
+const createRestrictedAuth = async (
+  registrationEmailDomains?: string[],
+  commercialMode = true,
+) => {
   const client = new PGlite();
   await client.exec(AUTH_DDL);
 
   const database = drizzle(client);
   const { auth } = createAuth({
     baseUrl: BASE_URL,
-    commercialMode: true,
+    commercialMode,
     database: database as unknown as BunSQLDatabase,
     googleClientId: "test-google-client-id",
     googleClientSecret: "test-google-client-secret",
@@ -77,6 +80,18 @@ const signUp = (auth: Awaited<ReturnType<typeof createRestrictedAuth>>["auth"], 
   auth.handler(
     new Request(`${BASE_URL}/api/auth/sign-up/email`, {
       body: JSON.stringify({ email, name: "Registrant", password: "a-long-enough-password" }),
+      headers: { "content-type": "application/json", origin: BASE_URL },
+      method: "POST",
+    }),
+  );
+
+const usernameRequest = (
+  auth: Awaited<ReturnType<typeof createRestrictedAuth>>["auth"],
+  action: "sign-in" | "sign-up",
+) =>
+  auth.handler(
+    new Request(`${BASE_URL}/api/auth/username-only/${action}`, {
+      body: JSON.stringify({ password: "a-long-enough-password", username: "registrant" }),
       headers: { "content-type": "application/json", origin: BASE_URL },
       method: "POST",
     }),
@@ -128,6 +143,28 @@ describe("registration limited to approved email domains", () => {
     ).rejects.toThrow("Registration is limited to approved email domains");
     expect(await readUserEmails(database)).toEqual([]);
   });
+
+  it("refuses a username sign-up, which has no approved email domain", async () => {
+    const { auth, database } = await createRestrictedAuth(["keeper.sh"], false);
+
+    const response = await usernameRequest(auth, "sign-up");
+
+    expect(response.status).toBe(403);
+    expect(await readUserEmails(database)).toEqual([]);
+  });
+
+  it.each([{ domains: ["keeper.sh", "local"] }, { domains: [] }])(
+    "accepts a username sign-up and sign-in when the domains are $domains",
+    async ({ domains }) => {
+      const { auth } = await createRestrictedAuth(domains, false);
+
+      const signedUp = await usernameRequest(auth, "sign-up");
+      const signedIn = await usernameRequest(auth, "sign-in");
+
+      expect(signedUp.status).toBe(200);
+      expect(signedIn.status).toBe(200);
+    },
+  );
 
   it("lets any domain register when no domains are configured", async () => {
     const { auth, database } = await createRestrictedAuth();
