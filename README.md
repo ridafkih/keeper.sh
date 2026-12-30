@@ -648,8 +648,8 @@ curl https://keeper.example.com/api/v1/calendars \
 | `GET`    | `/api/v1/events`                         | List events in a date range. Accepts `calendarId`, `availability`, and `isAllDay` filters, a `timezone` whose local days all-day events fall on, and `count=true` to return only a count. |
 | `POST`   | `/api/v1/events`                         | Create an event. Requires `calendarId`, `title`, `startTime`, and `endTime`.                                                                                    |
 | `GET`    | `/api/v1/events/{id}`                    | Get a single event.                                                                                                                                            |
-| `PATCH`  | `/api/v1/events/{id}`                    | Update an event's fields, or send `rsvpStatus` to respond to an invitation.                                                                                     |
-| `DELETE` | `/api/v1/events/{id}`                    | Delete an event.                                                                                                                                               |
+| `PATCH`  | `/api/v1/events/{id}`                    | Update an event's fields, or send `rsvpStatus` to respond to an invitation. Repeating events need a `scope`.                                                    |
+| `DELETE` | `/api/v1/events/{id}`                    | Delete an event. Repeating events need a `scope` query parameter.                                                                                              |
 | `GET`    | `/api/v1/events/free-time`               | Find free slots of at least `durationMinutes` in a date range. Requires `timezone`, and accepts working-hours options.                                          |
 | `POST`   | `/api/v1/sync`                           | Trigger a sync immediately. Throttled to one request per minute per user.                                                                                      |
 | `GET`    | `/api/v1/ical`                           | Get the URL of your iCal feed.                                                                                                                                 |
@@ -671,6 +671,8 @@ curl https://keeper.example.com/api/v1/calendars \
 Range parameters `from` and `to` are ISO 8601 datetimes. If omitted, `from` defaults to now and `to` defaults to a week after `from`. A range may not exceed 732 days.
 
 On `POST` and `PATCH /api/v1/events`, a `startTime` or `endTime` without a UTC offset is read in `timezone`, which is then required; times with `Z` or an offset are used as given, and all-day events take the calendar date as written.
+
+For a repeating event, `PATCH` takes `scope` in the body and `DELETE` takes it as a query parameter: `this` for one occurrence, `this_and_following` for that occurrence and every later one, or `all` for the whole series, past occurrences included. Without it the request is refused and nothing changes. A new `startTime` moves the series by as much as the chosen occurrence moves, and the response carries the event's new ID. Occurrences that were already changed on their own keep their changes. This works on Google Calendar, Outlook and CalDAV calendars (Fastmail, iCloud and others). `this_and_following` is refused when someone else organizes the series.
 
 `/api/v1/events/free-time` treats events marked free or working-elsewhere as non-blocking and everything else, including all-day events, as busy; pass `ignoreAllDayEvents=true` to stop all-day events blocking. `workingHoursStart` and `workingHoursEnd` are 24-hour local times such as `09:00`, and `workingDays` is a comma-delimited list where `0` is Sunday. All three are read against `timezone`, so the hours hold across daylight saving transitions.
 
@@ -694,8 +696,8 @@ Keeper.sh includes an optional MCP server that lets AI agents (such as Claude) a
 | `get_event`           | Get a single calendar event by its ID.                                                                                                         |
 | `find_free_time`      | Find open slots of at least a given duration across every synced calendar in a date range.                                                     |
 | `create_event`        | Create an event on a connected calendar. Requires a calendar ID, title, start time, and end time.                                               |
-| `update_event`        | Update an existing calendar event. Only the fields you provide are updated.                                                                    |
-| `delete_event`        | Delete a calendar event by its ID.                                                                                                             |
+| `update_event`        | Update an existing calendar event. Only the fields you provide are updated. Repeating events need a `scope`.                                   |
+| `delete_event`        | Delete a calendar event by its ID. Repeating events need a `scope`.                                                                            |
 | `get_pending_invites` | Get invitations on a calendar that have not been responded to within a date range.                                                             |
 | `rsvp_event`          | Respond to a calendar event invitation with `accepted`, `declined`, or `tentative`.                                                            |
 | `list_accounts`       | List all connected calendar accounts with provider information.                                                                                |

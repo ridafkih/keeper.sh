@@ -40,7 +40,7 @@ describe("Google event mutations on a spent project budget", () => {
     }));
     const rateLimiter = { acquire: vi.fn(() => Promise.resolve()) };
 
-    const result = await deleteGoogleEvent("access-token", "calendar-1", "uid-1", rateLimiter);
+    const result = await deleteGoogleEvent("access-token", "calendar-1", { sourceEventId: null, sourceEventUid: "uid-1" }, rateLimiter);
 
     expect(result).toEqual({ success: true });
     expect(rateLimiter.acquire).toHaveBeenCalledTimes(2);

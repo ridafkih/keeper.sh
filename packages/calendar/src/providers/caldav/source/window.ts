@@ -1,3 +1,4 @@
+import { parseICalToRemoteEvents } from "../shared/ics";
 import type { ParsedCalendarEvent } from "../shared/ics";
 import type { SourceEvent } from "../../../core/types";
 import type { SyncWindow } from "../../../core/sync/sync-range";
@@ -34,6 +35,12 @@ const toSourceEvent = (parsed: ParsedCalendarEvent): SourceEvent => ({
   uid: parsed.uid,
 });
 
+const parseCalDAVSourceEvents = (
+  icsString: string,
+  options: { calendarTimeZone?: string } = {},
+): SourceEvent[] =>
+  parseICalToRemoteEvents(icsString, options).map((parsed) => toSourceEvent(parsed));
+
 const partitionCalDAVSourceEvents = (
   parsedEvents: ParsedCalendarEvent[],
   syncWindow: SyncWindow,
@@ -54,5 +61,10 @@ const buildCalDAVSourceEvents = (
   syncWindow: SyncWindow,
 ): SourceEvent[] => partitionCalDAVSourceEvents(parsedEvents, syncWindow).events;
 
-export { buildCalDAVSourceEvents, isCalDAVEventInSyncWindow, partitionCalDAVSourceEvents };
+export {
+  buildCalDAVSourceEvents,
+  isCalDAVEventInSyncWindow,
+  parseCalDAVSourceEvents,
+  partitionCalDAVSourceEvents,
+};
 export type { CalDAVSourceEventPartition };

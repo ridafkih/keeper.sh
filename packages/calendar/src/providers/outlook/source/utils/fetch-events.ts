@@ -837,6 +837,7 @@ const parseOutlookEvents = (events: OutlookCalendarEvent[]): EventTimeSlot[] =>
 export {
   fetchCalendarEvents,
   fetchCalendarName,
+  fetchSeriesMasterInstances,
   parseOutlookEvents,
   parseOutlookEventsWithDiagnostics,
   EventsFetchError,
