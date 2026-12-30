@@ -135,7 +135,7 @@ describe("runAccountCalendarRefresh", () => {
     expect(harness.discoverCalls).toEqual([]);
   });
 
-  it("writes nothing and flags reauthentication when CalDAV credentials are rejected", async () => {
+  it("writes nothing and does not flag reauthentication when a CalDAV server answers 401", async () => {
     const harness = createHarness({
       discoverCalendars: () =>
         Promise.reject(new CalDAVAuthenticationError(new Error("401"))),
@@ -144,7 +144,7 @@ describe("runAccountCalendarRefresh", () => {
 
     await expect(run(harness)).rejects.toBeInstanceOf(CalDAVAuthenticationError);
     expect(harness.applyPlanCalls).toEqual([]);
-    expect(harness.reauthCalls).toEqual(["account-2"]);
+    expect(harness.reauthCalls).toEqual([]);
   });
 
   it("writes nothing and flags reauthentication when the provider demands reauth", async () => {

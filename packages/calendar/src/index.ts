@@ -271,6 +271,7 @@ export {
   isCalendarListFailure,
   isProviderAuthFailure,
   isProviderTokenRefreshFailure,
+  isReauthenticationRequired,
 } from "./core/source/rediscovery-failures";
 export {
   applyCalendarRediscoveryPlan,

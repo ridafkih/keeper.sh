@@ -401,6 +401,14 @@ function AccountsMenu({ onLogout }: { onLogout: () => void }) {
   );
 }
 
+function resolveAccountsIndicator(reauthIds: Set<string>, accounts: CalendarAccount[]) {
+  if (reauthIds.size > 0) return <AttentionDot />;
+  if (accounts.some((account) => account.hasConnectionProblem)) {
+    return <TriangleAlert size={15} className="shrink-0 text-foreground-muted" />;
+  }
+  return undefined;
+}
+
 function AccountsPopover({ reauthIds }: { reauthIds: Set<string> }) {
   const { data: accountsData, isLoading: accountsLoading, error: accountsError, mutate: mutateAccounts } = useAnimatedSWR<CalendarAccount[]>("/api/accounts");
   const accounts = accountsData ?? [];
@@ -420,9 +428,7 @@ function AccountsPopover({ reauthIds }: { reauthIds: Set<string> }) {
             <ProviderIconStack
               providers={accounts}
               leading={
-                reauthIds.size > 0
-                  ? <AttentionDot />
-                  : undefined
+                resolveAccountsIndicator(reauthIds, accounts)
               }
             />
           </NavigationMenuItemTrailing>
@@ -450,10 +456,12 @@ function AccountsPopover({ reauthIds }: { reauthIds: Set<string> }) {
             </NavigationMenuItemLabel>
             <NavigationMenuItemTrailing
               indicator={
-                needsReauth ? (
+                needsReauth || account.hasConnectionProblem ? (
                   <TriangleAlert
                     size={15}
-                    className="shrink-0 text-amber-600 dark:text-amber-400"
+                    className={needsReauth
+                      ? "shrink-0 text-amber-600 dark:text-amber-400"
+                      : "shrink-0 text-foreground-muted"}
                   />
                 ) : undefined
               }
