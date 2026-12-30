@@ -58,6 +58,18 @@ describe("parseDateRangeParams", () => {
     expect(to.toISOString()).toBe("2026-05-19T02:59:59.000Z");
   });
 
+  it("reads ?from and ?to with a UTC offset as the instants they name", () => {
+    const params = new URLSearchParams({
+      from: "2027-01-07T00:00:00+01:00",
+      to: "2027-01-07T09:30:00-05:30",
+    });
+
+    const { from, to } = parseDateRangeParams(new URL(`https://example.test/api/events?${params}`));
+
+    expect(from.toISOString()).toBe("2027-01-06T23:00:00.000Z");
+    expect(to.toISOString()).toBe("2027-01-07T15:00:00.000Z");
+  });
+
   it("defaults `to` to one week after `from` when only `from` is supplied", () => {
     const url = new URL(
       "https://example.test/api/events?from=2026-05-18T00:00:00.000Z",

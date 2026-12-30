@@ -182,6 +182,18 @@ const googleEventWithAttendeesListSchema = type({
 });
 type GoogleEventWithAttendeesList = typeof googleEventWithAttendeesListSchema.infer;
 
+const googleSeriesEventSchema = googleEventWithAttendeesSchema.and({
+  "organizer?": { "self?": "boolean" },
+  "originalStartTime?": { "date?": "string", "dateTime?": "string", "timeZone?": "string" },
+  "recurringEventId?": "string",
+});
+type GoogleSeriesEvent = typeof googleSeriesEventSchema.infer;
+
+const googleSeriesInstanceListSchema = type({
+  "items?": googleSeriesEventSchema.array(),
+  "nextPageToken?": "string",
+});
+
 const googleApiErrorSchema = type({
   "error?": {
     "code?": "number",
@@ -245,6 +257,7 @@ const outlookRecurrenceSchema = type({
     startDate: "string",
     "endDate?": "string",
     "numberOfOccurrences?": "number",
+    "recurrenceTimeZone?": "string | null",
   },
 });
 
@@ -281,6 +294,22 @@ const outlookEventListSchema = type({
   "value?": outlookEventSchema.array(),
 });
 type OutlookEventList = typeof outlookEventListSchema.infer;
+
+const outlookSeriesEventSchema = outlookEventSchema.and({
+  "attendees?": type({ "emailAddress?": "unknown", "type?": "string" }).array(),
+  "cancelledOccurrences?": type("string[]").or(type("null")),
+  "exceptionOccurrences?": type({ "id?": "string" }).array().or(type("null")),
+  "isOrganizer?": "boolean",
+  "occurrenceId?": "string | null",
+  "originalStart?": "string | null",
+});
+type OutlookSeriesEvent = typeof outlookSeriesEventSchema.infer;
+type OutlookRecurrence = typeof outlookRecurrenceSchema.infer;
+
+const outlookSeriesInstanceListSchema = type({
+  "@odata.nextLink?": "string",
+  "value?": outlookSeriesEventSchema.array(),
+});
 
 const outlookCalendarViewEventSchema = type({
   "id?": "string",
@@ -329,6 +358,7 @@ const authCapabilitiesSchema = type({
   commercialMode: "boolean",
   credentialMode: "'email' | 'username'",
   "disableLocalAuth?": "boolean",
+  "disableSignUp?": "boolean",
   "oidcProviderName?": "string",
   requiresEmailVerification: "boolean",
   socialProviders: authSocialProvidersSchema,
@@ -759,6 +789,8 @@ export {
   googleAttendeeSchema,
   googleEventWithAttendeesSchema,
   googleEventWithAttendeesListSchema,
+  googleSeriesEventSchema,
+  googleSeriesInstanceListSchema,
   googleApiErrorSchema,
   googleTokenResponseSchema,
   googleUserInfoSchema,
@@ -766,6 +798,8 @@ export {
   microsoftUserInfoSchema,
   outlookEventSchema,
   outlookEventListSchema,
+  outlookSeriesEventSchema,
+  outlookSeriesInstanceListSchema,
   outlookCalendarViewEventSchema,
   outlookCalendarViewListSchema,
   microsoftApiErrorSchema,
@@ -818,6 +852,7 @@ export type {
   GoogleAttendee,
   GoogleEventWithAttendees,
   GoogleEventWithAttendeesList,
+  GoogleSeriesEvent,
   GoogleApiError,
   GoogleTokenResponse,
   GoogleUserInfo,
@@ -825,6 +860,8 @@ export type {
   MicrosoftUserInfo,
   OutlookEvent,
   OutlookEventList,
+  OutlookRecurrence,
+  OutlookSeriesEvent,
   OutlookCalendarViewEvent,
   OutlookCalendarViewList,
   MicrosoftApiError,

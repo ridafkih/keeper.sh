@@ -98,7 +98,7 @@ describe("updating an event to a range that covers no interval", () => {
     })));
     vi.stubGlobal("fetch", fetchMock);
 
-    const result = await updateGoogleEvent("token", "primary", "uid", INVERTED);
+    const result = await updateGoogleEvent("token", "primary", { sourceEventId: null, sourceEventUid: "uid" }, INVERTED);
     const { end, start } = readPatchRange(fetchMock);
 
     expect(result.success).toBe(true);

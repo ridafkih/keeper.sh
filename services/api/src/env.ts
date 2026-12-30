@@ -21,6 +21,7 @@ const schema = {
   OIDC_SCOPES: "string?",
   OIDC_TRUST_EMAIL_VERIFIED: "boolean = false",
   DISABLE_LOCAL_AUTH: "boolean?",
+  DISABLE_SIGN_UP: "boolean = false",
   MCP_API_URL: "string.url?",
   MCP_PUBLIC_URL: "string.url?",
   PASSKEY_ORIGIN: "string?",

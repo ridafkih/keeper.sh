@@ -1,7 +1,7 @@
 import { convertIcsCalendar, generateIcsCalendar, generateIcsEvent } from "ts-ics";
 import type { IcsCalendar, IcsEvent, IcsTimezone } from "ts-ics";
 import ICAL from "ical.js";
-import { KEEPER_USER_EVENT_SUFFIX } from "@keeper.sh/constants";
+import { HTTP_STATUS, KEEPER_USER_EVENT_SUFFIX } from "@keeper.sh/constants";
 import { decryptPassword } from "@keeper.sh/database";
 import { createSafeFetch } from "@keeper.sh/calendar/safe-fetch";
 import { materializeRecurrenceEvents } from "@keeper.sh/calendar";
@@ -12,6 +12,12 @@ import { buildVtimezone, buildZonedIcsDate, parseIcsEvents } from "@keeper.sh/ca
 import { createDAVClient, DAVNamespaceShort } from "tsdav";
 import { safeFetchOptions } from "@/utils/safe-fetch-options";
 import type { EventInput, EventUpdateInput, EventActionResult, RsvpStatus } from "@/types";
+import type {
+  SeriesEditPlan,
+  SeriesOccurrenceReference,
+  SeriesSavePlan,
+} from "../recurrence/plan-series-edit";
+import { patchCalendarObject } from "./patch-calendar-object";
 import { resolveRepresentableIsoRange } from "./representable-range";
 
 interface CalDAVCredentials {
@@ -274,58 +280,6 @@ const fetchCalendarObject = async (
   return queryCalendarObjectByUid(client, collectionUrl, sourceEventUid);
 };
 
-const resolveEventIsAllDay = (updates: EventUpdateInput, event: IcsEvent): boolean => {
-  if (updates.isAllDay === true || updates.isAllDay === false) {
-    return updates.isAllDay;
-  }
-  return event.start?.type === "DATE";
-};
-
-const resolveTransparency = (availability: string): "TRANSPARENT" | "OPAQUE" => {
-  if (availability === "free") {
-    return "TRANSPARENT";
-  }
-  return "OPAQUE";
-};
-
-const applyUpdatesToEvent = (event: IcsEvent, updates: EventUpdateInput): IcsEvent => {
-  const updated = { ...event };
-
-  // Preserve the event's existing timezone unless the update overrides it.
-  const timezone = updates.startTimeZone ?? event.start?.local?.timezone;
-
-  if ("title" in updates && typeof updates.title === "string") {
-    updated.summary = updates.title;
-  }
-  if ("description" in updates) {
-    updated.description = updates.description;
-  }
-  if ("location" in updates) {
-    updated.location = updates.location;
-  }
-  const isAllDay = resolveEventIsAllDay(updates, event);
-  if (typeof updates.startTime === "string" && typeof updates.endTime === "string") {
-    const range = resolveRepresentableIsoRange({
-      endTime: updates.endTime,
-      isAllDay,
-      startTime: updates.startTime,
-    });
-    updated.start = buildZonedIcsDate(new Date(range.startTime), timezone, isAllDay);
-    updated.end = buildZonedIcsDate(new Date(range.endTime), timezone, isAllDay);
-  } else if (typeof updates.startTime === "string") {
-    updated.start = buildZonedIcsDate(new Date(updates.startTime), timezone, isAllDay);
-  } else if (typeof updates.endTime === "string") {
-    updated.end = buildZonedIcsDate(new Date(updates.endTime), timezone, isAllDay);
-  }
-  if ("availability" in updates && typeof updates.availability === "string") {
-    updated.timeTransparent = resolveTransparency(updates.availability);
-  }
-
-  updated.stamp = { date: new Date() };
-
-  return updated;
-};
-
 const updateCalDAVEvent = async (
   credentials: CalDAVCredentials,
   sourceEventUid: string,
@@ -339,16 +293,11 @@ const updateCalDAVEvent = async (
       return { success: false, error: "Event not found on CalDAV server." };
     }
 
-    const calendar = parseIcsString(existing.data);
-    const [event] = calendar.events ?? [];
+    const icsString = patchCalendarObject(existing.data, sourceEventUid, updates, new Date());
 
-    if (!event) {
+    if (icsString === null) {
       return { success: false, error: "Could not parse event from CalDAV server." };
     }
-
-    const updatedEvent = applyUpdatesToEvent(event, updates);
-    const updatedCalendar = buildIcsCalendar([updatedEvent]);
-    const icsString = generateIcsCalendar(updatedCalendar);
 
     const response = await client.updateCalendarObject({
       calendarObject: {
@@ -385,6 +334,104 @@ const deleteCalDAVEvent = async (
     return { success: true };
   } catch (error) {
     return { success: false, error: extractErrorMessage(error, "CalDAV delete failed.") };
+  }
+};
+
+interface SavedSeries {
+  ics: string;
+  uid: string;
+}
+
+interface SeriesWriteSuccess {
+  savedSeries: SavedSeries[];
+  selected: SeriesOccurrenceReference | null;
+  success: true;
+}
+
+type SeriesWriteResult = SeriesWriteSuccess | { error: string; success: false };
+
+const isRefusedByServer = (error: unknown): boolean =>
+  error instanceof Error
+  && "status" in error
+  && typeof error.status === "number"
+  && error.status < HTTP_STATUS.INTERNAL_SERVER_ERROR;
+
+const isSeriesUnchanged = async (
+  client: DAVClient,
+  calendarUrl: string,
+  sourceEventUid: string,
+  existing: CalendarObject,
+): Promise<boolean> => {
+  const current = await fetchCalendarObject(client, calendarUrl, sourceEventUid);
+  return current?.data === existing.data;
+};
+
+const saveSeriesPlan = async (
+  client: DAVClient,
+  credentials: CalDAVCredentials,
+  sourceEventUid: string,
+  existing: CalendarObject,
+  plan: SeriesSavePlan,
+): Promise<void> => {
+  const collectionUrl = ensureTrailingSlash(credentials.calendarUrl);
+  if (plan.continuation) {
+    const created = await client.createCalendarObject({
+      calendar: { url: collectionUrl },
+      filename: `${plan.continuation.uid}.ics`,
+      iCalString: plan.continuation.ics,
+    });
+    await assertSuccessfulResponse(created, "create");
+  }
+
+  try {
+    const updated = await client.updateCalendarObject({
+      calendarObject: { data: plan.ics, etag: existing.etag, url: existing.url },
+    });
+    await assertSuccessfulResponse(updated, "update");
+  } catch (error) {
+    if (
+      plan.continuation
+      && (isRefusedByServer(error)
+        || await isSeriesUnchanged(client, credentials.calendarUrl, sourceEventUid, existing))
+    ) {
+      const discarded = await client.deleteCalendarObject({
+        calendarObject: { url: new URL(`${plan.continuation.uid}.ics`, collectionUrl).href },
+      });
+      await assertSuccessfulResponse(discarded, "delete");
+    }
+    throw error;
+  }
+};
+
+const editCalDAVSeries = async (
+  credentials: CalDAVCredentials,
+  sourceEventUid: string,
+  planEdit: (ics: string) => SeriesEditPlan,
+): Promise<SeriesWriteResult> => {
+  try {
+    const client = await getClient(credentials);
+    const existing = await fetchCalendarObject(client, credentials.calendarUrl, sourceEventUid);
+    if (!existing) {
+      return { success: false, error: "Event not found on CalDAV server." };
+    }
+
+    const plan = planEdit(existing.data);
+    if (plan.kind === "delete") {
+      const response = await client.deleteCalendarObject({
+        calendarObject: { etag: existing.etag, url: existing.url },
+      });
+      await assertSuccessfulResponse(response, "delete");
+      return { savedSeries: [{ ics: "", uid: sourceEventUid }], selected: null, success: true };
+    }
+
+    await saveSeriesPlan(client, credentials, sourceEventUid, existing, plan);
+    const savedSeries = [{ ics: plan.ics, uid: sourceEventUid }];
+    if (plan.continuation) {
+      savedSeries.push(plan.continuation);
+    }
+    return { savedSeries, selected: plan.selected, success: true };
+  } catch (error) {
+    return { success: false, error: extractErrorMessage(error, "CalDAV series change failed.") };
   }
 };
 
@@ -667,4 +714,13 @@ const getPendingCalDAVInvites = async (
   }
 };
 
-export { createCalDAVEvent, updateCalDAVEvent, deleteCalDAVEvent, rsvpCalDAVEvent, getPendingCalDAVInvites };
+export {
+  createCalDAVEvent,
+  deleteCalDAVEvent,
+  editCalDAVSeries,
+  generateUid,
+  getPendingCalDAVInvites,
+  rsvpCalDAVEvent,
+  updateCalDAVEvent,
+};
+export type { SavedSeries, SeriesWriteResult };

@@ -110,6 +110,8 @@ interface EventUpdateInput {
   startTimeZone?: string;
 }
 
+type EventEditScope = "this" | "this_and_following" | "all";
+
 type RsvpStatus = "accepted" | "declined" | "tentative";
 
 interface EventActionResult {
@@ -120,6 +122,10 @@ interface EventActionResult {
 interface ProviderEventReference {
   sourceEventId: string | null;
   sourceEventUid: string;
+}
+
+interface EventUpdateResult extends EventActionResult {
+  eventId?: string;
 }
 
 interface EventCreateResult extends EventActionResult {
@@ -173,8 +179,13 @@ interface KeeperApi {
   ) => Promise<KeeperFreeTimeResult>;
   getSyncStatuses: (userId: string) => Promise<KeeperSyncStatus[]>;
   createEvent: (userId: string, input: EventInput) => Promise<EventCreateResult>;
-  updateEvent: (userId: string, eventId: string, updates: EventUpdateInput) => Promise<EventActionResult>;
-  deleteEvent: (userId: string, eventId: string) => Promise<EventActionResult>;
+  updateEvent: (
+    userId: string,
+    eventId: string,
+    updates: EventUpdateInput,
+    scope?: EventEditScope,
+  ) => Promise<EventUpdateResult>;
+  deleteEvent: (userId: string, eventId: string, scope?: EventEditScope) => Promise<EventActionResult>;
   rsvpEvent: (userId: string, eventId: string, status: RsvpStatus) => Promise<EventActionResult>;
   getPendingInvites: (userId: string, calendarId: string, from: string, to: string) => Promise<PendingInvite[]>;
 }
@@ -182,8 +193,10 @@ interface KeeperApi {
 export type {
   EventActionResult,
   EventCreateResult,
+  EventEditScope,
   EventInput,
   EventUpdateInput,
+  EventUpdateResult,
   KeeperApi,
   KeeperCalendarPauseResult,
   KeeperDatabase,
