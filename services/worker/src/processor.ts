@@ -10,6 +10,7 @@ import {
   RecurrenceMaterializationLimitError,
   REDIS_UNAVAILABLE_SLUG,
 } from "@keeper.sh/calendar";
+import type { DestinationRunRecorder } from "@keeper.sh/sync";
 import { recordFirstSyncedMappings, syncDestinationsForUser, SyncLockRenewalError } from "@keeper.sh/sync";
 import { createBroadcastService } from "@keeper.sh/broadcast";
 import { syncStatusTable } from "@keeper.sh/database/schema";
@@ -25,6 +26,7 @@ import { applySyncEventFields } from "./utils/sync-event-fields";
 import { createEventsCopiedMilestone } from "./utils/user-milestones";
 import { shouldContinueAfterDeadline } from "./utils/sync-continuation";
 import env from "./env";
+import { dryRun } from "./dry-run";
 import { safeFetchOptions } from "./utils/safe-fetch-options";
 
 const resolveCount = (value: unknown): number => {
@@ -229,6 +231,16 @@ const resolveSyncOutcome = (failed: number, total: number): "success" | "partial
   return "success";
 };
 
+const createDestinationRunRecorder = (jobId: string): DestinationRunRecorder => ({
+  begin: (attempt) => {
+    const capture = dryRun.begin({ ...attempt, jobId });
+    if (capture) {
+      widelog.set("sync.run_id", capture.runId).sticky();
+    }
+    return capture;
+  },
+});
+
 const processJob = (
   job: Job<PushSyncJobPayload, PushSyncJobResult>,
   _token: string | undefined,
@@ -320,6 +332,7 @@ const processJob = (
         plan: job.data.plan,
         recordFirstSyncs: (destinationCalendarId, sourceCalendarIds) =>
           recordFirstSyncedMappings(database, destinationCalendarId, sourceCalendarIds),
+        ...(job.id && { destinationRunRecorder: createDestinationRunRecorder(job.id) }),
       }, {
         onProgress: (update) => {
           if (signal?.aborted) {

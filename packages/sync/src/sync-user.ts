@@ -62,6 +62,13 @@ import {
   createSyncLock,
 } from "./sync-lock";
 import type { SyncLockHandle } from "./sync-lock";
+import { beginGuardedCapture, errorNameOf } from "./destination-run-recorder";
+import type {
+  DestinationRunCapture,
+  DestinationRunRecorder,
+  SourceAuthorityRecord,
+  SuppressedNativeDuplicate,
+} from "./destination-run-recorder";
 
 /*
  * Google's quota is shared across ingest and push, so the push lane claims only its
@@ -173,6 +180,7 @@ interface SyncConfig {
   safeFetchOptions?: SafeFetchOptions;
   deadlineMs?: number;
   abortSignal?: AbortSignal;
+  destinationRunRecorder?: DestinationRunRecorder;
 }
 
 interface SyncDestinationsResult {
@@ -252,6 +260,7 @@ const resolveStoredSourceCoverage = (source: StoredSourceCoverage): SyncWindow |
 
 interface SourceAuthority {
   aggregateWindow: SyncWindow | null;
+  recordedAtBySource: Map<string, Date>;
   sourceWindows: Map<string, SyncWindow>;
 }
 
@@ -292,7 +301,7 @@ const resolveSourceAuthority = async (
   requestedWindow: SyncWindow,
 ): Promise<SourceAuthority> => {
   if (sourceCalendarIds.length === 0) {
-    return { aggregateWindow: null, sourceWindows: new Map() };
+    return { aggregateWindow: null, recordedAtBySource: new Map(), sourceWindows: new Map() };
   }
   const sources = await database
     .select({
@@ -306,8 +315,12 @@ const resolveSourceAuthority = async (
     .from(calendarsTable)
     .where(inArray(calendarsTable.id, sourceCalendarIds));
 
+  const recordedAtBySource = new Map<string, Date>();
   const sourceWindows = new Map<string, SyncWindow>();
   for (const source of sources) {
+    if (source.ingestWindowRecordedAt) {
+      recordedAtBySource.set(source.id, source.ingestWindowRecordedAt);
+    }
     const sourceCoverage = resolveStoredSourceCoverage(source);
     if (!sourceCoverage) {
       continue;
@@ -323,9 +336,21 @@ const resolveSourceAuthority = async (
       sourceWindows,
       requestedWindow,
     ),
+    recordedAtBySource,
     sourceWindows,
   };
 };
+
+const describeSourceAuthority = (
+  sourceCalendarIds: readonly string[],
+  sourceWindows: ReadonlyMap<string, SyncWindow>,
+  recordedAtBySource: ReadonlyMap<string, Date>,
+): SourceAuthorityRecord[] =>
+  sourceCalendarIds.map((sourceCalendarId) => ({
+    sourceCalendarId,
+    window: sourceWindows.get(sourceCalendarId) ?? null,
+    recordedAt: recordedAtBySource.get(sourceCalendarId) ?? null,
+  }));
 
 const narrowSourceAuthority = (
   initialSourceWindows: ReadonlyMap<string, SyncWindow>,
@@ -423,6 +448,23 @@ const suppressNativeDuplicates = async (
     suppressionWindow,
   );
   return filterNativeDuplicateOccurrences(context.events, nativeOccurrences);
+};
+
+const findSuppressedEvents = (
+  events: readonly MaterializedSyncableEvent[],
+  retained: readonly MaterializedSyncableEvent[],
+): SuppressedNativeDuplicate[] => {
+  if (events.length === retained.length) {
+    return [];
+  }
+  const retainedEvents = new Set(retained);
+  return events
+    .filter((event) => !retainedEvents.has(event))
+    .map(({ eventStateId, id, startTime }) => ({
+      eventId: id,
+      eventStateId: eventStateId ?? null,
+      startTime,
+    }));
 };
 
 const haveSourceCalendarsChanged = (
@@ -918,6 +960,23 @@ const getEffectiveSourceCalendarIds = async (
   return sources.map((source) => source.sourceCalendarId);
 };
 
+interface CalendarAttempt {
+  superseded: boolean;
+  syncEvent: Record<string, unknown> | null;
+}
+
+const finishCapture = (
+  capture: DestinationRunCapture | null,
+  attempt: CalendarAttempt,
+  errorName: string | null,
+): void => {
+  capture?.finished({
+    superseded: attempt.superseded,
+    errorName,
+    syncEvent: attempt.syncEvent,
+  });
+};
+
 const syncDestinationsForUser = async (
   userId: string,
   config: SyncConfig,
@@ -945,12 +1004,22 @@ const syncDestinationsForUser = async (
   );
   const mappedSourceCount = mappedSourceCalendarIds.length;
 
-  const reportSkip = (calendarId: string, reason: DestinationSkipReason): void => {
+  const reportSkip = (
+    calendarId: string,
+    reason: DestinationSkipReason,
+    capture: DestinationRunCapture | null,
+  ): void => {
     callbacks?.onCalendarSkipped?.({ calendarId, mappedSourceCount, reason });
+    capture?.skipped(reason);
   };
 
   if (destinations.length === 0) {
-    reportSkip(config.destinationCalendarId, "destination_not_pushable");
+    const capture = beginGuardedCapture(config.destinationRunRecorder, {
+      calendarId: config.destinationCalendarId,
+      userId,
+    });
+    reportSkip(config.destinationCalendarId, "destination_not_pushable", capture);
+    capture?.released();
     return EMPTY_RESULT;
   }
 
@@ -968,6 +1037,10 @@ const syncDestinationsForUser = async (
   ): Promise<void> => {
     await withDatabasePoolWindow(async (readPoolWindow): Promise<void> => {
       const attemptStartedAt = performance.now();
+      const capture = beginGuardedCapture(config.destinationRunRecorder, {
+        calendarId: destinationCandidate.calendarId,
+        userId,
+      });
       const lockAcquire = await measurePhase(() => syncLock.acquire(
         destinationCandidate.calendarId,
         config.abortSignal,
@@ -975,15 +1048,13 @@ const syncDestinationsForUser = async (
       ));
       const lockResult = lockAcquire.value;
       if (!lockResult.acquired) {
-        reportSkip(destinationCandidate.calendarId, "lock_not_acquired");
+        reportSkip(destinationCandidate.calendarId, "lock_not_acquired", capture);
+        capture?.released();
         return;
       }
 
       const { handle } = lockResult;
-      const calendarAttempt: {
-        superseded: boolean;
-        syncEvent: Record<string, unknown> | null;
-      } = { superseded: false, syncEvent: null };
+      const calendarAttempt: CalendarAttempt = { superseded: false, syncEvent: null };
       let attemptedDestination: DestinationAttempt | null = null;
 
       try {
@@ -994,7 +1065,7 @@ const syncDestinationsForUser = async (
         ));
         const currentDestination = destinationLookup.value;
         if (!currentDestination || !isDestinationAttemptEligible(currentDestination)) {
-          reportSkip(destinationCandidate.calendarId, "destination_ineligible");
+          reportSkip(destinationCandidate.calendarId, "destination_ineligible", capture);
           return;
         }
         const destination = currentDestination;
@@ -1023,7 +1094,7 @@ const syncDestinationsForUser = async (
         const syncProvider = providerResolve.value;
 
         if (!syncProvider) {
-          reportSkip(destinationCandidate.calendarId, "provider_unresolved");
+          reportSkip(destinationCandidate.calendarId, "provider_unresolved", capture);
           return;
         }
 
@@ -1052,6 +1123,8 @@ const syncDestinationsForUser = async (
         const sourceAuthorityDurationMs = roundDuration(performance.now() - sourceAuthorityStartedAt);
         let authoritativeSourceWindows = initialSourceAuthority.sourceWindows;
         let authoritativeWindow = initialSourceAuthority.aggregateWindow;
+        let { recordedAtBySource } = initialSourceAuthority;
+        let localReadAt = new Date();
         let eventReadDiagnostics: DestinationEventReadDiagnostics = {
           candidateEventStateCount: 0,
           emptyTimeRangeCount: 0,
@@ -1067,6 +1140,7 @@ const syncDestinationsForUser = async (
         let localReadDurationMs = 0;
         let remoteReadDurationMs = 0;
         let suppressedNativeDuplicateCount = 0;
+        let suppressedNativeDuplicates: readonly SuppressedNativeDuplicate[] = [];
         let sourceCalendarIdsAtLocalRead = sourceCalendarIds;
         let sourceCalendarsChangedDuringRemoteRead = false;
         let authoritativeMappingIds: ReadonlySet<string> | null = null;
@@ -1093,6 +1167,7 @@ const syncDestinationsForUser = async (
                 database,
                 sourceCalendarIds,
                 async (lockedDatabase) => {
+                  localReadAt = new Date();
                   sourceCalendarIdsAtLocalRead = await getEffectiveSourceCalendarIds(
                     lockedDatabase,
                     destination.calendarId,
@@ -1123,6 +1198,7 @@ const syncDestinationsForUser = async (
                     sourceCalendarIdsAtLocalRead,
                     requestedWindow,
                   );
+                  ({ recordedAtBySource } = currentSourceAuthority);
                   authoritativeSourceWindows = narrowSourceAuthority(
                     initialSourceAuthority.sourceWindows,
                     currentSourceAuthority.sourceWindows,
@@ -1152,6 +1228,12 @@ const syncDestinationsForUser = async (
                         localReadWindow,
                       });
                       suppressedNativeDuplicateCount = withoutNativeDuplicates.suppressedCount;
+                      if (capture) {
+                        suppressedNativeDuplicates = findSuppressedEvents(
+                          eventRead.events,
+                          withoutNativeDuplicates.events,
+                        );
+                      }
                       localEvents.push(...withoutNativeDuplicates.events);
                     }
                   }
@@ -1187,6 +1269,27 @@ const syncDestinationsForUser = async (
           }
           return handle.isCurrent();
         };
+        capture?.read({
+          destination: {
+            accountId: destination.accountId,
+            calendarId: destination.calendarId,
+            provider: destination.provider,
+            userId: destination.userId,
+          },
+          requestedWindow,
+          authoritativeWindow,
+          sources: describeSourceAuthority(
+            sourceCalendarIdsAtLocalRead,
+            authoritativeSourceWindows,
+            recordedAtBySource,
+          ),
+          sourceCalendarsChangedDuringRead: sourceCalendarsChangedDuringRemoteRead,
+          authoritativeMappingIds,
+          eventReadDiagnostics,
+          suppressedNativeDuplicateCount,
+          suppressedNativeDuplicates,
+          localReadAt,
+        });
         const result = await syncCalendar({
           userId: destination.userId,
           calendarId: destination.calendarId,
@@ -1226,7 +1329,9 @@ const syncDestinationsForUser = async (
             requestedWindow,
             sourceCalendarIdsAtLocalRead,
           }),
+          ...(capture && { observer: capture.syncObserver }),
         });
+        finishCapture(capture, calendarAttempt, null);
 
         const verdict = resolveDestinationAttemptVerdict(result, calendarAttempt.superseded);
         const verifiedSourceCalendarIds = [...authoritativeSourceWindows.keys()];
@@ -1287,6 +1392,7 @@ const syncDestinationsForUser = async (
         removeFailed += result.removeFailed;
         errors.push(...result.errors);
       } catch (error) {
+        finishCapture(capture, calendarAttempt, errorNameOf(error));
         const destination = attemptedDestination;
         if (!destination) {
           throw error;
@@ -1303,6 +1409,7 @@ const syncDestinationsForUser = async (
         }));
       } finally {
         await handle.release();
+        capture?.released();
       }
     });
   };

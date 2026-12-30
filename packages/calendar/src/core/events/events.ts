@@ -26,17 +26,26 @@ import { isEmptyTimeRange, isInvertedTimeRange, resolveTimeRangeEnd } from "./ti
 
 const EMPTY_SOURCES_COUNT = 0;
 
+interface SeriesSlot {
+  eventStateId: string;
+  startTime: Date;
+}
+
 interface DestinationEventReadDiagnostics {
   candidateEventStateCount: number;
   emptyTimeRangeCount: number;
   excludedBySyncPolicyCount: number;
+  excludedBySyncPolicyEventStateIds?: string[];
+  excludedOverrideSlots?: SeriesSlot[];
   invertedTimeRangeCount: number;
   materializedEventCount: number;
   missingSourceEventUidCount: number;
+  missingSourceEventUidEventStateIds?: string[];
   outsideReconciliationWindowCount: number;
   overBudgetSourceEventStateIds: string[];
   overBudgetSourceEventUids: string[];
   syncableEventCount: number;
+  withheldOverrideEventStateIds?: string[];
 }
 
 interface DestinationEventReadResult {
@@ -434,6 +443,33 @@ const presentEventThroughHops = (
   return current;
 };
 
+type ExcludedOverride = Pick<SyncableEvent, "calendarId" | "recurrenceId" | "sourceEventUid">;
+
+const seriesKeyOf = ({ calendarId, sourceEventUid }: ExcludedOverride): string =>
+  JSON.stringify([calendarId, sourceEventUid]);
+
+const findSeriesSlots = (
+  overrides: ExcludedOverride[],
+  events: SyncableEvent[],
+): SeriesSlot[] => {
+  if (overrides.length === 0) {
+    return [];
+  }
+  const stateIdBySeries = new Map<string, string>();
+  for (const event of events) {
+    if (event.recurrenceRule && !event.recurrenceId) {
+      stateIdBySeries.set(seriesKeyOf(event), event.eventStateId ?? event.id);
+    }
+  }
+  return overrides.flatMap((override) => {
+    const eventStateId = stateIdBySeries.get(seriesKeyOf(override));
+    if (!eventStateId || !override.recurrenceId) {
+      return [];
+    }
+    return [{ eventStateId, startTime: override.recurrenceId }];
+  });
+};
+
 interface DestinationEventReadOptions {
   destinationCalendarId?: string;
 }
@@ -554,16 +590,16 @@ const getEventsForCalendarsWithDiagnostics = async (
   const resolveSourceRules = createSourceRulesResolver(rulePaths);
 
   const syncableEvents: SyncableEvent[] = [];
-  const excludedOverrides: Pick<SyncableEvent, "calendarId" | "recurrenceId" | "sourceEventUid">[] = [];
-  let excludedBySyncPolicyCount = 0;
-  let missingSourceEventUidCount = 0;
+  const excludedOverrides: ExcludedOverride[] = [];
+  const excludedBySyncPolicyEventStateIds: string[] = [];
+  const missingSourceEventUidEventStateIds: string[] = [];
   let outsideReconciliationWindowCount = 0;
   let candidateEventStateCount = 0;
 
   for await (const result of readCandidateEvents(database, calendarIds, syncWindow)) {
     candidateEventStateCount += 1;
     if (result.sourceEventUid === null) {
-      missingSourceEventUidCount += 1;
+      missingSourceEventUidEventStateIds.push(result.id);
       continue;
     }
     const rulePath = rulePaths.get(result.calendarId) ?? DIRECT_SOURCE_RULE_PATH;
@@ -575,7 +611,7 @@ const getEventsForCalendarsWithDiagnostics = async (
     const presentation = sourcePresentation
       && presentEventThroughHops(result, sourcePresentation, rulePath.inheritedHops);
     if (!presentation) {
-      excludedBySyncPolicyCount += 1;
+      excludedBySyncPolicyEventStateIds.push(result.id);
       if (result.recurrenceId) {
         excludedOverrides.push({
           calendarId: result.calendarId,
@@ -636,10 +672,14 @@ const getEventsForCalendarsWithDiagnostics = async (
    */
   const overBudgetSourceEventStateIds: string[] = [];
   const overBudgetSourceEventUids: string[] = [];
+  const withheldOverrideEventStateIds: string[] = [];
   const events = materializeRecurrenceEvents(syncableEvents, {
     end: syncWindow.timeMax,
     start: syncWindow.timeMin,
   }, {
+    onOverrideWithheld: (override) => {
+      withheldOverrideEventStateIds.push(override.eventStateId ?? override.id);
+    },
     onSeriesOverBudget: (error) => {
       overBudgetSourceEventUids.push(error.sourceEventUid);
       overBudgetSourceEventStateIds.push(error.eventStateId ?? error.eventId);
@@ -654,14 +694,18 @@ const getEventsForCalendarsWithDiagnostics = async (
     diagnostics: {
       candidateEventStateCount,
       emptyTimeRangeCount,
-      excludedBySyncPolicyCount,
+      excludedBySyncPolicyCount: excludedBySyncPolicyEventStateIds.length,
+      excludedBySyncPolicyEventStateIds,
+      excludedOverrideSlots: findSeriesSlots(excludedOverrides, syncableEvents),
       invertedTimeRangeCount,
       materializedEventCount: events.length,
-      missingSourceEventUidCount,
+      missingSourceEventUidCount: missingSourceEventUidEventStateIds.length,
+      missingSourceEventUidEventStateIds,
       outsideReconciliationWindowCount,
       overBudgetSourceEventStateIds,
       overBudgetSourceEventUids,
       syncableEventCount: syncableEvents.length,
+      withheldOverrideEventStateIds,
     },
     events,
   };
