@@ -104,7 +104,7 @@ describe("a title-only update", () => {
     vi.stubGlobal("fetch", providerFetch);
 
     await updateOutlookEvent("token", { sourceEventId: "event", sourceEventUid: UID }, TITLE_ONLY);
-    await updateGoogleEvent("token", "primary", UID, TITLE_ONLY);
+    await updateGoogleEvent("token", "primary", { sourceEventId: null, sourceEventUid: UID }, TITLE_ONLY);
 
     const patches = providerFetch.mock.calls
       .filter(([, init]) => init?.method === "PATCH")
