@@ -555,10 +555,10 @@ const getEventsForCalendarsWithDiagnostics = async (
 
   const syncableEvents: SyncableEvent[] = [];
   const excludedOverrides: Pick<SyncableEvent, "calendarId" | "recurrenceId" | "sourceEventUid">[] = [];
-  let candidateEventStateCount = 0;
   let excludedBySyncPolicyCount = 0;
   let missingSourceEventUidCount = 0;
   let outsideReconciliationWindowCount = 0;
+  let candidateEventStateCount = 0;
 
   for await (const result of readCandidateEvents(database, calendarIds, syncWindow)) {
     candidateEventStateCount += 1;
