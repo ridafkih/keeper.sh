@@ -25,3 +25,4 @@ export { createIcsZoneLedger } from "./utils/ics-zone-ledger";
 export type { IcsZoneLedger } from "./utils/ics-zone-ledger";
 export { normalizeTimezone } from "./utils/normalize-timezone";
 export { getIcsDurationNominalMilliseconds } from "./utils/recurrence-duration";
+export { findWindowsTimeZoneName, hasSameClock } from "./utils/windows-time-zone-name";

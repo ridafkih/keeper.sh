@@ -195,14 +195,14 @@ const resolveGoogleTransparency = (availability: string): string => {
 const updateGoogleEvent = async (
   accessToken: string,
   externalCalendarId: string | null,
-  sourceEventUid: string,
+  reference: ProviderEventReference,
   updates: EventUpdateInput,
   rateLimiter?: RedisRateLimiter | null,
 ): Promise<EventActionResult> => {
-  const existing = await findGoogleEventByUid(
+  const existing = await resolveGoogleEvent(
     accessToken,
     externalCalendarId,
-    sourceEventUid,
+    reference,
     rateLimiter,
   );
 
@@ -264,13 +264,13 @@ const updateGoogleEvent = async (
 const deleteGoogleEvent = async (
   accessToken: string,
   externalCalendarId: string | null,
-  sourceEventUid: string,
+  reference: ProviderEventReference,
   rateLimiter?: RedisRateLimiter | null,
 ): Promise<EventActionResult> => {
-  const existing = await findGoogleEventByUid(
+  const existing = await resolveGoogleEvent(
     accessToken,
     externalCalendarId,
-    sourceEventUid,
+    reference,
     rateLimiter,
   );
 
@@ -469,4 +469,14 @@ const getPendingGoogleInvites = async (
   return pendingEvents;
 };
 
-export { createGoogleEvent, updateGoogleEvent, deleteGoogleEvent, rsvpGoogleEvent, getPendingGoogleInvites };
+export {
+  buildHeaders,
+  createGoogleEvent,
+  deleteGoogleEvent,
+  getCalendarId,
+  getPendingGoogleInvites,
+  GOOGLE_CALENDAR_API,
+  requestGoogle,
+  rsvpGoogleEvent,
+  updateGoogleEvent,
+};

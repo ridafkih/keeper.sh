@@ -9,6 +9,7 @@ interface StoredObject {
 
 interface Refusal {
   body: string;
+  path?: string;
   status: number;
   statusText: string;
 }
@@ -56,7 +57,7 @@ const createCalDAVTestServer = () => {
   };
 
   const answerPut = async (request: Request, path: string): Promise<Response> => {
-    if (writeRefusal) {
+    if (writeRefusal && (!writeRefusal.path || writeRefusal.path === path)) {
       return new Response(writeRefusal.body, { status: writeRefusal.status, statusText: writeRefusal.statusText });
     }
     if (!path.startsWith(COLLECTION_PATH) || path === COLLECTION_PATH) {
@@ -76,7 +77,7 @@ const createCalDAVTestServer = () => {
   };
 
   const answerDelete = (path: string): Response => {
-    if (writeRefusal) {
+    if (writeRefusal && (!writeRefusal.path || writeRefusal.path === path)) {
       return new Response(writeRefusal.body, { status: writeRefusal.status, statusText: writeRefusal.statusText });
     }
     if (!objects.delete(path)) {
