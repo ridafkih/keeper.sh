@@ -14,6 +14,7 @@ import { planSeriesDeletion, planSeriesUpdate } from "./plan-series-edit";
 import type { SeriesEditPlan, SeriesEditTarget } from "./plan-series-edit";
 import { findStoredOccurrenceId, replaceStoredSeries } from "./stored-series";
 import type { StoredSeriesEvents } from "./stored-series";
+import { SCOPE_REQUIRED } from "./scope-required";
 
 interface RecurringEventDependencies {
   database: KeeperDatabase;
@@ -26,10 +27,7 @@ interface RecurringEvent extends ResolvedEventCredentials {
 }
 
 const PROVIDER_NOT_SUPPORTED =
-  "Recurring events can only be modified on CalDAV calendars (Fastmail, iCloud and other CalDAV servers) for now. Change this one in its own calendar app.";
-const SCOPE_REQUIRED =
-  "This event repeats, so nothing was changed. Retry with a scope: 'this' for only this occurrence, 'this_and_following' for this and every later occurrence, or 'all' for the whole series, past occurrences included.";
-
+  "Recurring events cannot be modified on this calendar. Change this one in its own calendar app.";
 const isRecurringSyncedEvent = (event: ResolvedEventCredentials): boolean =>
   event.eventSource === "synced" && (event.isRecurring || event.occurrenceStart !== null);
 

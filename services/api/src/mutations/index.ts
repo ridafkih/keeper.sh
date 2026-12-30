@@ -13,8 +13,10 @@ import type {
   ProviderEventReference,
   RsvpStatus,
 } from "@/types";
-import { createCoordinatedRefresher, resolveIsAllDayEvent } from "@keeper.sh/calendar";
-import type { RedisRateLimiter, RefreshLockStore } from "@keeper.sh/calendar";
+import { resolveIsAllDayEvent } from "@keeper.sh/calendar";
+import type { RedisRateLimiter } from "@keeper.sh/calendar";
+import { ensureValidAccessToken } from "./oauth-access-token";
+import type { AccessTokenDependencies, OAuthTokenRefresher } from "./oauth-access-token";
 import { CALDAV_PROVIDERS } from "./providers/caldav-providers";
 import { resolveCredentialsByCalendarId, resolveCredentialsByEventId } from "./resolve-credentials";
 import type { EventSource } from "./resolve-credentials";
@@ -24,6 +26,11 @@ import {
   isRecurringSyncedEvent,
   updateRecurringEvent,
 } from "./recurrence/recurring-event";
+import {
+  deleteProviderRecurringEvent,
+  openProviderEvent,
+  updateProviderRecurringEvent,
+} from "./recurrence/provider-recurring-event";
 import { getEvent } from "@/queries/get-event";
 import { parseEventReference } from "@/queries/event-read-model";
 import {
@@ -53,51 +60,11 @@ import {
   getPendingCalDAVInvites,
 } from "./providers/caldav";
 
-interface OAuthTokenRefresher {
-  getProvider: (providerId: string) => { refreshAccessToken: (refreshToken: string) => Promise<{ access_token: string; expires_in: number }> } | undefined;
-}
-
-interface MutationDependencies {
-  database: KeeperDatabase;
-  oauthTokenRefresher?: OAuthTokenRefresher;
-  refreshLockStore?: RefreshLockStore | null;
+interface MutationDependencies extends AccessTokenDependencies {
   encryptionKey?: string;
   googleRateLimiter?: RedisRateLimiter | null;
   onSourceEventChanged?: (userId: string) => Promise<void>;
 }
-
-const TOKEN_REFRESH_BUFFER_MS = 60_000;
-
-const ensureValidAccessToken = async (
-  provider: string,
-  oauth: { credentialId: string; accessToken: string; refreshToken: string; expiresAt: Date },
-  accountId: string,
-  deps: MutationDependencies,
-): Promise<string> => {
-  if (oauth.expiresAt.getTime() > Date.now() + TOKEN_REFRESH_BUFFER_MS) {
-    return oauth.accessToken;
-  }
-
-  if (!deps.oauthTokenRefresher) {
-    return oauth.accessToken;
-  }
-
-  const oauthProvider = deps.oauthTokenRefresher.getProvider(provider);
-  if (!oauthProvider) {
-    return oauth.accessToken;
-  }
-
-  const refresher = createCoordinatedRefresher({
-    database: deps.database,
-    oauthCredentialId: oauth.credentialId,
-    calendarAccountId: accountId,
-    refreshLockStore: deps.refreshLockStore ?? null,
-    rawRefresh: (refreshToken) => oauthProvider.refreshAccessToken(refreshToken),
-  });
-
-  const result = await refresher(oauth.refreshToken);
-  return result.access_token;
-};
 
 interface CreateProviderFailure {
   success: false;
@@ -308,7 +275,7 @@ const dispatchUpdateEvent = async (
       return updateGoogleEvent(
         accessToken,
         credentials.externalCalendarId,
-        reference.sourceEventUid,
+        reference,
         updates,
         deps.googleRateLimiter,
       );
@@ -504,6 +471,21 @@ const updateEventMutation = async (
     return updateRecurringEvent(deps, userId, { ...resolved, sourceEventUid }, updates, scope);
   }
 
+  const opened = await openProviderEvent(deps, resolved, scope, updates.description);
+  if (opened.kind === "refused") {
+    return { success: false, error: opened.error };
+  }
+  if (opened.kind === "series") {
+    const result = await updateProviderRecurringEvent(deps, userId, opened, updates);
+    if (result.success && eventSource === "user") {
+      await writeStoredEventUpdates(deps.database, eventSource, reference.resourceId, {
+        ...buildDbUpdates(updates),
+        updatedAt: new Date(),
+      });
+    }
+    return result;
+  }
+
   const completedUpdates = completeUpdateRange(updates, stored);
 
   const providerResult = await dispatchUpdateEvent(
@@ -547,7 +529,7 @@ const dispatchDeleteEvent = async (
       return deleteGoogleEvent(
         accessToken,
         credentials.externalCalendarId,
-        reference.sourceEventUid,
+        reference,
         deps.googleRateLimiter,
       );
     }
@@ -604,6 +586,18 @@ const deleteEventMutation = async (
 
   if (sourceEventUid && isRecurringSyncedEvent(resolved)) {
     return deleteRecurringEvent(deps, userId, { ...resolved, sourceEventUid }, scope);
+  }
+
+  const opened = await openProviderEvent(deps, resolved, scope);
+  if (opened.kind === "refused") {
+    return { success: false, error: opened.error };
+  }
+  if (opened.kind === "series") {
+    const result = await deleteProviderRecurringEvent(deps, userId, opened);
+    if (result.success && eventSource === "user") {
+      await deleteStoredEvent(deps.database, eventSource, reference.resourceId);
+    }
+    return result;
   }
 
   if (sourceEventUid) {

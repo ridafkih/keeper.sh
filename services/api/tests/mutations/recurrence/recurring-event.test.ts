@@ -11,6 +11,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { createKeeperApi } from "../../../src/read-models";
 import type { KeeperDatabase, KeeperEvent } from "../../../src/types";
 import { createCalDAVTestServer } from "../../helpers/caldav-test-server";
+import { SERIES_DATABASE_DDL } from "../../helpers/series-database";
 
 vi.mock("@keeper.sh/database", async (importOriginal) => ({
   ...await importOriginal<object>(),
@@ -27,51 +28,9 @@ const USER_ID = "user-series";
 const CALDAV_ACCOUNT_ID = "00000000-0000-4000-8000-0000000000a1";
 const CALDAV_CREDENTIAL_ID = "00000000-0000-4000-8000-0000000000b1";
 const CALDAV_CALENDAR_ID = "00000000-0000-4000-8000-0000000000c1";
-const GOOGLE_ACCOUNT_ID = "00000000-0000-4000-8000-0000000000a2";
-const GOOGLE_CREDENTIAL_ID = "00000000-0000-4000-8000-0000000000b2";
-const GOOGLE_CALENDAR_ID = "00000000-0000-4000-8000-0000000000c2";
 const SERIES_ID = "00000000-0000-4000-8000-0000000000e1";
-const GOOGLE_SERIES_ID = "00000000-0000-4000-8000-0000000000e2";
 const SERIES_UID = "climbing@fastmail.example";
 const THIRD_OCCURRENCE_ID = `occurrence:${SERIES_ID}:${Date.parse("2027-02-18T23:00:00Z")}`;
-
-const DDL = `
-create table oauth_credentials (
-  "id" uuid primary key, "accessToken" text not null, "refreshToken" text not null, "expiresAt" timestamptz not null
-);
-create table caldav_credentials (
-  "id" uuid primary key, "authMethod" text not null, "serverUrl" text not null,
-  "username" text not null, "encryptedPassword" text not null
-);
-create table calendar_accounts (
-  "id" uuid primary key, "provider" text not null, "email" text,
-  "needsReauthentication" boolean not null default false,
-  "oauthCredentialId" uuid, "caldavCredentialId" uuid, "userId" text not null
-);
-create table calendars (
-  "id" uuid primary key, "accountId" uuid not null, "userId" text not null, "name" text not null,
-  "url" text, "calendarUrl" text, "externalCalendarId" text,
-  "calendarType" text not null default 'caldav', "capabilities" text[] not null default '{"pull","push"}'
-);
-create table event_states (
-  "id" uuid primary key default gen_random_uuid(), "calendarId" uuid not null, "availability" text,
-  "conference" text, "createdAt" timestamptz not null default now(), "description" text,
-  "endTime" timestamptz not null, "exceptionDates" text, "isAllDay" boolean, "location" text,
-  "meetingLink" text, "recurrenceId" timestamptz, "recurrenceRule" text, "sourceEventId" text,
-  "sourceEventType" text, "sourceEventUid" text, "startTime" timestamptz not null,
-  "startTimeZone" text, "title" text
-);
-create unique index on event_states ("calendarId", "sourceEventId") where "sourceEventId" is not null;
-create unique index on event_states ("calendarId", "sourceEventUid", "recurrenceId")
-  where "sourceEventId" is null and "recurrenceId" is not null;
-create unique index on event_states ("calendarId", "sourceEventUid", "startTime", "endTime")
-  where "sourceEventId" is null and "recurrenceId" is null;
-create table user_events (
-  "id" uuid primary key default gen_random_uuid(), "calendarId" uuid not null, "userId" text not null,
-  "sourceEventUid" text, "title" text, "description" text, "location" text, "availability" text,
-  "isAllDay" boolean, "startTime" timestamptz not null, "endTime" timestamptz not null, "startTimeZone" text
-);
-`;
 
 const SERIES_ICS = [
   "BEGIN:VCALENDAR",
@@ -124,24 +83,20 @@ const countIngestChanges = async (): Promise<number> => {
 };
 
 beforeAll(async () => {
-  await client.exec(DDL);
+  await client.exec(SERIES_DATABASE_DDL);
   await client.query(
     `insert into caldav_credentials values ($1, 'basic', $2, 'user@example.com', 'encrypted')`,
     [CALDAV_CREDENTIAL_ID, server.origin],
   );
   await client.query(
-    `insert into oauth_credentials values ($1, 'token', 'refresh', '2099-01-01T00:00:00Z')`,
-    [GOOGLE_CREDENTIAL_ID],
-  );
-  await client.query(
     `insert into calendar_accounts ("id", "provider", "email", "caldavCredentialId", "oauthCredentialId", "userId")
-     values ($1, 'fastmail', 'user@example.com', $2, null, $5), ($3, 'google', 'user@example.com', null, $4, $5)`,
-    [CALDAV_ACCOUNT_ID, CALDAV_CREDENTIAL_ID, GOOGLE_ACCOUNT_ID, GOOGLE_CREDENTIAL_ID, USER_ID],
+     values ($1, 'fastmail', 'user@example.com', $2, null, $3)`,
+    [CALDAV_ACCOUNT_ID, CALDAV_CREDENTIAL_ID, USER_ID],
   );
   await client.query(
     `insert into calendars ("id", "accountId", "userId", "name", "calendarUrl")
-     values ($1, $2, $5, 'Fastmail', $6), ($3, $4, $5, 'Google', null)`,
-    [CALDAV_CALENDAR_ID, CALDAV_ACCOUNT_ID, GOOGLE_CALENDAR_ID, GOOGLE_ACCOUNT_ID, USER_ID, server.collectionUrl],
+     values ($1, $2, $3, 'Fastmail', $4)`,
+    [CALDAV_CALENDAR_ID, CALDAV_ACCOUNT_ID, USER_ID, server.collectionUrl],
   );
 });
 
@@ -277,19 +232,5 @@ describe("deleting a recurring event from a CalDAV calendar", () => {
 
     expect(server.objects.size).toBe(0);
     expect(await listStarts()).toEqual([]);
-  });
-});
-
-describe("recurring events from other providers", () => {
-  it("refuses with the supported providers named", async () => {
-    await client.query(
-      `insert into event_states ("id", "calendarId", "sourceEventUid", "startTime", "endTime", "recurrenceRule")
-       values ($1, $2, 'series@google.com', '2027-02-04T23:00:00Z', '2027-02-05T00:00:00Z', '{"frequency":"WEEKLY"}')`,
-      [GOOGLE_SERIES_ID, GOOGLE_CALENDAR_ID],
-    );
-
-    const result = await keeperApi.updateEvent(USER_ID, GOOGLE_SERIES_ID, { title: "Changed" }, "all");
-
-    expect(result.error).toMatch(/only be modified on CalDAV calendars/u);
   });
 });
