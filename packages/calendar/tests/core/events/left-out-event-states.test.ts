@@ -45,7 +45,8 @@ const databaseHolding = (rows: readonly unknown[]) => {
   const chain = {
     from: () => chain,
     innerJoin: () => chain,
-    orderBy: () => Promise.resolve(rows),
+    limit: () => Promise.resolve(rows),
+    orderBy: () => chain,
     where: () => chain,
   };
   return { select: () => chain } as never;
