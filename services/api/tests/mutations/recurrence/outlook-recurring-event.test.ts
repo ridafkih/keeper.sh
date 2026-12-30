@@ -224,6 +224,8 @@ describe("Outlook recurring events", () => {
 
     const [first] = listWrites();
     expect(first?.body).toEqual({ body: { content: "Bring chalk", contentType: "text" }, subject: "Bouldering" });
+    expect(listWrites()).toHaveLength(3);
+    expect(outlook.listAllInstances().every(({ body }) => body?.content?.includes("Bring chalk"))).toBe(true);
     expect(describeInstances().slice(0, 4)).toEqual([
       "2027-02-04T23:00 Bouldering",
       "2027-02-11T23:00 Early exception",

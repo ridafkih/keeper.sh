@@ -25,6 +25,7 @@ import type {
   SeriesProvider,
 } from "../recurrence/provider-series/types";
 import { SeriesEditError } from "../recurrence/series-edit-error";
+import { isSameBodyText } from "./outlook-body-text";
 import { buildOutlookRecurrence, buildRecurrenceRule, formatLocalDate } from "./outlook-recurrence";
 
 interface OutlookSeriesOptions {
@@ -417,6 +418,15 @@ const createOutlookSeriesProvider = (options: OutlookSeriesOptions): SeriesProvi
   const findSource = (occurrenceId: string): SeriesSource =>
     requireSource(currentEvents.get(occurrenceId)?.seriesMasterId ?? "");
 
+  const omitSameBody = (occurrenceId: string, changes: EventChanges): EventChanges => {
+    const { description, ...otherChanges } = changes;
+    const content = currentEvents.get(occurrenceId)?.body?.content ?? "";
+    if (typeof description === "string" && isSameBodyText(content, description)) {
+      return otherChanges;
+    }
+    return changes;
+  };
+
   const buildRecurrence = (
     source: SeriesSource,
     state: EventState,
@@ -518,7 +528,7 @@ const createOutlookSeriesProvider = (options: OutlookSeriesOptions): SeriesProvi
         currentEvents.get(occurrenceId),
         OCCURRENCE_FIELDS,
       ),
-      ...buildOutlookChanges(changes, findSource(occurrenceId)),
+      ...buildOutlookChanges(omitSameBody(occurrenceId, changes), findSource(occurrenceId)),
     }),
     updateSeries: (seriesId, state, changes, recurrence) => {
       const source = requireSource(seriesId);

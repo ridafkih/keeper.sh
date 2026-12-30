@@ -1,20 +1,5 @@
 import type { EventChanges, EventMoment, EventSchedule, EventState } from "./types";
 
-const HTML_ENTITIES: Record<string, string> = {
-  "&amp;": "&",
-  "&gt;": ">",
-  "&lt;": "<",
-  "&nbsp;": " ",
-  "&quot;": "\"",
-};
-
-const readPlainText = (value: string): string => value
-  .replaceAll(/<(?<tag>style|head)[^>]*>[\s\S]*?<\/\k<tag>>/giu, "")
-  .replaceAll(/<[^>]+>/gu, " ")
-  .replaceAll(/&(?:amp|gt|lt|nbsp|quot);/gu, (entity) => HTML_ENTITIES[entity] ?? entity)
-  .replaceAll(/\s+/gu, " ")
-  .trim();
-
 const isSameMoment = (first: EventMoment, second: EventMoment): boolean =>
   first.instant.getTime() === second.instant.getTime();
 
@@ -32,8 +17,7 @@ const listEventChanges = (
   next: EventState,
   isUnchangedSchedule: (first: EventSchedule, second: EventSchedule) => boolean = isSameSchedule,
 ): EventChanges => ({
-  ...(readPlainText(current.description) !== readPlainText(next.description)
-    && { description: next.description }),
+  ...(current.description !== next.description && { description: next.description }),
   ...(current.isFree !== next.isFree && { isFree: next.isFree }),
   ...(current.location !== next.location && { location: next.location }),
   ...(current.title !== next.title && { title: next.title }),

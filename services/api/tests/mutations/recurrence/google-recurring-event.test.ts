@@ -254,6 +254,18 @@ describe("a whole Google series", () => {
     expect(await countIngestChanges()).toBe(0);
   });
 
+  it("applies a change that only affects formatting", async () => {
+    await keeperApi.updateEvent(
+      USER_ID,
+      await findEventId("2027-02-18T23:00:00Z"),
+      { description: "<b>Bring shoes</b>" },
+      "all",
+    );
+
+    expect(new Set(google.listAllInstances().map(({ description }) => description)))
+      .toEqual(new Set(["<b>Bring shoes</b>"]));
+  });
+
   it.each(["keep", "reset"] as const)(
     "moves by a week whether Google would %s exceptions",
     async (policy) => {

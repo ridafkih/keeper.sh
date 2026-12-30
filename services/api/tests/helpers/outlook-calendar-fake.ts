@@ -90,6 +90,9 @@ const createOutlookCalendarFake = () => {
       next.start = toUtcTime(readInstant(next, "start"));
       next.end = toUtcTime(readInstant(next, "end"));
     }
+    if (next.body?.contentType === "text") {
+      next.body = { content: `<html><body>\r\n<div>${next.body.content}</div>\r\n</body></html>`, contentType: "html" };
+    }
     if (next.recurrence) {
       next.type = "seriesMaster";
       const wallDate = readLocalDate(readInstant(next, "start"), next);
