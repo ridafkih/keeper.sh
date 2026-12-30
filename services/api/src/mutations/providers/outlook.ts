@@ -167,13 +167,13 @@ const updateOutlookEvent = async (
   const url = new URL(`${MICROSOFT_GRAPH_API}/me/events/${encodeURIComponent(existing.id)}`);
 
   const patch: Record<string, unknown> = {};
-  if ("title" in updates) {
+  if (typeof updates.title === "string") {
     patch.subject = updates.title;
   }
-  if ("description" in updates) {
+  if (typeof updates.description === "string") {
     patch.body = { content: updates.description, contentType: "text" };
   }
-  if ("location" in updates) {
+  if (typeof updates.location === "string") {
     patch.location = { displayName: updates.location };
   }
 
@@ -202,10 +202,10 @@ const updateOutlookEvent = async (
       timeZone: "UTC",
     };
   }
-  if ("isAllDay" in updates) {
+  if (typeof updates.isAllDay === "boolean") {
     patch.isAllDay = updates.isAllDay;
   }
-  if ("availability" in updates) {
+  if (updates.availability) {
     patch.showAs = resolveOutlookShowAs(updates.availability);
   }
 

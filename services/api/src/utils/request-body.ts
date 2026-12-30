@@ -83,6 +83,8 @@ const eventCreateBodySchema = type({
 });
 type EventCreateBody = typeof eventCreateBodySchema.infer;
 
+const eventEditScopeSchema = type("'this' | 'this_and_following' | 'all'");
+
 const eventPatchBodySchema = type({
   "title?": "string",
   "description?": "string",
@@ -92,6 +94,7 @@ const eventPatchBodySchema = type({
   "isAllDay?": "boolean",
   "availability?": "'busy' | 'free'",
   "timezone?": "string",
+  "scope?": eventEditScopeSchema,
   "rsvpStatus?": "'accepted' | 'declined' | 'tentative'",
   "+": "reject",
 });
@@ -124,6 +127,7 @@ export {
   icalFeedCreateBodySchema,
   icalFeedPatchBodySchema,
   eventCreateBodySchema,
+  eventEditScopeSchema,
   eventPatchBodySchema,
   tokenCreateBodySchema,
 };

@@ -42,8 +42,9 @@ const createKeeperApi = (database: KeeperDatabase, options?: KeeperApiOptions): 
       findFreeTime(database, userId, range, freeTimeOptions, filters),
     getSyncStatuses: (userId) => getSyncStatuses(database, userId),
     createEvent: (userId, input) => createEventMutation(deps, userId, input),
-    updateEvent: (userId, eventId, updates) => updateEventMutation(deps, userId, eventId, updates),
-    deleteEvent: (userId, eventId) => deleteEventMutation(deps, userId, eventId),
+    updateEvent: (userId, eventId, updates, scope) =>
+      updateEventMutation(deps, userId, eventId, updates, scope),
+    deleteEvent: (userId, eventId, scope) => deleteEventMutation(deps, userId, eventId, scope),
     rsvpEvent: (userId, eventId, status) => rsvpEventMutation(deps, userId, eventId, status),
     getPendingInvites: (userId, calendarId, from, to) => getPendingInvitesMutation(deps, userId, calendarId, from, to),
   };

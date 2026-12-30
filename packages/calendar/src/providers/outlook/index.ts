@@ -2,6 +2,7 @@ export { createOutlookSourceFetcher, type OutlookSourceFetcherConfig } from "./s
 export { listUserCalendars, CalendarListError } from "./source/utils/list-calendars";
 export {
   fetchCalendarEvents,
+  fetchSeriesMasterInstances,
   parseOutlookEvents,
   EventsFetchError,
 } from "./source/utils/fetch-events";

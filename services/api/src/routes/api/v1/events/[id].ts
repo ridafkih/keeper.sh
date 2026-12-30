@@ -4,7 +4,7 @@ import { handleGetEventRoute } from "@/handlers/event-routes";
 import { withV1Auth, withWideEvent } from "@/utils/middleware";
 import { ErrorResponse } from "@/utils/responses";
 import { labelFailureResponse } from "@/utils/error-labelling";
-import { eventPatchBodySchema } from "@/utils/request-body";
+import { eventEditScopeSchema, eventPatchBodySchema } from "@/utils/request-body";
 import { enqueuePushSync } from "@/utils/enqueue-push-sync";
 import { database, oauthProviders, refreshLockStore, encryptionKey, premiumService, googleInteractiveRateLimiter } from "@/context";
 
@@ -56,13 +56,13 @@ const PATCH = withWideEvent(
         isAllDay: validated.isAllDay,
         availability: validated.availability,
         startTimeZone: validated.timezone,
-      });
+      }, validated.scope);
 
       if (!result.success) {
         return ErrorResponse.badRequest(result.error ?? "Failed to update event.").toResponse();
       }
 
-      const updated = await keeperApi.getEvent(userId, eventId);
+      const updated = await keeperApi.getEvent(userId, result.eventId ?? eventId);
       return Response.json(updated);
     } catch (error) {
       const databaseResponse = labelFailureResponse(error, { slug: "invalid-request-body" });
@@ -76,12 +76,17 @@ const PATCH = withWideEvent(
 );
 
 const DELETE = withWideEvent(
-  withV1Auth(async ({ params, userId }) => {
+  withV1Auth(async ({ request, params, userId }) => {
     const eventId = params.id;
     if (!eventId) {
       return ErrorResponse.badRequest("Event ID is required.").toResponse();
     }
-    const result = await keeperApi.deleteEvent(userId, eventId);
+    const requestedScope = new URL(request.url).searchParams.get("scope");
+    if (requestedScope !== null && !eventEditScopeSchema.allows(requestedScope)) {
+      return ErrorResponse.badRequest("Scope must be this, this_and_following or all.").toResponse();
+    }
+
+    const result = await keeperApi.deleteEvent(userId, eventId, requestedScope ?? globalThis.undefined);
 
     if (!result.success) {
       return ErrorResponse.badRequest(result.error ?? "Failed to delete event.").toResponse();

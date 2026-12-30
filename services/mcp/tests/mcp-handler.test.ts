@@ -372,3 +372,51 @@ describe("agent feedback discoverability", () => {
     expect(text).toBe("Thanks, the Keeper.sh team received your feedback. Carry on with your task.");
   });
 });
+
+describe("datetime inputs with a UTC offset", () => {
+  const start = "2027-01-07T00:00:00+01:00";
+  const end = "2027-01-07T09:30:00+01:00";
+  const id = "00000000-0000-4000-8000-000000000001";
+  const range = { from: start, timezone: "Europe/Berlin", to: end };
+  const times = { endTime: end, startTime: start };
+
+  const captureApiRequest = () => {
+    const requests: { body: string; params: URLSearchParams }[] = [];
+    vi.stubGlobal("fetch", (url: string, options?: RequestInit) => {
+      requests.push({ body: String(options?.body ?? ""), params: new URL(url).searchParams });
+      return Promise.resolve(Response.json({ error: "stop here" }, { status: 404 }));
+    });
+    return requests;
+  };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["get_events", range],
+    ["get_event_count", range],
+    ["find_free_time", { ...range, durationMinutes: 30 }],
+    ["get_pending_invites", { ...range, calendarId: id }],
+  ])("%s passes the range on with its offset", async (name, args) => {
+    const requests = captureApiRequest();
+
+    await callTool(name, args);
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.params.get("from")).toBe(start);
+    expect(requests[0]?.params.get("to")).toBe(end);
+  });
+
+  it.each([
+    ["create_event", { ...times, calendarId: id, title: "Focus" }],
+    ["update_event", { ...times, eventId: id }],
+  ])("%s passes the times on with their offset", async (name, args) => {
+    const requests = captureApiRequest();
+
+    await callTool(name, args);
+
+    expect(requests).toHaveLength(1);
+    expect(JSON.parse(requests[0]?.body ?? "")).toMatchObject(times);
+  });
+});

@@ -84,11 +84,27 @@ type KeeperMcpToolset = KeeperEventToolset
   & KeeperIcalFeedToolset
   & KeeperFeedbackToolset;
 
+const isoDatetimeSchema = z.string().datetime({ offset: true });
+
 const eventRangeSchema = {
-  from: z.string().datetime(),
-  to: z.string().datetime(),
+  from: isoDatetimeSchema,
+  to: isoDatetimeSchema,
   timezone: z.string().describe("IANA timezone identifier (e.g. America/New_York)"),
 } satisfies Record<string, z.ZodTypeAny>;
+
+const eventEditScopeSchema = z
+  .enum(["this", "this_and_following", "all"])
+  .optional()
+  .describe(
+    "Required when the event repeats, ignored otherwise: 'this' for only this occurrence, 'this_and_following' for this and every later occurrence (earlier ones stay as they are), 'all' for the whole series including past occurrences. Ask the user which one they mean when it is not clear",
+  );
+
+const buildDeleteEventPath = (eventId: string, scope: unknown): string => {
+  if (typeof scope !== "string") {
+    return `/api/v1/events/${eventId}`;
+  }
+  return `/api/v1/events/${eventId}?${new URLSearchParams({ scope })}`;
+};
 
 const isEventRangeInput = (
   input: Record<string, unknown>,
@@ -231,8 +247,8 @@ const createEventToolset = (): KeeperEventToolset => ({
     description:
       "Get the number of calendar events. Optionally provide a date range with 'from' and 'to' ISO 8601 datetimes, and an IANA timezone (e.g. America/New_York) so all-day events count on that zone's local days.",
     inputSchema: {
-      from: z.string().datetime().optional().describe("Start of date range (ISO 8601)"),
-      to: z.string().datetime().optional().describe("End of date range (ISO 8601)"),
+      from: isoDatetimeSchema.optional().describe("Start of date range (ISO 8601)"),
+      to: isoDatetimeSchema.optional().describe("End of date range (ISO 8601)"),
       timezone: z
         .string()
         .optional()
@@ -291,8 +307,8 @@ const createEventToolset = (): KeeperEventToolset => ({
       title: z.string().describe("Event title"),
       description: z.string().optional().describe("Event description"),
       location: z.string().optional().describe("Event location"),
-      startTime: z.string().datetime().describe("Start time in ISO 8601 format"),
-      endTime: z.string().datetime().describe("End time in ISO 8601 format"),
+      startTime: isoDatetimeSchema.describe("Start time in ISO 8601 format"),
+      endTime: isoDatetimeSchema.describe("End time in ISO 8601 format"),
       isAllDay: z.boolean().optional().describe("Whether the event is all-day"),
       availability: z.enum(["busy", "free"]).optional().describe("Availability status"),
       timezone: z
@@ -314,20 +330,21 @@ const createEventToolset = (): KeeperEventToolset => ({
     title: "Update event",
     annotations: DESTRUCTIVE,
     description:
-      "Update an existing calendar event. Only provided fields are updated.",
+      "Update an existing calendar event. Only provided fields are updated. For a repeating event, pass the occurrence's ID and a 'scope'; a new startTime moves the series by as much as that occurrence moves, so a weekly Thursday event given a Tuesday start repeats on Tuesdays, and the duration is kept unless endTime is given. Occurrences that were already changed on their own keep their changes. Without a scope a repeating event is refused and nothing changes. The returned event carries the ID to use from then on.",
     inputSchema: {
       eventId: z.string().describe("The event ID returned by get_events"),
       title: z.string().optional().describe("Updated event title"),
       description: z.string().optional().describe("Updated event description"),
       location: z.string().optional().describe("Updated event location"),
-      startTime: z.string().datetime().optional().describe("Updated start time"),
-      endTime: z.string().datetime().optional().describe("Updated end time"),
+      startTime: isoDatetimeSchema.optional().describe("Updated start time"),
+      endTime: isoDatetimeSchema.optional().describe("Updated end time"),
       isAllDay: z.boolean().optional().describe("Whether the event is all-day"),
       availability: z.enum(["busy", "free"]).optional().describe("Updated availability"),
       timezone: z
         .string()
         .optional()
         .describe("IANA timezone identifier (e.g. America/New_York) the event's local time is in"),
+      scope: eventEditScopeSchema,
     },
     execute: (context, input) => {
       if (!input?.eventId || typeof input.eventId !== "string") {
@@ -343,15 +360,17 @@ const createEventToolset = (): KeeperEventToolset => ({
   delete_event: {
     title: "Delete event",
     annotations: DESTRUCTIVE,
-    description: "Delete a calendar event by its ID.",
+    description:
+      "Delete a calendar event by its ID. For a repeating event, pass the occurrence's ID and a 'scope'. Without a scope a repeating event is refused and nothing is deleted.",
     inputSchema: {
       eventId: z.string().describe("The event ID returned by get_events"),
+      scope: eventEditScopeSchema,
     },
     execute: async (context, input) => {
       if (!input?.eventId || typeof input.eventId !== "string") {
         throw new ToolInputError("'eventId' is required");
       }
-      await apiFetchRaw(context, `/api/v1/events/${input.eventId}`, {
+      await apiFetchRaw(context, buildDeleteEventPath(input.eventId, input.scope), {
         method: "DELETE",
       });
       return { deleted: true };
