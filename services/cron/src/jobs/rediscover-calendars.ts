@@ -10,6 +10,7 @@ import {
   ensureValidToken,
   isProviderAuthFailure,
   isProviderTokenRefreshFailure,
+  isReauthenticationRequired,
   isRedisUnavailableError,
   isTimeoutError,
   markCalendarRediscoveryAttempt,
@@ -290,6 +291,9 @@ const resolveRediscoveryErrorSlug = (error: unknown): string => {
   if (isRedisUnavailableError(error)) {
     return REDIS_UNAVAILABLE_SLUG;
   }
+  if (isProviderAuthFailure(error)) {
+    return "provider-auth-failed";
+  }
   if (!isTimeoutError(error)) {
     return "provider-api-error";
   }
@@ -318,7 +322,7 @@ const rediscoverAccountWithReporting = (
       } catch (error) {
         widelog.set("outcome", "error");
 
-        if (isProviderAuthFailure(error) || isProviderTokenRefreshFailure(error)) {
+        if (isReauthenticationRequired(error)) {
           widelog.errorFields(error, {
             slug: resolveTerminalAuthSlug(error),
             retriable: false,

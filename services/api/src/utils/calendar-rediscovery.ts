@@ -3,6 +3,7 @@ import {
   isCalendarListFailure,
   isProviderAuthFailure,
   isProviderTokenRefreshFailure,
+  isReauthenticationRequired,
   markCalendarRediscoveryAttempt,
 } from "@keeper.sh/calendar";
 import type {
@@ -72,7 +73,7 @@ const discoverWithClassification = async (
   try {
     return await dependencies.discoverCalendars(account);
   } catch (error) {
-    if (isProviderAuthFailure(error) || isProviderTokenRefreshFailure(error)) {
+    if (isReauthenticationRequired(error)) {
       await dependencies.markNeedsReauthentication(account.id);
     }
     throw error;

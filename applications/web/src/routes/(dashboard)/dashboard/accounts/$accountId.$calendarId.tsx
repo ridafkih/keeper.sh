@@ -426,7 +426,20 @@ function RenameItemValue() {
 /** Leads the page when the owning account has lost authorization; this calendar cannot sync until it is restored. */
 function ReauthNotice({ account }: { account: CalendarAccount }) {
   const needsReauth = useReauthAccounts().some((entry) => entry.id === account.id);
-  if (!needsReauth) return null;
+  if (!needsReauth && !account.hasConnectionProblem) return null;
+  if (!needsReauth) {
+    return (
+      <MenuHint
+        action={{
+          label: "reconnect it",
+          to: `/dashboard/accounts/${account.id}/reconnect`,
+          trailing: ".",
+        }}
+      >
+        Keeper.sh can't sync this account right now and keeps trying. If your password changed,
+      </MenuHint>
+    );
+  }
 
   return (
     <>

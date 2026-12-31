@@ -16,6 +16,7 @@ export interface CalendarAccount {
   accountIdentifier: string | null;
   authType: string;
   needsReauthentication: boolean;
+  hasConnectionProblem: boolean;
   calendarCount: number;
   calendarsRefreshedAt: string | null;
   createdAt: string;

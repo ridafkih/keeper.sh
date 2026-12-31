@@ -106,6 +106,12 @@ function RefreshCalendarsItem({ accountId }: { accountId: string }) {
   );
 }
 
+function resolveAccountStatus(needsReauth: boolean, hasConnectionProblem: boolean): string {
+  if (needsReauth) return "Needs Reauthentication";
+  if (hasConnectionProblem) return "Connection Problems";
+  return "Healthy";
+}
+
 function AccountDetailPage() {
   const { accountId } = Route.useParams();
   const needsReauth = useReauthAccounts().some((account) => account.id === accountId);
@@ -147,6 +153,8 @@ function AccountDetailPage() {
     return <RouteShell status="loading" />;
   }
 
+  const { hasConnectionProblem } = account;
+  const reconnectHref = `/dashboard/accounts/${accountId}/reconnect`;
   const calendars = (allCalendars ?? []).filter(
     (calendar) => calendar.accountId === accountId,
   );
@@ -165,21 +173,23 @@ function AccountDetailPage() {
           description="View details about the account and its calendars."
         />
         <MenuGate
-          active={needsReauth}
-          tone="attention"
-          hint="Authorization for this account has been lost,"
+          active={needsReauth || hasConnectionProblem}
+          tone={needsReauth ? "attention" : "muted"}
+          hint={needsReauth
+            ? "Authorization for this account has been lost,"
+            : "Keeper.sh can't sync this account right now and keeps trying. If your password changed,"}
           action={{
-            label: "click here to restore access",
-            to: `/dashboard/accounts/${accountId}/reconnect`,
+            label: needsReauth ? "click here to restore access" : "reconnect it",
+            to: reconnectHref,
             trailing: ".",
           }}
         >
           <NavigationMenu>
             <MetadataRow
               label="Status"
-              value={needsReauth ? "Needs Reauthentication" : "Healthy"}
+              value={resolveAccountStatus(needsReauth, hasConnectionProblem)}
               tone={needsReauth ? "attention" : undefined}
-              to={needsReauth ? `/dashboard/accounts/${accountId}/reconnect` : undefined}
+              to={needsReauth || hasConnectionProblem ? reconnectHref : undefined}
             />
             <MetadataRow label="Resource Type" value="Account" />
             <MetadataRow label="Calendar Count" value={String(calendars.length)} />

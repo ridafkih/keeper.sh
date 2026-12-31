@@ -296,6 +296,7 @@ describe("clearing an account's re-authentication demand once the credentials wo
   beforeEach(resetState);
 
   it("clears the demand when every calendar of the account ingests successfully", async () => {
+    accountNeedsReauthentication = true;
     await runTick();
     expect(accountNeedsReauthentication).toBe(true);
 
@@ -307,6 +308,7 @@ describe("clearing an account's re-authentication demand once the credentials wo
 
   it("clears the demand once a calendar of the account authenticates, even though a sibling calendar was deleted on the server", async () => {
     deletedCalendarPresent = false;
+    accountNeedsReauthentication = true;
     await runTick();
     expect(accountNeedsReauthentication).toBe(true);
 
