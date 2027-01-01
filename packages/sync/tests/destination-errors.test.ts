@@ -26,6 +26,14 @@ const WRITER_ACCESS_BODY = JSON.stringify({
   },
 });
 
+const QUOTA_EXCEEDED_BODY = JSON.stringify({
+  error: {
+    code: 403,
+    errors: [{ domain: "usageLimits", reason: "quotaExceeded" }],
+    message: "Calendar usage limits exceeded.",
+  },
+});
+
 const RATE_LIMIT_BODY = JSON.stringify({
   error: { code: 403, errors: [{ reason: "rateLimitExceeded" }], message: "Rate Limit Exceeded" },
 });
@@ -163,6 +171,41 @@ describe("resolveDestinationAttemptVerdict", () => {
       result({ added: 1, addFailed: 1, writeAccessDenied: true }),
       false,
     )).toBe("succeeded");
+  });
+});
+
+describe("a superseded run that saved nothing", () => {
+  it("fails when its replacements were deleted but every re-add was refused", () => {
+    expect(resolveDestinationAttemptVerdict(
+      result({ addFailed: 100, removed: 100, savedOperations: 0 }),
+      true,
+    )).toBe("failed");
+  });
+
+  it("is inconclusive when nothing failed", () => {
+    expect(resolveDestinationAttemptVerdict(result({ removed: 50, savedOperations: 0 }), true))
+      .toBe("inconclusive");
+  });
+
+  it("is inconclusive when the provider only throttled it", () => {
+    expect(resolveDestinationAttemptVerdict(
+      result({ addFailed: 50, removed: 50, savedOperations: 0, throttled: 50 }),
+      true,
+    )).toBe("inconclusive");
+  });
+});
+
+describe("an exhausted provider quota", () => {
+  it("outranks operations that landed before it ran out", () => {
+    expect(resolveDestinationAttemptVerdict(
+      result({ added: 100, addFailed: 1, quotaExceeded: true, savedOperations: 100 }),
+      false,
+    )).toBe("quota_exceeded");
+  });
+
+  it("is recognised when Google refuses a whole request", () => {
+    expect(resolveThrownDestinationVerdict(new GoogleCalendarApiError(403, QUOTA_EXCEEDED_BODY)))
+      .toBe("quota_exceeded");
   });
 });
 

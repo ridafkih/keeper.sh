@@ -197,3 +197,44 @@ describe("a deploy or deadline abort does not punish the destination", () => {
     expect(row.nextAttemptAt).toBeNull();
   });
 });
+
+const refusedRun = (overrides: Record<string, unknown> = {}) => ({
+  addFailed: 100,
+  added: 0,
+  conflictsResolved: 0,
+  errors: [],
+  quotaExceeded: false,
+  removeFailed: 0,
+  removed: 100,
+  savedOperations: 0,
+  throttled: 0,
+  writeAccessDenied: false,
+  ...overrides,
+});
+
+describe("a destination that refuses everything until the deadline", () => {
+  it("backs off when the deadline fires with nothing saved", async () => {
+    const { database, row } = createHarness();
+    const controller = new AbortController();
+    syncCalendarMock.mockImplementation(async (options: { isCurrent: () => Promise<boolean> }) => {
+      controller.abort();
+      await options.isCurrent();
+      return refusedRun();
+    });
+
+    await syncDestinationsForUser(USER_ID, { ...config(database), abortSignal: controller.signal });
+
+    expect(row.failureCount).toBe(1);
+    expect(row.nextAttemptAt).toEqual(new Date(START.getTime() + 5 * 60 * 1000));
+  });
+
+  it("waits a day when the provider says its quota is exhausted", async () => {
+    const { database, row } = createHarness();
+    syncCalendarMock.mockImplementation(() => Promise.resolve(refusedRun({ quotaExceeded: true })));
+
+    await syncDestinationsForUser(USER_ID, config(database));
+
+    expect(row.failureCount).toBe(1);
+    expect(row.nextAttemptAt).toEqual(new Date(START.getTime() + 24 * 60 * 60 * 1000));
+  });
+});
