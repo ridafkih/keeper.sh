@@ -1,5 +1,6 @@
 const INITIAL_CALENDAR_BACKOFF_MS = 5 * 60 * 1000;
 const MAX_CALENDAR_BACKOFF_MS = 6 * 60 * 60 * 1000;
+const QUOTA_EXCEEDED_BACKOFF_MS = 24 * 60 * 60 * 1000;
 
 interface CalendarBackoffState {
   failureCount: number;
@@ -19,18 +20,27 @@ const resolveCalendarBackoffDelayMs = (currentFailureCount: number): number =>
     MAX_CALENDAR_BACKOFF_MS,
   );
 
+const buildBackoffState = (
+  currentFailureCount: number,
+  delayMs: number,
+  now: Date,
+): CalendarBackoffState => ({
+  failureCount: currentFailureCount + 1,
+  lastFailureAt: now,
+  nextAttemptAt: new Date(now.getTime() + delayMs),
+});
+
 const buildCalendarBackoffState = (
   currentFailureCount: number,
   now = new Date(),
-): CalendarBackoffState => {
-  const delayMs = resolveCalendarBackoffDelayMs(currentFailureCount);
+): CalendarBackoffState =>
+  buildBackoffState(currentFailureCount, resolveCalendarBackoffDelayMs(currentFailureCount), now);
 
-  return {
-    failureCount: currentFailureCount + 1,
-    lastFailureAt: now,
-    nextAttemptAt: new Date(now.getTime() + delayMs),
-  };
-};
+const buildQuotaExceededBackoffState = (
+  currentFailureCount: number,
+  now = new Date(),
+): CalendarBackoffState =>
+  buildBackoffState(currentFailureCount, QUOTA_EXCEEDED_BACKOFF_MS, now);
 
-export { buildCalendarBackoffState, RESET_CALENDAR_BACKOFF_STATE, resolveCalendarBackoffDelayMs };
+export { buildCalendarBackoffState, buildQuotaExceededBackoffState, RESET_CALENDAR_BACKOFF_STATE, resolveCalendarBackoffDelayMs };
 export type { CalendarBackoffState };

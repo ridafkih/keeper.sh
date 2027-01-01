@@ -9,6 +9,8 @@ const GOOGLE_PERMISSION_REAUTH_REASONS = new Set([
 
 const GOOGLE_WRITE_ACCESS_REASONS = new Set(["requiredaccesslevel"]);
 
+const GOOGLE_QUOTA_EXCEEDED_REASONS = new Set(["quotaexceeded"]);
+
 const GOOGLE_FORBIDDEN_AUTH_REASONS = new Set([
   "autherror",
   "invalidcredentials",
@@ -141,6 +143,16 @@ class GoogleBatchApiError extends Error {
 const isWriteAccessDeniedApiError = (status: number, error?: GoogleApiError): boolean =>
   status === HTTP_STATUS.FORBIDDEN && hasReason(error, GOOGLE_WRITE_ACCESS_REASONS);
 
+const isQuotaExceededApiError = (status: number, error?: GoogleApiError): boolean =>
+  status === HTTP_STATUS.FORBIDDEN && hasReason(error, GOOGLE_QUOTA_EXCEEDED_REASONS);
+
+const isGoogleQuotaExceededError = (error: unknown): boolean => {
+  if (!(error instanceof GoogleCalendarApiError) && !(error instanceof GoogleBatchApiError)) {
+    return false;
+  }
+  return isQuotaExceededApiError(error.status, error.apiError);
+};
+
 const isGoogleWriteAccessDeniedError = (error: unknown): boolean => {
   if (!(error instanceof GoogleCalendarApiError) && !(error instanceof GoogleBatchApiError)) {
     return false;
@@ -153,7 +165,9 @@ export {
   GoogleCalendarApiError,
   hasRateLimitMessage,
   isAuthError,
+  isGoogleQuotaExceededError,
   isGoogleWriteAccessDeniedError,
+  isQuotaExceededApiError,
   isRateLimitApiError,
   isRateLimitResponseStatus,
   isSimpleAuthError,
