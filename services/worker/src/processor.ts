@@ -325,8 +325,8 @@ const processJob = (
           if (signal?.aborted) {
             return;
           }
-          if (update.stage === "processing" && update.progress) {
-            checkpointedOperationsByCalendar.set(update.calendarId, update.progress.current);
+          if (update.stage === "processing") {
+            checkpointedOperationsByCalendar.set(update.calendarId, update.savedOperations ?? 0);
           }
           syncAggregateRuntime.onSyncProgress(update);
           job.updateProgress({
