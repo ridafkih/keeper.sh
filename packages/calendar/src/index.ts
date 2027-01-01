@@ -146,6 +146,7 @@ export { getErrorMessage } from "./core/utils/error";
 export { createSerialFlushWorker, isSerialFlushReserveAbortError, isSerialFlushRunDeadlineError, isSerialFlushWorkerClosedError, SerialFlushRunDeadlineError, SerialFlushWorkerClosedError, type FlushReservation, type FlushWorkerDepth, type SerialFlushWorker, type SerialFlushWorkerOptions } from "./core/utils/serial-flush-worker";
 export {
   buildCalendarBackoffState,
+  buildQuotaExceededBackoffState,
   RESET_CALENDAR_BACKOFF_STATE,
   resolveCalendarBackoffDelayMs,
   type CalendarBackoffState,

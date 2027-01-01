@@ -110,6 +110,7 @@ interface OperationError {
   errorType?: string;
   reason?: string;
   statusCode?: number;
+  quotaExceeded?: boolean;
   writeAccessDenied?: boolean;
 }
 
@@ -263,6 +264,7 @@ const processAddResults = (
           ...(pushResult.reason && { reason: pushResult.reason }),
           ...(typeof pushResult.statusCode === "number" && { statusCode: pushResult.statusCode }),
           ...(pushResult.writeAccessDenied && { writeAccessDenied: true }),
+          ...(pushResult.quotaExceeded && { quotaExceeded: true }),
         });
       }
       continue;
@@ -333,6 +335,7 @@ const processUpdateResults = (
           ...(pushResult.reason && { reason: pushResult.reason }),
           ...(typeof pushResult.statusCode === "number" && { statusCode: pushResult.statusCode }),
           ...(pushResult.writeAccessDenied && { writeAccessDenied: true }),
+          ...(pushResult.quotaExceeded && { quotaExceeded: true }),
         });
       }
       continue;
@@ -380,6 +383,7 @@ const processDeleteResults = (
           ...(deleteResult.reason && { reason: deleteResult.reason }),
           ...(typeof deleteResult.statusCode === "number" && { statusCode: deleteResult.statusCode }),
           ...(deleteResult.writeAccessDenied && { writeAccessDenied: true }),
+          ...(deleteResult.quotaExceeded && { quotaExceeded: true }),
         });
       }
       continue;
@@ -402,6 +406,8 @@ interface ExecuteRemoteResult {
   conflictsResolved: number;
   errors: OperationError[];
   pushEcho: PushEchoCounts;
+  quotaExceeded: boolean;
+  savedOperations: number;
   superseded: boolean;
   checkpointRejected: boolean;
   updateFallbacks: number;
@@ -500,6 +506,9 @@ const mergeRunResult = (
   };
   state.conflictsResolved += runResult.conflictsResolved;
   state.errors.push(...runResult.errors);
+  if (runResult.errors.some((operationError) => operationError.quotaExceeded === true)) {
+    state.quotaExceeded = true;
+  }
   if (runResult.pushEcho) {
     for (const key of Object.keys(state.pushEcho) as (keyof PushEchoCounts)[]) {
       state.pushEcho[key] += runResult.pushEcho[key];
@@ -512,7 +521,7 @@ const mergeRunResult = (
   }
 };
 
-type ProgressCallback = (processed: number, total: number) => void;
+type ProgressCallback = (processed: number, total: number, savedOperations: number) => void;
 type CheckpointCallback = (changes: PendingChanges) => Promise<boolean>;
 
 const OPERATION_CHUNK_SIZE = 50;
@@ -532,6 +541,8 @@ interface ChunkedExecutionState {
   errors: OperationError[];
   processed: number;
   pushEcho: PushEchoCounts;
+  quotaExceeded: boolean;
+  savedOperations: number;
   superseded: boolean;
   checkpointRejected: boolean;
   protectedRemoteUids: Set<string>;
@@ -554,6 +565,7 @@ const checkpointRun = async (
     state.checkpointRejected = true;
     return false;
   }
+  state.savedOperations += Math.max(changes.inserts.length, changes.deletes.length) + updateCount;
   return true;
 };
 
@@ -592,7 +604,7 @@ const executeAdds = async (
     return;
   }
   state.processed += adds.length;
-  onRunComplete?.(state.processed, totalOperations);
+  onRunComplete?.(state.processed, totalOperations, state.savedOperations);
   await checkSuperseded(state, isCurrent);
 };
 
@@ -617,9 +629,10 @@ const executeRemoves = async (
     if (!(await checkpointRun(state, runResult.changes, checkpoint))) {
       return;
     }
+    state.savedOperations += runResult.result.removed - runResult.changes.deletes.length;
   }
   state.processed += removes.length;
-  onRunComplete?.(state.processed, totalOperations);
+  onRunComplete?.(state.processed, totalOperations, state.savedOperations);
   await checkSuperseded(state, isCurrent);
 };
 
@@ -665,7 +678,7 @@ const replaceViaDeleteThenAdd = async (
     }
   }
 
-  if (adds.length > 0) {
+  if (adds.length > 0 && !state.quotaExceeded) {
     const addResult = await executeAddRun(adds, calendarId, provider);
     mergeRunResult(state, addResult);
     if (!(await checkpointRun(state, addResult.changes, checkpoint))) {
@@ -706,7 +719,7 @@ const executeReplacements = async (
     if (!(await checkpointRun(state, runResult.changes, checkpoint))) {
       return;
     }
-    if (unresolved.length > 0) {
+    if (unresolved.length > 0 && !state.quotaExceeded) {
       const recovered = await replaceViaDeleteThenAdd(
         unresolved,
         calendarId,
@@ -720,7 +733,7 @@ const executeReplacements = async (
       }
     }
     state.processed += replacements.length * 2;
-    onRunComplete?.(state.processed, totalOperations);
+    onRunComplete?.(state.processed, totalOperations, state.savedOperations);
     await checkSuperseded(state, isCurrent);
     return;
   }
@@ -737,9 +750,15 @@ const executeReplacements = async (
   }
 
   state.processed += replacements.length * 2;
-  onRunComplete?.(state.processed, totalOperations);
+  onRunComplete?.(state.processed, totalOperations, state.savedOperations);
   await checkSuperseded(state, isCurrent);
 };
+
+const isAbortError = (error: unknown): boolean =>
+  error instanceof Error && error.name === "AbortError";
+
+const isExecutionStopped = (state: ChunkedExecutionState): boolean =>
+  state.superseded || state.checkpointRejected || state.quotaExceeded;
 
 const getOperationWeight = (operation: SyncOperation): number => {
   if (operation.type === "replace") {
@@ -777,6 +796,8 @@ const executeRemoteOperations = async (
     errors: [],
     processed: 0,
     pushEcho: createPushEchoCounts(),
+    quotaExceeded: false,
+    savedOperations: 0,
     superseded: false,
     checkpointRejected: false,
     protectedRemoteUids: new Set<string>(),
@@ -784,61 +805,67 @@ const executeRemoteOperations = async (
     updated: 0,
   };
 
-  for (const chunk of operationChunks) {
-    if (state.superseded || state.checkpointRejected) {
-      break;
+  try {
+    for (const chunk of operationChunks) {
+      if (isExecutionStopped(state)) {
+        break;
+      }
+
+      const removes = chunk.filter(
+        (operation): operation is Extract<SyncOperation, { type: "remove" }> => operation.type === "remove",
+      );
+      await executeRemoves(
+        removes,
+        provider,
+        mappingsByRemoteIdentity,
+        state,
+        totalOperations,
+        isCurrent,
+        onRunComplete,
+        checkpoint,
+      );
+
+      if (isExecutionStopped(state)) {
+        break;
+      }
+
+      const replacements = chunk.filter(
+        (operation): operation is Extract<SyncOperation, { type: "replace" }> => operation.type === "replace",
+      );
+      await executeReplacements(
+        replacements,
+        calendarId,
+        provider,
+        mappingsByRemoteIdentity,
+        state,
+        totalOperations,
+        isCurrent,
+        onRunComplete,
+        checkpoint,
+      );
+
+      if (isExecutionStopped(state)) {
+        break;
+      }
+
+      const adds = chunk.filter(
+        (operation): operation is Extract<SyncOperation, { type: "add" }> => operation.type === "add",
+      );
+      await executeAdds(
+        adds,
+        calendarId,
+        provider,
+        state,
+        totalOperations,
+        isCurrent,
+        onRunComplete,
+        checkpoint,
+      );
     }
-
-    const removes = chunk.filter(
-      (operation): operation is Extract<SyncOperation, { type: "remove" }> => operation.type === "remove",
-    );
-    await executeRemoves(
-      removes,
-      provider,
-      mappingsByRemoteIdentity,
-      state,
-      totalOperations,
-      isCurrent,
-      onRunComplete,
-      checkpoint,
-    );
-
-    if (state.superseded || state.checkpointRejected) {
-      break;
+  } catch (error) {
+    if (!isAbortError(error) || !(await checkSuperseded(state, isCurrent))) {
+      throw error;
     }
-
-    const replacements = chunk.filter(
-      (operation): operation is Extract<SyncOperation, { type: "replace" }> => operation.type === "replace",
-    );
-    await executeReplacements(
-      replacements,
-      calendarId,
-      provider,
-      mappingsByRemoteIdentity,
-      state,
-      totalOperations,
-      isCurrent,
-      onRunComplete,
-      checkpoint,
-    );
-
-    if (state.superseded || state.checkpointRejected) {
-      break;
-    }
-
-    const adds = chunk.filter(
-      (operation): operation is Extract<SyncOperation, { type: "add" }> => operation.type === "add",
-    );
-    await executeAdds(
-      adds,
-      calendarId,
-      provider,
-      state,
-      totalOperations,
-      isCurrent,
-      onRunComplete,
-      checkpoint,
-    );
   }
 
   return {
@@ -847,6 +874,8 @@ const executeRemoteOperations = async (
     conflictsResolved: state.conflictsResolved,
     errors: state.errors,
     pushEcho: state.pushEcho,
+    quotaExceeded: state.quotaExceeded,
+    savedOperations: state.savedOperations,
     superseded: state.superseded,
     checkpointRejected: state.checkpointRejected,
     updateFallbacks: state.updateFallbacks,
@@ -873,6 +902,8 @@ interface SyncCalendarOptions {
 interface SyncCalendarResult extends SyncResult {
   conflictsResolved: number;
   errors: string[];
+  quotaExceeded: boolean;
+  savedOperations: number;
   throttled: number;
   writeAccessDenied: boolean;
 }
@@ -884,6 +915,8 @@ const EMPTY_RESULT: SyncCalendarResult = {
   removeFailed: 0,
   conflictsResolved: 0,
   errors: [],
+  quotaExceeded: false,
+  savedOperations: 0,
   throttled: 0,
   writeAccessDenied: false,
 };
@@ -1013,7 +1046,7 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
   const unrecordedCopies: UnrecordedCopyTally = { deleteFailed: 0, deleted: 0 };
   let flushed = false;
 
-  const emitProgress = (stage: SyncProgressUpdate["stage"], localEventCount: number, remoteEventCount: number, progress?: { current: number; total: number }): void => {
+  const emitProgress = (stage: SyncProgressUpdate["stage"], localEventCount: number, remoteEventCount: number, progress?: { current: number; total: number }, savedOperations = 0): void => {
     if (!onProgress) {
       return;
     }
@@ -1025,6 +1058,7 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
       localEventCount,
       remoteEventCount,
       progress,
+      savedOperations,
       inSync: false,
     });
   };
@@ -1101,8 +1135,8 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
       calendarId,
       timedProvider,
       timedIsCurrent,
-      (processed, total) => {
-        emitProgress("processing", localEvents.length, state.remoteEvents.length, { current: processed, total });
+      (processed, total, savedOperations) => {
+        emitProgress("processing", localEvents.length, state.remoteEvents.length, { current: processed, total }, savedOperations);
       },
       async (changes) => {
         await timer.measure(
@@ -1121,6 +1155,7 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
     wideEvent["events.remove_failed"] = outcome.result.removeFailed;
     wideEvent["events.conflicts_resolved"] = outcome.conflictsResolved;
     wideEvent["events.update_fallbacks"] = outcome.updateFallbacks;
+    wideEvent["events.saved"] = outcome.savedOperations;
     wideEvent["superseded"] = outcome.superseded;
     appendPushEchoFields(wideEvent, outcome.pushEcho);
 
@@ -1149,6 +1184,8 @@ const syncCalendar = async (options: SyncCalendarOptions): Promise<SyncCalendarR
       ...outcome.result,
       conflictsResolved: outcome.conflictsResolved,
       errors: errorMessages,
+      quotaExceeded: outcome.quotaExceeded,
+      savedOperations: outcome.savedOperations,
       throttled: outcome.errors.filter((operationError) =>
         typeof operationError.statusCode === "number" && isThrottleStatus(operationError.statusCode)).length,
       writeAccessDenied: outcome.errors.some((operationError) => operationError.writeAccessDenied === true),

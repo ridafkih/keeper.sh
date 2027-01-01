@@ -12,6 +12,7 @@ import {
   getCalDAVAccountThrottlePolicy,
   withGoogleProjectBudget,
   buildCalendarBackoffState,
+  buildQuotaExceededBackoffState,
   RESET_CALENDAR_BACKOFF_STATE,
   createSyncWindow,
   getEffectiveSourcesForDestination,
@@ -30,6 +31,7 @@ import type { RedisLeaseClient, RedisRateLimiter } from "@keeper.sh/calendar";
 import type { SafeFetchOptions } from "@keeper.sh/calendar/safe-fetch";
 import type {
   BunSQLClient,
+  CalendarBackoffState,
   EventMapping,
   DestinationEventReadDiagnostics,
   ListRemoteEventsOptions,
@@ -140,9 +142,8 @@ const matchesObservedRetryState = (destination: DestinationAttempt) =>
 const applyDestinationBackoff = async (
   database: BunSQLDatabase,
   destination: DestinationAttempt,
+  backoffState: CalendarBackoffState,
 ): Promise<void> => {
-  const backoffState = buildCalendarBackoffState(destination.failureCount);
-
   await database
     .update(calendarsTable)
     .set(backoffState)
@@ -817,6 +818,7 @@ const hasSameRetryState = (
 const escalateDestinationBackoff = async (
   database: BunSQLDatabase,
   destination: DestinationAttempt,
+  backoffState: CalendarBackoffState,
 ): Promise<void> => {
   const current = await getDestinationAttempt(
     database,
@@ -826,7 +828,7 @@ const escalateDestinationBackoff = async (
   if (!hasSameRetryState(destination, current)) {
     return;
   }
-  await applyDestinationBackoff(database, destination);
+  await applyDestinationBackoff(database, destination, backoffState);
 };
 
 const applyDestinationAttemptVerdict = async (
@@ -842,7 +844,9 @@ const applyDestinationAttemptVerdict = async (
     return false;
   }
   if (verdict === "failed") {
-    await escalateDestinationBackoff(database, destination);
+    await escalateDestinationBackoff(database, destination, buildCalendarBackoffState(destination.failureCount));
+  } else if (verdict === "quota_exceeded") {
+    await escalateDestinationBackoff(database, destination, buildQuotaExceededBackoffState(destination.failureCount));
   } else if (verdict === "not_writable") {
     await setCalendarWriteAccess(database, destination.calendarId, false);
   } else if (verdict === "succeeded") {
@@ -878,7 +882,7 @@ const recordDestinationAttemptFailure = async (
     userId: destination.userId,
     error,
     durationMs,
-    backoffApplied: stillOwned && verdict === "failed",
+    backoffApplied: stillOwned && (verdict === "failed" || verdict === "quota_exceeded"),
     pushRemoved: stillOwned && verdict === "not_writable",
     ...(syncEvent && { syncEvent }),
   });
@@ -903,7 +907,7 @@ const resolveRejectedFirstSyncSources = (
   existingMappings: EventMapping[],
   verifiedSourceCalendarIds: string[],
 ): string[] => {
-  const refused = verdict === "failed" || verdict === "not_writable";
+  const refused = verdict === "failed" || verdict === "not_writable" || verdict === "quota_exceeded";
   if (!refused || existingMappings.length > 0) {
     return [];
   }

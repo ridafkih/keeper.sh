@@ -1,5 +1,5 @@
 import { readProviderThrottle, RecurrenceMaterializationLimitError, RequestTimeoutError } from "@keeper.sh/calendar";
-import { isGoogleWriteAccessDeniedError } from "@keeper.sh/calendar/google";
+import { isGoogleQuotaExceededError, isGoogleWriteAccessDeniedError } from "@keeper.sh/calendar/google";
 import { isDatabaseError } from "@keeper.sh/database";
 import { DESTINATION_BACKOFF_FAILURE_SHARE } from "@keeper.sh/constants";
 
@@ -51,8 +51,10 @@ interface DestinationOperationCounts {
   added: number;
   addFailed: number;
   conflictsResolved: number;
+  quotaExceeded?: boolean;
   removed: number;
   removeFailed: number;
+  savedOperations?: number;
   throttled?: number;
   writeAccessDenied: boolean;
 }
@@ -77,7 +79,7 @@ const hasAttemptedOperations = (result: DestinationOperationCounts): boolean =>
   + result.conflictsResolved
   + countFailedOperations(result) > 0;
 
-type DestinationAttemptVerdict = "failed" | "inconclusive" | "not_writable" | "succeeded";
+type DestinationAttemptVerdict = "failed" | "inconclusive" | "not_writable" | "quota_exceeded" | "succeeded";
 
 const resolveFailureShare = (result: DestinationOperationCounts): number => {
   const failed = countFailedOperations(result);
@@ -91,14 +93,27 @@ const resolveFailureShare = (result: DestinationOperationCounts): number => {
 const isMostlyFailing = (result: DestinationOperationCounts, failureShare: number): boolean =>
   resolveFailureShare(result) >= failureShare;
 
+const resolveUnsavedVerdict = (result: DestinationOperationCounts): DestinationAttemptVerdict => {
+  if (countFailedOperations(result) > 0) {
+    return "failed";
+  }
+  return "inconclusive";
+};
+
 // Escalating an unattempted run punishes a healthy destination; clearing lets a broken one oscillate between failureCount 1 and 0 forever.
 const resolveDestinationAttemptVerdict = (
   result: DestinationOperationCounts,
   superseded: boolean,
   failureShare: number = DESTINATION_BACKOFF_FAILURE_SHARE,
 ): DestinationAttemptVerdict => {
+  if (result.quotaExceeded) {
+    return "quota_exceeded";
+  }
   if (!hasAttemptedOperations(result) && (superseded || (result.throttled ?? 0) > 0)) {
     return "inconclusive";
+  }
+  if (superseded && result.savedOperations === 0 && !hasNoSuccessfulOperations(result)) {
+    return resolveUnsavedVerdict(result);
   }
   if (!hasNoSuccessfulOperations(result) && !isMostlyFailing(result, failureShare)) {
     return "succeeded";
@@ -112,6 +127,9 @@ const resolveDestinationAttemptVerdict = (
 const resolveThrownDestinationVerdict = (error: unknown): DestinationAttemptVerdict => {
   if (isGoogleWriteAccessDeniedError(error)) {
     return "not_writable";
+  }
+  if (isGoogleQuotaExceededError(error)) {
+    return "quota_exceeded";
   }
   if (readProviderThrottle(error)) {
     return "inconclusive";

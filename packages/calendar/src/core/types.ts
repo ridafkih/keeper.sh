@@ -95,6 +95,7 @@ interface PushResult {
   conflictResolved?: boolean;
   stored?: StoredMirrorState;
   writeAccessDenied?: boolean;
+  quotaExceeded?: boolean;
 }
 
 /*
@@ -147,6 +148,7 @@ interface DeleteResult {
   statusCode?: number;
   shouldContinue?: boolean;
   writeAccessDenied?: boolean;
+  quotaExceeded?: boolean;
 }
 
 interface ProviderThrottleMetrics {

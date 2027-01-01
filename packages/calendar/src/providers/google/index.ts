@@ -38,6 +38,7 @@ export {
   GoogleCalendarApiError,
   hasRateLimitMessage,
   isAuthError,
+  isGoogleQuotaExceededError,
   isGoogleWriteAccessDeniedError,
   isSimpleAuthError,
 } from "./shared/errors";

@@ -29,6 +29,7 @@ import { withBackoff } from "../../../core/utils/backoff";
 import { executeBatchChunked } from "../shared/batch";
 import {
   GoogleCalendarApiError,
+  isQuotaExceededApiError,
   isRateLimitApiError,
   isWriteAccessDeniedApiError,
   parseGoogleApiErrorFromBody,
@@ -70,14 +71,20 @@ const extractBatchErrorMessage = (body: unknown, fallbackStatus: number): string
 };
 
 const createFailedSubResponseResult = (response: BatchSubResponse): PushResult & DeleteResult => {
+  const apiError = parseGoogleApiErrorFromBody(response.body);
+  const reason = apiError.errors?.[0]?.reason;
   const result = {
     error: extractBatchErrorMessage(response.body, response.statusCode),
     errorType: "GoogleCalendarApiError",
     statusCode: response.statusCode,
     success: false,
+    ...(reason && { reason }),
   };
-  if (isWriteAccessDeniedApiError(response.statusCode, parseGoogleApiErrorFromBody(response.body))) {
+  if (isWriteAccessDeniedApiError(response.statusCode, apiError)) {
     return { ...result, writeAccessDenied: true };
+  }
+  if (isQuotaExceededApiError(response.statusCode, apiError)) {
+    return { ...result, quotaExceeded: true };
   }
   return result;
 };

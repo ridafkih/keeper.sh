@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { USER_TIMEOUT_MS } from "@keeper.sh/queue";
 
 const recordedRequests = vi.hoisted((): { userId: unknown }[] => []);
-const scenario = vi.hoisted(() => ({ checkpointed: 0, deadlineFires: true }));
+const scenario = vi.hoisted(() => ({ checkpointed: 0, deadlineFires: true, processed: 0 }));
 
 vi.mock("../src/utils/logging", () => ({
   context: (run: () => Promise<unknown>) => run(),
@@ -57,10 +57,11 @@ vi.mock("@keeper.sh/sync", () => ({
   SyncLockRenewalError: class SyncLockRenewalError extends Error {},
   recordFirstSyncedMappings: () => Promise.resolve([]),
   syncDestinationsForUser: (_userId: string, _options: unknown, handlers: ProgressHandlers) => {
-    if (scenario.checkpointed > 0) {
+    if (scenario.processed > 0) {
       handlers.onProgress({
         calendarId: "calendar-1",
-        progress: { current: scenario.checkpointed, total: 1200 },
+        progress: { current: scenario.processed, total: 1200 },
+        savedOperations: scenario.checkpointed,
         stage: "processing",
         status: "syncing",
         userId: "user-1",
@@ -95,6 +96,7 @@ const runJob = (): Promise<{ continuationRequested?: boolean }> =>
 beforeEach(() => {
   recordedRequests.length = 0;
   scenario.checkpointed = 0;
+  scenario.processed = 0;
   scenario.deadlineFires = true;
   vi.useFakeTimers();
 });
@@ -106,6 +108,7 @@ afterEach(() => {
 describe("a push sync cut short by its deadline", () => {
   it("records a durable sync request and asks to continue when it checkpointed work", async () => {
     scenario.checkpointed = 250;
+    scenario.processed = 250;
 
     const result = await runJob();
 
@@ -120,8 +123,18 @@ describe("a push sync cut short by its deadline", () => {
     expect(result.continuationRequested).toBe(false);
   });
 
+  it("does not continue when operations were processed but none were saved", async () => {
+    scenario.processed = 1200;
+
+    const result = await runJob();
+
+    expect(recordedRequests).toEqual([]);
+    expect(result.continuationRequested).toBe(false);
+  });
+
   it("does not continue a run that finished inside its deadline", async () => {
     scenario.checkpointed = 250;
+    scenario.processed = 250;
     scenario.deadlineFires = false;
 
     const result = await runJob();

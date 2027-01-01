@@ -22,6 +22,7 @@ interface SyncProgressUpdate {
   localEventCount: number;
   remoteEventCount: number;
   progress?: { current: number; total: number };
+  savedOperations?: number;
   lastOperation?: { type: "add" | "remove"; eventTime: string };
   inSync: false;
   error?: string;
